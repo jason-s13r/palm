@@ -86,8 +86,9 @@ All of the above are internal and never published.
 - `apps/worker` (`@jason-s13r/palm-worker`): the one published package.
   `createPalm(config)` returns the Worker for a deployment. Built with tsup into
   a single bundle with `@palm/*` inlined.
-- `apps/worker/staging`: palm's own staging instance, deployed from `main` by
-  Workers Builds. Real deployments live in their own repos (see
+- `apps/worker/staging`: palm's own staging instance, deployed from `main` to
+  Homeflare (self-hosted, on celld) rather than Cloudflare, so it also shows
+  where celld differs. Real deployments live in their own repos (see
   `wrangler.template.jsonc`).
 
 `@fedify/fedify` stays external to the bundle, along with `temporal-polyfill`
