@@ -1,10 +1,12 @@
 import { type Context } from "@fedify/fedify";
+import { Temporal } from "temporal-polyfill";
 import { Endpoints, Hashtag, Image, Object as APObject, Person, QuoteAuthorization, Tombstone } from "@fedify/fedify/vocab";
 import { nodeinfoVersion, presentationFor, urls, type RequestContext } from "@palm/core";
 import {
   quoteAuthorization,
   featuredTags,
   pinnedPosts,
+  accountById,
   accountForLogin,
   actorKeys,
   countAccounts,
@@ -49,7 +51,8 @@ export async function personFor(ctx: Context<RequestContext>, account: Account):
     preferredUsername: account.username,
     name: account.displayName ?? account.username,
     summary: account.bio ?? null,
-    url: ctx.getActorUri(identifier),
+    // The profile page, as Mastodon's actors link theirs.
+    url: new URL(`/@${encodeURIComponent(account.username)}`, `https://${account.domain}`),
     inbox: ctx.getInboxUri(identifier),
     endpoints: new Endpoints({ sharedInbox: ctx.getInboxUri() }),
     followers: ctx.getFollowersUri(identifier),
@@ -66,7 +69,7 @@ export async function personFor(ctx: Context<RequestContext>, account: Account):
       mediaType: account.avatarUrl ? null : "image/png",
     }),
     ...(account.headerUrl ? { image: new Image({ url: new URL(account.headerUrl) }) } : {}),
-    published: null,
+    published: Temporal.Instant.fromEpochMilliseconds(account.createdAt * 1000),
     publicKey: keys[0]?.cryptographicKey ?? null,
     assertionMethods: keys.map((k) => k.multikey),
   });
@@ -124,10 +127,16 @@ builder
   });
 
 // A post, readable by anyone when it's public or unlisted. Followers-only
-// posts reach followers by delivery and aren't served here yet.
+// posts reach followers by delivery and aren't served here yet. A deleted
+// post is a Tombstone (410), so other servers can tell it from an outage.
 builder.setObjectDispatcher(APObject, "/objects/{id}", async (ctx, { id }) => {
   if (!/^\d+$/.test(id)) return null;
   const post = await postByIdAny(ctx.data.bindings.DB, Number(id));
+  if (post?.deleted && !post.apId && post.reblogOf === null && (post.visibility === "public" || post.visibility === "unlisted")) {
+    const author = await accountById(ctx.data.bindings.DB, post.accountId);
+    if (author && !author.apId && author.domain === ctx.data.domain.domain) return new Tombstone({ id: postUri(post, author) });
+    return null;
+  }
   if (!post || post.deleted || post.apId || post.reblogOf !== null || (post.visibility !== "public" && post.visibility !== "unlisted")) return null;
   const parts = await postParts(ctx.data.bindings.DB, post.id);
   if (!parts || parts.author.domain !== ctx.data.domain.domain) return null;

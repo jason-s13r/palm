@@ -106,7 +106,7 @@ describe("Posting", () => {
     expect(res.status).toBe(200);
     expect((await res.json<{ text: string }>()).text).toBe("oops");
     expect((await me.get(`/api/v1/statuses/${status.id}`)).status).toBe(404);
-    expect((await worker.fetch(status.uri, AP)).status).toBe(404);
+    expect((await worker.fetch(status.uri, AP)).status).toBe(410);
   });
 
   it("refuses what it can't do yet", async () => {

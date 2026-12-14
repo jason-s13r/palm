@@ -230,6 +230,10 @@ async function handleRequest(
   if (surface.kind === "federation" && url.pathname === "/.well-known/nodeinfo" && request.method === "GET") {
     return nodeinfoLinks(surface.domain.domain, presentationFor(request.headers) === "pixelfed");
   }
+  // host-meta, which older software reads to find WebFinger.
+  if (surface.kind === "federation" && /^\/\.well-known\/host-meta(\.json)?$/.test(url.pathname) && request.method === "GET") {
+    return hostMeta(surface.domain.domain, url.pathname.endsWith(".json"));
+  }
   // Uploads come from cache when they can, before any database work.
   if (url.pathname.startsWith("/pictrs/image/") && !url.pathname.startsWith("/pictrs/image/delete/")) {
     return serveUpload(request, url, surface.domain.domain, (p) => executionCtx.waitUntil(p), () => routeRequest());
@@ -368,6 +372,15 @@ async function proxyMedia(request: Request, ctx: RequestContext): Promise<Respon
   });
   ctx.waitUntil(cache.put(key, response.clone()).catch(() => undefined));
   return response;
+}
+
+/** /.well-known/host-meta (XRD) or host-meta.json (JRD), pointing at WebFinger. */
+function hostMeta(domain: string, jrd: boolean): Response {
+  const template = `https://${domain}/.well-known/webfinger?resource={uri}`;
+  const headers = { "access-control-allow-origin": "*", "cache-control": "public, max-age=86400" };
+  if (jrd) return Response.json({ links: [{ rel: "lrdd", template }] }, { headers });
+  const xrd = `<?xml version="1.0" encoding="UTF-8"?>\n<XRD xmlns="http://docs.oasis-open.org/ns/xri/xrd-1.0">\n  <Link rel="lrdd" template="${template}"/>\n</XRD>\n`;
+  return new Response(xrd, { headers: { ...headers, "content-type": "application/xrd+xml; charset=utf-8" } });
 }
 
 /** /.well-known/nodeinfo, as Fedify answers it (or Pixelfed's, for Pixelfed servers). */
