@@ -125,7 +125,13 @@ export function objectFor(parts: PostParts): Note | Page | ChatMessage | Questio
   const { post, author, community, parent, media, mentions } = parts;
   const id = postUri(post, author);
   const attachments: (Document | Link)[] = media.map(
-    (m) => new Document({ url: new URL(urls.media(author.domain, m.file)), mediaType: m.contentType, name: m.description }),
+    (m) =>
+      new Document({
+        url: new URL(urls.media(author.domain, m.file)),
+        mediaType: m.contentType,
+        name: m.description,
+        ...(m.width && m.height ? { width: m.width, height: m.height } : {}),
+      }),
   );
   // Lemmy carries a link post's link as a Link attachment.
   if (post.linkUrl && !media.some((m) => post.linkUrl?.endsWith(m.file))) attachments.unshift(new Link({ href: new URL(post.linkUrl) }));

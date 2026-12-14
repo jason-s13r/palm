@@ -1037,6 +1037,17 @@ ALTER TABLE video_uploads ADD COLUMN pieces TEXT NOT NULL DEFAULT '[]'
 ALTER TABLE posts ADD COLUMN lemmy_path INTEGER NOT NULL DEFAULT 0
 `,
   },
+  {
+    version: 37,
+    name: "media dimensions",
+    // An image's size, read from its header on upload, for apps' layouts
+    // (Mastodon's meta, Pixelfed's grid) and the ActivityPub attachment.
+    sql: `
+ALTER TABLE media ADD COLUMN width INTEGER
+;
+ALTER TABLE media ADD COLUMN height INTEGER
+`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

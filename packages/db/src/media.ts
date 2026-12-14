@@ -1,4 +1,5 @@
 import { randomToken } from "@palm/auth";
+import { imageSize } from "./image-size.ts";
 
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -45,6 +46,9 @@ export interface Media {
   createdAt: number;
   /** The name it's served under: the ID and the type's extension. */
   file: string;
+  /** An image's size, when its header could be read. */
+  width: number | null;
+  height: number | null;
 }
 
 interface MediaRow {
@@ -56,6 +60,8 @@ interface MediaRow {
   delete_token: string;
   post_id: number | null;
   created_at: number;
+  width?: number | null;
+  height?: number | null;
 }
 
 const toMedia = (r: MediaRow): Media => ({
@@ -68,6 +74,8 @@ const toMedia = (r: MediaRow): Media => ({
   postId: r.post_id,
   createdAt: r.created_at,
   file: `${r.id}.${MEDIA_TYPES[r.content_type] ?? "bin"}`,
+  width: r.width ?? null,
+  height: r.height ?? null,
 });
 
 /** Why an upload was refused, for the API to put in its own words. */
@@ -90,13 +98,15 @@ export async function storeMedia(
   if (file.size > (isVideo(file.type) ? maxVideo : MAX_MEDIA_SIZE)) return "too_large";
   // Hex, so the served name is the same in any case.
   const id = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  // A JPEG's size can sit behind a large EXIF block, so the first 256 KB.
+  const size = isVideo(file.type) ? null : imageSize(new Uint8Array(await file.slice(0, 256 * 1024).arrayBuffer()));
   await bucket.put(`media/${id}`, file.stream(), { httpMetadata: { contentType: file.type } });
   const row = await db
     .prepare(
-      `INSERT INTO media (id, account_id, content_type, size, description, delete_token, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+      `INSERT INTO media (id, account_id, content_type, size, description, delete_token, created_at, width, height)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
     )
-    .bind(id, accountId, file.type, file.size, description, randomToken(16), now())
+    .bind(id, accountId, file.type, file.size, description, randomToken(16), now(), size?.width ?? null, size?.height ?? null)
     .first<MediaRow>();
   return toMedia(row!);
 }

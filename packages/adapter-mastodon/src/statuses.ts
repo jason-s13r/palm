@@ -182,10 +182,17 @@ export function mediaAttachment(ctx: RequestContext, m: Media, domain = ctx.doma
     remote_url: null,
     preview_remote_url: null,
     text_url: null,
-    meta: {},
+    meta: sizeMeta(m.width, m.height),
     description: m.description,
     blurhash: null,
   };
+}
+
+/** Mastodon's meta for a picture whose size is known: apps lay out by it. */
+export function sizeMeta(width: number | null | undefined, height: number | null | undefined) {
+  if (!width || !height) return {};
+  const size = { width, height, size: `${width}x${height}`, aspect: width / height };
+  return { original: size, small: size };
 }
 
 /** A remote post's attachment, through palm's media cache. */
@@ -201,7 +208,7 @@ function remoteAttachment(ctx: RequestContext, postId: number, index: number, a:
     remote_url: a.url,
     preview_remote_url: null,
     text_url: null,
-    meta: {},
+    meta: sizeMeta(a.width, a.height),
     description: a.description,
     blurhash: null,
   };

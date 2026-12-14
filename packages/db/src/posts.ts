@@ -72,6 +72,9 @@ export interface RemoteAttachment {
   url: string;
   mediaType: string | null;
   description: string | null;
+  /** The size the origin gave, when it did. */
+  width?: number;
+  height?: number;
 }
 
 interface PostRow {

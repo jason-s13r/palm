@@ -331,7 +331,15 @@ export async function storeRemotePost(
     if (attachment instanceof Link) linkUrl ??= attachment.href?.href ?? null;
     else if (attachment instanceof Document || attachment instanceof Image || attachment instanceof Video) {
       const url = hrefOf(attachment.url);
-      if (url) attachments.push({ url, mediaType: attachment.mediaType ?? guessImageType(attachment, url), description: text(attachment.name) });
+      if (url) {
+        const { width, height } = attachment;
+        attachments.push({
+          url,
+          mediaType: attachment.mediaType ?? guessImageType(attachment, url),
+          description: text(attachment.name),
+          ...(width && height ? { width, height } : {}),
+        });
+      }
     }
   }
   // A PeerTube video: its watch page is the post's link, its thumbnail the picture.
