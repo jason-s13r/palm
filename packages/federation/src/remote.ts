@@ -415,7 +415,9 @@ export async function storeRemotePost(
   // Link previews for posts, not every comment under them; after the response.
   // The preview is fetched in a queue job of its own: fetching and parsing the
   // page was a large part of a delivery's CPU time.
-  if (!post.rootId && (await cardWanted(db, post))) fctx.data.activities.enqueue({ kind: "card", postId: post.id });
+  // A status with media shows the media, not a card (Lemmy link posts keep theirs).
+  const mediaOnly = !post.linkUrl && post.attachments.length > 0;
+  if (!post.rootId && !mediaOnly && (await cardWanted(db, post))) fctx.data.activities.enqueue({ kind: "card", postId: post.id });
   return post;
 }
 

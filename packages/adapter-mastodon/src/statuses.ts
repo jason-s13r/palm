@@ -344,6 +344,10 @@ async function renderStatuses(ctx: RequestContext, posts: Post[], viewer: Accoun
     const parent = post.parentId ? parents.get(post.parentId) : undefined;
     const n = counts.get(post.id);
     const uri = postUriOf(post, author, ctx);
+    const attachments = [
+      ...(media.get(post.id) ?? []).map((m) => mediaAttachment(ctx, m, author.domain)),
+      ...post.attachments.map((a, i) => remoteAttachment(ctx, post.id, i, a)),
+    ];
     return [
       {
         id: String(post.id),
@@ -376,10 +380,7 @@ async function renderStatuses(ctx: RequestContext, posts: Post[], viewer: Accoun
         reblog: null as unknown,
         application: post.apId === null && post.clientApp && showsApps ? { name: post.clientApp, website: null } : null,
         account: authorView,
-        media_attachments: [
-          ...(media.get(post.id) ?? []).map((m) => mediaAttachment(ctx, m, author.domain)),
-          ...post.attachments.map((a, i) => remoteAttachment(ctx, post.id, i, a)),
-        ],
+        media_attachments: attachments,
         mentions: (mentioned.get(post.id) ?? []).flatMap((id) => {
           const m = people.get(id);
           if (!m) return [];
@@ -388,7 +389,9 @@ async function renderStatuses(ctx: RequestContext, posts: Post[], viewer: Accoun
         }),
         tags: (tags.get(post.id) ?? []).map((t) => ({ name: t, url: urls.tag(ctx.domain.domain, t) })),
         emojis: [],
-        card: cardView(ctx, cards.get(links.get(post.id) ?? "")),
+        // Mastodon sends no card for a status with media, and apps that see
+        // both (the Mastodon iOS app) show the card in place of the media.
+        card: attachments.length ? null : cardView(ctx, cards.get(links.get(post.id) ?? "")),
         poll: polls.has(post.id) ? pollView(polls.get(post.id)!, choices.get(post.id), viewer) : null,
         quote: post.quoteOf
           ? { state: post.quoteState ?? "accepted", quoted_status: quotedById.get(String(quotedPosts.get(post.quoteOf)?.id ?? "")) ?? null }
