@@ -1,5 +1,20 @@
 # Changelog
 
+## adapter-mastodon@0.12.0 (2026-12-15)
+
+### Features
+
+- keep picture sizes for apps and attachments
+
+### Fixes
+
+- show a status's media rather than its link card
+
+### Dependencies
+
+- db: 0.11.3 -> 0.12.0
+
+
 ## adapter-mastodon@0.11.0 (2026-11-21)
 
 ### Features

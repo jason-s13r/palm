@@ -1,5 +1,12 @@
 # Changelog
 
+## db@0.12.0 (2026-12-15)
+
+### Features
+
+- keep picture sizes for apps and attachments
+
+
 ## db@0.11.3 (2026-11-27)
 
 ### Fixes

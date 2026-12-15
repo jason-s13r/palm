@@ -1,5 +1,24 @@
 # Changelog
 
+## worker@0.16.0 (2026-12-15)
+
+### Features
+
+- tombstones for deleted posts, profile url and published on people, host-meta
+
+- keep picture sizes for apps and attachments
+
+### Fixes
+
+- show a status's media rather than its link card
+
+### Dependencies
+
+- db: 0.11.3 -> 0.12.0
+- adapter-mastodon: 0.11.0 -> 0.12.0
+- federation: 0.10.1 -> 0.11.0
+
+
 ## worker@0.15.2 (2026-11-27)
 
 ### Fixes
