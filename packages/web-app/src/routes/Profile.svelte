@@ -4,7 +4,7 @@
   import HumanBadge from "../components/HumanBadge.svelte";
   import Icon from "../components/Icon.svelte";
   import StatusCard from "../components/StatusCard.svelte";
-  import { count, mastodon, type MAccount, type MRelationship, type MStatus } from "../lib/api.ts";
+  import { count, mastodon, statusHref, type MAccount, type MRelationship, type MStatus } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { sanitize } from "../lib/sanitize.ts";
   import { site } from "../lib/site.svelte.ts";
@@ -129,14 +129,29 @@
           {/each}
         </dl>
       {/if}
-      <div class="stats meta"><span><strong>{count(account.statuses_count)}</strong> posts</span><span><strong>{count(account.following_count)}</strong> following</span><span><strong>{count(account.followers_count)}</strong> followers</span></div>
+      <div class="stats meta"><span><strong>{count(account.statuses_count)}</strong> posts</span><a href="/@{account.acct}/following"><strong>{count(account.following_count)}</strong> following</a><a href="/@{account.acct}/followers"><strong>{count(account.followers_count)}</strong> followers</a></div>
     </div>
     <nav class="tabs" aria-label="Profile sections">
       <button aria-pressed={tab === "posts"} onclick={() => (tab = "posts")}>Posts</button>
       <button aria-pressed={tab === "media"} onclick={() => (tab = "media")}>Media</button>
     </nav>
   </section>
-  {#each statuses as s (s.id)}<StatusCard status={s} />{/each}
+  {#if tab === "media"}
+    <!-- Pixelfed's grid: the first picture of each post, square. -->
+    <div class="grid">
+      {#each statuses as s (s.id)}
+        {@const m = s.media_attachments[0]}
+        {#if m}
+          <a class="tile" href={statusHref(s)} aria-label={m.description || "Photo"}>
+            {#if m.type === "image" || m.type === "gifv"}<img src={m.preview_url ?? m.url} alt={m.description ?? ""} loading="lazy" class:blur={s.sensitive} />{:else}<span class="vid">▶</span>{/if}
+            {#if s.media_attachments.length > 1}<span class="several" aria-hidden="true">❐</span>{/if}
+          </a>
+        {/if}
+      {/each}
+    </div>
+  {:else}
+    {#each statuses as s (s.id)}<StatusCard status={s} />{/each}
+  {/if}
   {#if !loading && !statuses.length}<div class="empty">No posts yet.</div>{/if}
   {#if statuses.length && !done}<button class="btn quiet more" disabled={loading} onclick={() => load()}>{loading ? "Loading…" : "Load more"}</button>{/if}
 {:else if !error}
@@ -161,8 +176,15 @@
   .ok { color: var(--accent); }
   .stats { display: flex; gap: 16px; margin-top: 12px; }
   .stats strong { color: var(--ink); }
+  .stats a { color: inherit; }
   .tabs { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); }
   .tabs button { min-height: 44px; font-size: 14px; color: var(--muted); }
   .tabs button[aria-pressed="true"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
   .more { align-self: center; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; }
+  .tile { position: relative; aspect-ratio: 1; background: var(--sunk); overflow: hidden; display: flex; align-items: center; justify-content: center; }
+  .tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .tile img.blur { filter: blur(16px); }
+  .vid { font-size: 28px; color: var(--muted); }
+  .several { position: absolute; top: 6px; right: 8px; color: #fff; text-shadow: 0 1px 3px rgb(0 0 0 / 0.6); }
 </style>

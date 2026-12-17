@@ -22,6 +22,7 @@
     <button role="menuitem" onclick={() => beginSignIn()}>Add an account</button>
     <hr />
     <a role="menuitem" href="/saved" onclick={onclose}>Saved</a>
+    <a role="menuitem" href="/communities" onclick={onclose}>Communities</a>
     <a role="menuitem" href="/settings/profile" onclick={onclose}>Settings</a>
   {:else}
     <button role="menuitem" class="strong" onclick={() => beginSignIn()}>Sign in</button>

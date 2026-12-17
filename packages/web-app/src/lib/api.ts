@@ -138,6 +138,8 @@ export const mastodon = {
   directory: (local: boolean, offset = 0) => get<MAccount[]>("/api/v1/directory", { local, order: "active", limit: 20, offset }),
   status: (id: string) => get<MStatus>(`/api/v1/statuses/${id}`),
   context: (id: string) => get<{ ancestors: MStatus[]; descendants: MStatus[] }>(`/api/v1/statuses/${id}/context`),
+  followers: (id: string, max_id?: string) => get<MAccount[]>(`/api/v1/accounts/${id}/followers`, { max_id, limit: 40 }),
+  following: (id: string, max_id?: string) => get<MAccount[]>(`/api/v1/accounts/${id}/following`, { max_id, limit: 40 }),
   lookup: (acct: string) => get<MAccount>("/api/v1/accounts/lookup", { acct }),
   accountStatuses: (id: string, max_id?: string, only_media = false) =>
     get<MStatus[]>(`/api/v1/accounts/${id}/statuses`, { max_id, limit: 20, exclude_replies: true, only_media: only_media || undefined }),
@@ -151,7 +153,7 @@ export const mastodon = {
   favourite: (id: string, on: boolean) => post<MStatus>(`/api/v1/statuses/${id}/${on ? "favourite" : "unfavourite"}`),
   reblog: (id: string, on: boolean) => post<MStatus>(`/api/v1/statuses/${id}/${on ? "reblog" : "unreblog"}`),
   bookmark: (id: string, on: boolean) => post<MStatus>(`/api/v1/statuses/${id}/${on ? "bookmark" : "unbookmark"}`),
-  publish: (s: { status: string; visibility: string; spoiler_text?: string; media_ids?: string[]; in_reply_to_id?: string }) =>
+  publish: (s: { status: string; visibility: string; spoiler_text?: string; media_ids?: string[]; in_reply_to_id?: string; sensitive?: boolean }) =>
     post<MStatus>("/api/v1/statuses", s),
   upload: (file: File, description?: string) => {
     const form = new FormData();
@@ -292,14 +294,14 @@ export interface PTChannel {
 export const channelHandle = (c: { name: string; host: string }) => (c.host === location.host ? c.name : `${c.name}@${c.host}`);
 
 export const peertube = {
-  videos: (start = 0, localOnly = false) =>
-    get<{ total: number; data: PTVideo[] }>("/api/v1/videos", { start, count: 20, sort: "-publishedAt", isLocal: localOnly || undefined }),
+  videos: (start = 0, localOnly = false, sort = "-publishedAt") =>
+    get<{ total: number; data: PTVideo[] }>("/api/v1/videos", { start, count: 20, sort, isLocal: localOnly || undefined }),
   channels: () => get<{ total: number; data: PTChannel[] }>("/api/v1/video-channels", { count: 50 }),
   searchChannels: (search: string) => get<{ total: number; data: PTChannel[] }>("/api/v1/search/video-channels", { search, count: 20 }),
   mySubscriptions: () => get<{ total: number; data: PTChannel[] }>("/api/v1/users/me/subscriptions", { count: 100 }),
   subscribe: (handle: string) => post<void>("/api/v1/users/me/subscriptions", { uri: handle }),
   unsubscribe: (handle: string) => call<void>("DELETE", `/api/v1/users/me/subscriptions/${encodeURIComponent(handle)}`),
-  subscriptions: (start = 0) => get<{ total: number; data: PTVideo[] }>("/api/v1/users/me/subscriptions/videos", { start, count: 20, sort: "-publishedAt" }),
+  subscriptions: (start = 0, sort = "-publishedAt") => get<{ total: number; data: PTVideo[] }>("/api/v1/users/me/subscriptions/videos", { start, count: 20, sort }),
   video: (id: string | number) => get<PTVideo>(`/api/v1/videos/${id}`),
   channelVideos: (handle: string) => get<{ total: number; data: PTVideo[] }>(`/api/v1/video-channels/${handle}/videos`, { count: 10, sort: "-publishedAt" }),
   rate: (id: number, rating: "like" | "dislike" | "none") => put<void>(`/api/v1/videos/${id}/rate`, { rating }),

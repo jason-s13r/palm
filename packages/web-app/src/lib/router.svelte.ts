@@ -14,6 +14,8 @@ export type Route =
   | { name: "post"; id: string }
   | { name: "comment"; id: string }
   | { name: "profile"; acct: string }
+  | { name: "people"; acct: string; list: "followers" | "following" }
+  | { name: "communities" }
   | { name: "community"; name_: string }
   | { name: "compose" }
   | { name: "notifications" }
@@ -48,6 +50,7 @@ export function match(path: string, search = ""): Route {
   if (p === "/compose") return { name: "compose" };
   if (p === "/notifications") return { name: "notifications" };
   if (p === "/saved") return { name: "saved" };
+  if (p === "/communities") return { name: "communities" };
   if (p === "/about") return { name: "about" };
   if (p === "/search") return { name: "search", q: new URLSearchParams(search).get("q") ?? "" };
   if (p === "/login") return { name: "login" };
@@ -57,6 +60,8 @@ export function match(path: string, search = ""): Route {
   if (m) return { name: "settings", section: m[1]! };
   m = /^\/@([^/]+)\/(\d+)$/.exec(p);
   if (m) return { name: "status", acct: m[1]!, id: m[2]! };
+  m = /^\/@([^/]+)\/(followers|following)$/.exec(p);
+  if (m) return { name: "people", acct: m[1]!, list: m[2] as "followers" | "following" };
   m = /^\/@([^/]+)$/.exec(p);
   if (m) return { name: "profile", acct: m[1]! };
   m = /^\/post\/(\d+)$/.exec(p);

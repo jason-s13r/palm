@@ -8,6 +8,15 @@
 
   type Scope = "subscriptions" | "local" | "known";
   let chosen = $state<Scope>("subscriptions");
+  /** PeerTube's own sorts, as its apps offer them. */
+  const SORTS = [
+    ["-publishedAt", "Newest"],
+    ["-hot", "Hottest"],
+    ["-trending", "Trending"],
+    ["-views", "Most views"],
+    ["-likes", "Most likes"],
+  ] as const;
+  let sort = $state<string>("-publishedAt");
   let videos = $state<PTVideo[]>([]);
   let loading = $state(false);
   let done = $state(false);
@@ -22,7 +31,7 @@
     error = "";
     try {
       const start = reset ? 0 : videos.length;
-      const { data } = scope === "subscriptions" ? await peertube.subscriptions(start) : await peertube.videos(start, scope === "local");
+      const { data } = scope === "subscriptions" ? await peertube.subscriptions(start, sort) : await peertube.videos(start, scope === "local", sort);
       const page = signedIn ? data : data.filter((v) => v.isLocal);
       videos = reset ? page : [...videos, ...page.filter((v) => !videos.some((x) => x.id === v.id))];
       done = data.length === 0;
@@ -35,6 +44,7 @@
 
   $effect(() => {
     void scope;
+    void sort;
     void auth.current?.id;
     untrack(() => load(true));
   });
@@ -48,6 +58,10 @@
     <button class="chip" aria-pressed={scope === "local"} onclick={() => (chosen = "local")}>{site.domain}</button>
     <button class="chip" aria-pressed={scope === "known"} onclick={() => (chosen = "known")}>Known network</button>
   {/if}
+  <label class="sort">
+    <span class="sr">Sort videos</span>
+    <select bind:value={sort}>{#each SORTS as [v, label] (v)}<option value={v}>{label}</option>{/each}</select>
+  </label>
   {#if player.queue.length}
     <button class="chip" onclick={() => (player.showQueue = true)}>Queue · {player.queue.length}</button>
   {/if}
@@ -68,4 +82,5 @@
 <style>
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--gap); }
   .more { align-self: center; }
+  .sort select { min-height: 32px; padding: 0 10px; border-radius: var(--radius-sm); border: 0; background: var(--chip); color: var(--ink); font-size: 13px; font-weight: 600; }
 </style>

@@ -7,10 +7,13 @@
   import { acctOf, lemmy, type LCommunityView } from "./lib/api.ts";
   import { alerts, watchAlerts } from "./lib/alerts.svelte.ts";
   import { auth, beginSignIn } from "./lib/auth.svelte.ts";
+  import { favourites } from "./lib/favourites.svelte.ts";
   import { router } from "./lib/router.svelte.ts";
   import { site } from "./lib/site.svelte.ts";
   import About from "./routes/About.svelte";
+  import Communities from "./routes/Communities.svelte";
   import Community from "./routes/Community.svelte";
+  import People from "./routes/People.svelte";
   import Compose from "./routes/Compose.svelte";
   import Explore from "./routes/Explore.svelte";
   import Feed from "./routes/Feed.svelte";
@@ -91,9 +94,11 @@
     {/if}
     {#if communities.length}
       <h2>Communities</h2>
-      {#each communities.slice(0, 12) as c (c.community.id)}
-        <a class="community" href="/c/{acctOf(c.community)}">{c.community.title || c.community.name}</a>
+      <!-- Favourites first, then the rest. -->
+      {#each [...communities].sort((a, b) => Number(favourites.has(acctOf(b.community))) - Number(favourites.has(acctOf(a.community)))).slice(0, 12) as c (c.community.id)}
+        <a class="community" href="/c/{acctOf(c.community)}">{favourites.has(acctOf(c.community)) ? "★ " : ""}{c.community.title || c.community.name}</a>
       {/each}
+      <a class="community" href="/communities">All communities…</a>
     {/if}
   </nav>
 
@@ -117,6 +122,10 @@
         <Post commentId={r.id} />
       {:else if r.name === "profile"}
         <Profile acct={r.acct} />
+      {:else if r.name === "people"}
+        <People acct={r.acct} list={r.list} />
+      {:else if r.name === "communities"}
+        <Communities />
       {:else if r.name === "community"}
         <Community name={r.name_} />
       {:else if r.name === "compose"}

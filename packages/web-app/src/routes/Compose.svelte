@@ -11,6 +11,7 @@
   let visibility = $state("public");
   let files = $state<File[]>([]);
   let alt = $state<string[]>([]);
+  let sensitive = $state(false);
   let title = $state("");
   let link = $state("");
   let communityId = $state<number | null>(null);
@@ -56,6 +57,18 @@
     });
   }
 
+  /** Moves a photo one place earlier or later; the first is the one feeds show. */
+  function move(i: number, by: -1 | 1) {
+    const j = i + by;
+    if (j < 0 || j >= files.length) return;
+    const f = [...files];
+    const a = [...alt];
+    [f[i], f[j]] = [f[j]!, f[i]!];
+    [a[i], a[j]] = [a[j] ?? "", a[i] ?? ""];
+    files = f;
+    alt = a;
+  }
+
   async function submit(e: SubmitEvent) {
     e.preventDefault();
     if (!auth.current) return beginSignIn();
@@ -82,7 +95,7 @@
         if (kind === "photo" && !files.length) throw new Error("Add a photo.");
         const media_ids: string[] = [];
         for (const [i, f] of files.entries()) media_ids.push((await mastodon.upload(f, alt[i] || undefined)).id);
-        const posted = await mastodon.publish({ status: text, visibility, ...(showCw && cw.trim() ? { spoiler_text: cw.trim() } : {}), ...(media_ids.length ? { media_ids } : {}) });
+        const posted = await mastodon.publish({ status: text, visibility, ...(showCw && cw.trim() ? { spoiler_text: cw.trim() } : {}), ...(media_ids.length ? { media_ids } : {}), ...(media_ids.length && sensitive ? { sensitive: true } : {}) });
         router.go(`/@${posted.account.acct}/${posted.id}`);
       }
     } catch (err) {
@@ -138,11 +151,24 @@
           <div class="file">
             {#if f.type.startsWith("image/")}<img src={previews[i]} alt="" />{:else}<span class="meta">{f.name} · {(f.size / 1048576).toFixed(1)} MB</span>{/if}
             {#if kind === "photo"}<input aria-label="Description of photo {i + 1}" placeholder="Describe it for people who can't see it" bind:value={alt[i]} />{/if}
+            {#if kind === "photo" && files.length > 1}
+              <span class="order">
+                <button type="button" class="btn quiet" aria-label="Move photo {i + 1} earlier" disabled={i === 0} onclick={() => move(i, -1)}>‹</button>
+                <button type="button" class="btn quiet" aria-label="Move photo {i + 1} later" disabled={i === files.length - 1} onclick={() => move(i, 1)}>›</button>
+              </span>
+            {/if}
             <button type="button" class="btn quiet" onclick={() => ((files = files.filter((_, j) => j !== i)), (alt = alt.filter((_, j) => j !== i)))}>Remove</button>
           </div>
         {/each}
         {#if kind === "video" ? !files.length : files.length < 4}
-          <label class="btn quiet">{kind === "video" ? "Choose a video" : "Add photos"}<input class="sr" type="file" accept={kind === "video" ? "video/*" : "image/*"} multiple={kind === "photo"} onchange={pick} /></label>
+          <div class="pickers">
+            <label class="btn quiet">{kind === "video" ? "Choose a video" : "Choose photos"}<input class="sr" type="file" accept={kind === "video" ? "video/*" : "image/*"} multiple={kind === "photo"} onchange={pick} /></label>
+            <!-- On phones these open the camera straight away. -->
+            <label class="btn quiet">{kind === "video" ? "Record video" : "Take photo"}<input class="sr" type="file" accept={kind === "video" ? "video/*" : "image/*"} capture="environment" onchange={pick} /></label>
+          </div>
+        {/if}
+        {#if kind === "photo" && files.length}
+          <label class="sensitive"><input type="checkbox" bind:checked={sensitive} /> Mark as sensitive <span class="meta">Hidden until tapped</span></label>
         {/if}
       </div>
     {/if}
@@ -175,6 +201,11 @@
   .file { display: flex; gap: 8px; align-items: center; }
   .file img { width: 64px; height: 64px; object-fit: cover; border-radius: var(--radius-sm); }
   .file input { flex: 1; min-height: 36px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0 8px; }
+  .order { display: inline-flex; }
+  .order button { padding: 0 10px; }
+  .pickers { display: flex; gap: 8px; flex-wrap: wrap; }
+  .sensitive { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+  .sensitive input { width: 18px; height: 18px; accent-color: var(--accent); }
   .foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .grow { flex: 1; }
   .vis { display: flex; align-items: center; gap: 6px; }

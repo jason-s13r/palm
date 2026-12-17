@@ -27,7 +27,7 @@ describe("The web app", () => {
   });
 
   it("answers its own pages with the app, and the app's sign-in pages too", async () => {
-    for (const path of ["/local", "/forums", "/explore", "/me", "/settings/profile", "/settings/preferences", "/auth/edit", "/login/callback", "/about"]) {
+    for (const path of ["/local", "/forums", "/explore", "/me", "/communities", "/@someone/followers", "/settings/profile", "/settings/preferences", "/auth/edit", "/login/callback", "/about"]) {
       const res = await worker.fetch(`${SITE}${path}`, BROWSER);
       expect(res.status, path).toBe(200);
       expect(res.headers.get("content-security-policy"), path).toContain("script-src 'self'");

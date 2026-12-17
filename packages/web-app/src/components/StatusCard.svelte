@@ -32,6 +32,9 @@
     untrack(() => lemmy.post(id).then((x) => (communityPost = x.post_view), () => undefined));
   });
 
+  // Sensitive pictures stay covered until tapped, as Mastodon's apps do.
+  let revealed = $state(false);
+  const hidden = $derived(s.sensitive && !revealed);
   const images = $derived(s.media_attachments.filter((m) => m.type === "image" || m.type === "gifv"));
   const videos = $derived(s.media_attachments.filter((m) => m.type === "video" || m.type === "audio"));
 
@@ -102,11 +105,17 @@
   </div>
 
   {#if images.length}
-    <div class="media" class:grid={images.length > 1}>
+    <div class="media" class:grid={images.length > 1} class:hidden>
+      {#if hidden}
+        <button class="cover" onclick={() => (revealed = true)}><strong>Sensitive</strong><span>Tap to show</span></button>
+      {:else if s.sensitive}
+        <button class="hide" onclick={() => (revealed = false)}>Hide</button>
+      {/if}
       {#each images.slice(0, 4) as m, i (m.id)}
         <button class="pic" aria-label={m.description ? `View picture: ${m.description}` : "View picture"} onclick={() => view(i)}>
           <img src={m.preview_url ?? m.url} alt={m.description ?? ""} loading="lazy" />
           {#if i === 3 && images.length > 4}<span class="more">+{images.length - 4}</span>{/if}
+          {#if m.description}<span class="alt" title={m.description}>ALT</span>{/if}
         </button>
       {/each}
     </div>
@@ -152,6 +161,11 @@
   .media.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
   .media.grid img { aspect-ratio: 1; height: 100%; }
   .pic { display: block; width: 100%; padding: 0; position: relative; cursor: zoom-in; }
+  .media { position: relative; }
+  .media.hidden img { filter: blur(28px) brightness(0.8); }
+  .cover { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: #fff; font-size: 14px; text-shadow: 0 1px 3px rgb(0 0 0 / 0.6); }
+  .hide { position: absolute; top: 8px; right: 8px; z-index: 1; padding: 2px 10px; border-radius: 12px; background: rgb(0 0 0 / 0.6); color: #fff; font-size: 13px; }
+  .alt { position: absolute; left: 8px; bottom: 8px; padding: 1px 5px; border-radius: 4px; background: rgb(0 0 0 / 0.7); color: #fff; font-size: 11px; font-weight: 700; letter-spacing: 0.03em; }
   .more { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgb(0 0 0 / 0.45); color: #fff; font-size: 22px; font-weight: 600; }
   :global(:root[data-density="compact"]) .media { margin: 8px 0 0; max-width: var(--media-max); }
   .link-card { display: flex; gap: 10px; margin-top: 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; color: var(--ink); }
