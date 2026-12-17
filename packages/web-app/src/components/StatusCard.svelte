@@ -8,6 +8,7 @@
   import { sanitize } from "../lib/sanitize.ts";
   import Avatar from "./Avatar.svelte";
   import CommunityPostCard from "./CommunityPostCard.svelte";
+  import HumanBadge from "./HumanBadge.svelte";
   import Icon from "./Icon.svelte";
 
   let { status: given, detail = false }: { status: MStatus; detail?: boolean } = $props();
@@ -78,7 +79,7 @@
     <a href="/@{s.account.acct}" class="who">
       <Avatar src={s.account.avatar} name={s.account.display_name || s.account.username} size={36} />
       <span class="names">
-        <strong>{s.account.display_name || s.account.username}</strong>
+        <strong>{s.account.display_name || s.account.username}<HumanBadge url={s.account.url} /></strong>
         <span class="meta">@{s.account.acct}</span>
       </span>
     </a>

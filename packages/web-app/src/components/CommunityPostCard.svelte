@@ -4,7 +4,10 @@
   import { lightbox } from "../lib/lightbox.svelte.ts";
   import { tapToOpen } from "../lib/tap.ts";
   import { markdown, textOf } from "../lib/sanitize.ts";
+  import { personUrl } from "../lib/humans.svelte.ts";
+  import { site } from "../lib/site.svelte.ts";
   import Avatar from "./Avatar.svelte";
+  import HumanBadge from "./HumanBadge.svelte";
   import Icon from "./Icon.svelte";
 
   let { view: given, showCommunity = true, detail = false }: { view: LPostView; showCommunity?: boolean; detail?: boolean } = $props();
@@ -52,7 +55,7 @@
       <Avatar src={v.creator.avatar} name={v.creator.display_name || v.creator.name} size={36} />
     </a>
     <span class="names">
-      <span class="line1"><a href="/@{acctOf(v.creator)}" class="name">{v.creator.display_name || v.creator.name}</a>{#if showCommunity}<span class="muted">{" in "}</span><a class="community" href="/c/{acctOf(v.community)}">{v.community.title || v.community.name}</a>{/if}</span>
+      <span class="line1"><a href="/@{acctOf(v.creator)}" class="name">{v.creator.display_name || v.creator.name}</a><HumanBadge url={personUrl(v.creator.actor_id, site.domain)} />{#if showCommunity}<span class="muted">{" in "}</span><a class="community" href="/c/{acctOf(v.community)}">{v.community.title || v.community.name}</a>{/if}</span>
       {#if showCommunity}<a class="meta" href="/c/{acctOf(v.community)}">!{acctOf(v.community)}</a>{:else}<a class="meta" href="/@{acctOf(v.creator)}">@{acctOf(v.creator)}</a>{/if}
     </span>
     <a class="meta when" href="/post/{p.id}">{ago(p.published)}</a>

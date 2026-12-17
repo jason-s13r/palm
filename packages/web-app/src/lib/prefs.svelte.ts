@@ -7,6 +7,9 @@ export type Scope = "following" | "local" | "known";
 /** The kinds of post the Home feed shows. */
 export type Kind = "posts" | "photos" | "communities" | "videos";
 export const KINDS: readonly Kind[] = ["posts", "photos", "communities", "videos"];
+/** How the Home feed is ordered, across every kind at once. */
+export type Sort = "hot" | "new" | "active" | "top-day" | "top-week" | "top-month" | "comments";
+export const SORTS: readonly Sort[] = ["hot", "new", "active", "top-day", "top-week", "top-month", "comments"];
 
 function read<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
   try {
@@ -44,9 +47,10 @@ class Prefs {
   keepPlaying = $state(read("palm.keepPlaying", ["on", "off"] as const, "on") === "on");
   scope = $state<Scope>(read("palm.scope", ["following", "local", "known"] as const, "following"));
   kinds = $state<Kind[]>(readKinds());
+  sort = $state<Sort>(read("palm.sort", SORTS, "new"));
   replies = $state(read("palm.replies", ["on", "off"] as const, "off") === "on");
 
-  set<K extends "density" | "theme" | "scope">(key: K, value: this[K]) {
+  set<K extends "density" | "theme" | "scope" | "sort">(key: K, value: this[K]) {
     this[key] = value;
     write(`palm.${key}`, value as string);
     apply();

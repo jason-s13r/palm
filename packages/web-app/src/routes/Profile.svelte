@@ -1,6 +1,8 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import Avatar from "../components/Avatar.svelte";
+  import HumanBadge from "../components/HumanBadge.svelte";
+  import Icon from "../components/Icon.svelte";
   import StatusCard from "../components/StatusCard.svelte";
   import { count, mastodon, type MAccount, type MRelationship, type MStatus } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
@@ -105,14 +107,19 @@
           <a class="btn quiet" href="/settings/profile">Edit profile</a>
         {:else}
           {#if auth.current && !account.bot}
-            <button class="btn quiet vouch" aria-pressed={vouched} disabled={vouching} onclick={vouch} title={vouched ? "Listed in your human.json. Tap to take it back." : "Add their profile to your human.json, saying a human writes it"}>
-              {vouched ? "Vouched human ✓" : "Vouch as human"}
-            </button>
+            <button
+              class="btn quiet vouch"
+              aria-pressed={vouched}
+              disabled={vouching}
+              onclick={vouch}
+              aria-label={vouched ? "Vouching for them as human. Take it back" : "Vouch for them as human"}
+              title={vouched ? "In your human.json as human. Tap to take it back." : "Vouch for them as human, in your human.json"}
+            ><Icon name="human" size={20} /></button>
           {/if}
           <button class="btn {rel?.following || rel?.requested ? 'quiet' : 'primary'}" onclick={follow}>{rel?.following ? "Following" : rel?.requested ? "Requested" : rel?.followed_by ? "Follow back" : "Follow"}</button>
         {/if}
       </div>
-      <h1>{account.display_name || account.username}</h1>
+      <h1>{account.display_name || account.username}<HumanBadge url={account.url} size={20} /></h1>
       <div class="meta">@{account.acct.includes("@") ? account.acct : `${account.acct}@${site.domain}`}{#if rel?.followed_by} · follows you{/if}{#if local && !account.bot}{" · "}<a href="/@{account.username}/human.json" data-external title="Who this person vouches for as human">human.json</a>{/if}</div>
       {#if account.note}<div class="content note">{@html sanitize(account.note)}</div>{/if}
       {#if account.fields.length}
@@ -142,7 +149,8 @@
   .info { padding: 0 var(--pad) var(--pad); }
   .pic { margin-top: -42px; width: 92px; padding: 4px; background: var(--surface); border-radius: 24%; position: relative; }
   .buttons { float: right; margin-top: -36px; display: flex; gap: 6px; }
-  .vouch[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+  .vouch { padding: 0 10px; }
+  .vouch[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
   h1 { margin: 8px 0 0; font-size: 22px; }
   .note { margin-top: 10px; }
   dl { margin: 12px 0 0; border: 1px solid var(--line); border-radius: var(--radius-sm); font-size: 14px; }

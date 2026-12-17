@@ -32,6 +32,8 @@
     compass: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM15.5 8.5l-2 5-5 2 2-5z",
     menu: "M4 7h16M4 12h16M4 17h16",
     filter: "M4 6h16M7 12h10M10 18h4",
+    // A person with a tick: vouched for as human.
+    human: "M10 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM3 20c1.2-3.5 3.8-5.5 7-5.5 1.3 0 2.5.3 3.5 1M15 18.5l2 2 4-4.5",
   };
   const FILLED = new Set(["play", "pause", "next"]);
 

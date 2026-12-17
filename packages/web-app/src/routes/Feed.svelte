@@ -7,30 +7,35 @@
   import VideoCard from "../components/VideoCard.svelte";
   import { lemmy, mastodon, peertube, type LPostView, type MStatus, type PTVideo } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
-  import { KINDS, prefs, type Kind, type Scope } from "../lib/prefs.svelte.ts";
+  import { rank, SORT_LABELS, windowStart, type Ranked } from "../lib/feed.ts";
+  import { KINDS, prefs, SORTS, type Kind, type Scope, type Sort } from "../lib/prefs.svelte.ts";
   import { site } from "../lib/site.svelte.ts";
 
   let { preset }: { preset?: "local" | "communities" | undefined } = $props();
 
-  type Item = { key: string; at: number; kind: Kind } & ({ type: "status"; s: MStatus } | { type: "community"; v: LPostView } | { type: "video"; video: PTVideo });
+  type Item = Ranked & { key: string; kind: Kind } & ({ type: "status"; s: MStatus } | { type: "community"; v: LPostView } | { type: "video"; video: PTVideo });
+
+  /** One place a feed reads from, newest first, a page at a time. */
+  interface Source {
+    /** The oldest thing read so far (ms); everything newer has been read. */
+    floor: number;
+    done: boolean;
+    active: () => boolean;
+    page: () => Promise<{ items: Item[]; oldest: number | null }>;
+  }
 
   let items = $state<Item[]>([]);
   let loading = $state(false);
   let error = $state("");
   let done = $state(false);
-
-  // Paging cursors for each source.
-  let statusMax: string | undefined;
-  let statusDone = false;
-  let communityPage = 1;
-  let communityDone = false;
-  let videoStart = 0;
-  let videoDone = false;
+  /** How far back the feed has read, for the note under it. */
+  let readBack = $state<number | null>(null);
 
   const signedIn = $derived(!!auth.current);
   // Signed out, the feed is this server's own public posts.
   const scope = $derived<Scope>(signedIn ? prefs.scope : "local");
   const kinds = $derived(prefs.kinds);
+  const sort = $derived<Sort>(prefs.sort);
 
   $effect(() => {
     if (preset === "local") untrack(() => prefs.set("scope", "local"));
@@ -43,78 +48,142 @@
   /** What signed-out visitors may see: this server's own people and communities. */
   const isLocalStatus = (s: MStatus) => !(s.reblog ?? s).account.acct.includes("@") && !s.account.acct.includes("@");
 
-  async function loadStatuses(): Promise<Item[]> {
-    if (statusDone || !(kinds.includes("posts") || kinds.includes("photos"))) return [];
-    const page = await (scope === "following" ? mastodon.home(statusMax) : scope === "local" ? mastodon.local(statusMax) : mastodon.known(statusMax));
-    statusMax = page.at(-1)?.id ?? statusMax;
-    if (!page.length) statusDone = true;
-    return page
-      .filter((s) => (signedIn || isLocalStatus(s)) && (prefs.replies || !s.in_reply_to_id))
-      .map((s) => ({ key: `s${s.id}`, at: Date.parse(s.created_at), kind: statusKind(s), type: "status" as const, s }))
-      .filter((i) => kinds.includes(i.kind));
+  const oldestOf = (times: number[]) => (times.length ? Math.min(...times) : null);
+
+  function statusSource(): Source {
+    let max: string | undefined;
+    return {
+      floor: Infinity,
+      done: false,
+      active: () => kinds.includes("posts") || kinds.includes("photos"),
+      async page() {
+        const page = await (scope === "following" ? mastodon.home(max) : scope === "local" ? mastodon.local(max) : mastodon.known(max));
+        max = page.at(-1)?.id ?? max;
+        const items = page
+          .filter((s) => (signedIn || isLocalStatus(s)) && (prefs.replies || !s.in_reply_to_id))
+          .map((s): Item => {
+            const o = s.reblog ?? s;
+            return { key: `s${o.id}`, at: Date.parse(s.created_at), points: o.favourites_count + o.reblogs_count, comments: o.replies_count, kind: statusKind(s), type: "status", s };
+          })
+          .filter((i) => kinds.includes(i.kind));
+        return { items, oldest: oldestOf(page.map((s) => Date.parse(s.created_at))) };
+      },
+    };
   }
 
-  async function loadCommunityPosts(): Promise<Item[]> {
-    if (communityDone || !kinds.includes("communities")) return [];
-    const type_ = scope === "following" ? "Subscribed" : scope === "local" ? "Local" : "All";
-    const { posts } = await lemmy.posts({ type_, page: communityPage }).catch(() => ({ posts: [] as LPostView[] }));
-    communityPage++;
-    if (!posts.length) communityDone = true;
-    return posts
-      .filter((v) => signedIn || v.community.local)
-      .map((v) => ({ key: `f${v.post.id}`, at: Date.parse(v.post.published), kind: "communities" as const, type: "community" as const, v }));
+  function communitySource(): Source {
+    let page = 1;
+    return {
+      floor: Infinity,
+      done: false,
+      active: () => kinds.includes("communities"),
+      async page() {
+        const type_ = scope === "following" ? "Subscribed" : scope === "local" ? "Local" : "All";
+        const { posts } = await lemmy.posts({ type_, sort: "New", page: page++ });
+        const items = posts
+          .filter((v) => signedIn || v.community.local)
+          .map((v): Item => ({
+            key: `f${v.post.id}`,
+            at: Date.parse(v.post.published),
+            points: v.counts.score,
+            comments: v.counts.comments,
+            active: v.counts.newest_comment_time ? Date.parse(v.counts.newest_comment_time) : null,
+            kind: "communities",
+            type: "community",
+            v,
+          }));
+        return { items, oldest: oldestOf(posts.map((v) => Date.parse(v.post.published))) };
+      },
+    };
   }
 
-  async function loadVideos(): Promise<Item[]> {
-    if (videoDone || !kinds.includes("videos")) return [];
-    const { data } =
-      scope === "following" ? await peertube.subscriptions(videoStart) : await peertube.videos(videoStart, scope === "local").catch(() => ({ data: [] as PTVideo[] }));
-    videoStart += data.length;
-    if (!data.length) videoDone = true;
-    return data
-      .filter((v) => signedIn || v.isLocal)
-      .map((video) => ({ key: `v${video.id}`, at: Date.parse(video.publishedAt), kind: "videos" as const, type: "video" as const, video }));
+  function videoSource(): Source {
+    let start = 0;
+    return {
+      floor: Infinity,
+      done: false,
+      active: () => kinds.includes("videos"),
+      async page() {
+        const { data } = scope === "following" ? await peertube.subscriptions(start) : await peertube.videos(start, scope === "local");
+        start += data.length;
+        const items = data
+          .filter((v) => signedIn || v.isLocal)
+          // Views count a little: a video watched a lot but liked little still did well.
+          .map((video): Item => ({ key: `v${video.id}`, at: Date.parse(video.publishedAt), points: video.likes - video.dislikes + Math.floor(video.views / 25), comments: 0, kind: "videos", type: "video", video }));
+        return { items, oldest: oldestOf(data.map((v) => Date.parse(v.publishedAt))) };
+      },
+    };
   }
 
-  /**
-   * Takes turns between the kinds, each newest first, so a busy community
-   * or a run of videos doesn't push everything else off the page.
-   */
-  function interleave(lists: Item[][]): Item[] {
-    const queues = lists.map((l) => [...l].sort((a, b) => b.at - a.at)).filter((q) => q.length);
-    const out: Item[] = [];
-    while (queues.some((q) => q.length)) {
-      // Each round, the kinds go in order of their newest item.
-      const round = queues.filter((q) => q.length).sort((a, b) => b[0]!.at - a[0]!.at);
-      for (const q of round) out.push(q.shift()!);
-    }
-    return out;
+  let sources: Source[] = [];
+  /** Read but not placed yet: older than some source has reached. */
+  let pending: Item[] = [];
+  let placed = new Set<string>();
+
+  /** Everything newer than this has been read from every source. */
+  const watermark = () => {
+    const live = sources.filter((s) => s.active() && !s.done);
+    return live.length ? Math.max(...live.map((s) => s.floor)) : -Infinity;
+  };
+
+  /** Reads the next page from the sources holding the feed back. */
+  async function round() {
+    const mark = watermark();
+    const behind = sources.filter((s) => s.active() && !s.done && s.floor === mark);
+    await Promise.all(
+      behind.map(async (source) => {
+        try {
+          const { items: page, oldest } = await source.page();
+          if (oldest === null) source.done = true;
+          else source.floor = Math.min(source.floor, oldest);
+          pending.push(...page);
+        } catch (e) {
+          // One service failing leaves the others' posts showing.
+          source.done = true;
+          error = e instanceof Error ? e.message : String(e);
+        }
+      }),
+    );
+  }
+
+  /** Places what every source has now read past, in the chosen order. */
+  function place(): number {
+    const mark = watermark();
+    const from = windowStart(sort);
+    const ready = pending.filter((i) => i.at >= mark);
+    pending = pending.filter((i) => i.at < mark);
+    // A community post or video also comes as a status; it shows once, as itself.
+    const others = new Set([...ready, ...pending, ...items].filter((i) => i.type !== "status").map((i) => i.key.slice(1)));
+    const fresh = ready.filter((i) => i.at >= from && !placed.has(i.key) && !(i.type === "status" && others.has(i.key.slice(1))));
+    for (const i of fresh) placed.add(i.key);
+    items = [...items, ...rank(fresh, sort)];
+    readBack = mark === -Infinity ? null : Math.max(mark, from);
+    return fresh.length;
   }
 
   async function more(reset = false) {
     if (loading) return;
     loading = true;
-    error = "";
     if (reset) {
       items = [];
+      error = "";
       done = false;
-      statusMax = undefined;
-      statusDone = communityDone = videoDone = false;
-      communityPage = 1;
-      videoStart = 0;
+      readBack = null;
+      pending = [];
+      placed = new Set();
+      sources = [statusSource(), communitySource(), videoSource()];
     }
     try {
-      const [statuses, communityPosts, videos] = await Promise.all([loadStatuses(), loadCommunityPosts(), loadVideos()]);
-      // A community post or video also appears as a status; it shows once, as itself.
-      const others = new Set([...communityPosts.map((i) => i.key.slice(1)), ...videos.map((i) => i.key.slice(1)), ...items.filter((i) => i.type !== "status").map((i) => i.key.slice(1))]);
-      const byKind = (k: Kind) => statuses.filter((i) => i.kind === k && !others.has((i.type === "status" ? (i.s.reblog ?? i.s) : null)?.id ?? ""));
-      const next = interleave([byKind("posts"), byKind("photos"), communityPosts, videos]);
-      const seen = new Set(items.map((i) => i.key));
-      items = [...items, ...next.filter((i) => !seen.has(i.key))];
-      done = statusDone && communityDone && videoDone;
-      if (!next.length && !done) done = true;
-    } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      // Ranked sorts read further before placing, so "Top this week" is the week's.
+      const want = sort === "new" ? 15 : 25;
+      const from = windowStart(sort);
+      let added = 0;
+      for (let rounds = 0; rounds < 12 && added < want; rounds++) {
+        await round();
+        added += place();
+        if (watermark() < from || watermark() === -Infinity) break;
+      }
+      done = watermark() === -Infinity || watermark() < from;
     } finally {
       loading = false;
     }
@@ -124,6 +193,7 @@
     void scope;
     void kinds.join();
     void prefs.replies;
+    void sort;
     void auth.current?.id;
     untrack(() => more(true));
   });
@@ -145,6 +215,13 @@
       <Icon name="chevron" size={14} />
     </label>
   {/if}
+  <label class="scope sort">
+    <span class="sr">Sort by</span>
+    <select value={prefs.sort} onchange={(e) => prefs.set("sort", e.currentTarget.value as Sort)}>
+      {#each SORTS as o (o)}<option value={o}>{SORT_LABELS[o]}</option>{/each}
+    </select>
+    <Icon name="chevron" size={14} />
+  </label>
   {#each KINDS as k (k)}
     <button class="chip" aria-pressed={kinds.includes(k)} onclick={() => prefs.toggleKind(k)} ondblclick={() => prefs.onlyKind(k)}>{LABELS[k]}</button>
   {/each}
@@ -183,6 +260,9 @@
     {:else}Nothing here yet.{/if}
   </div>
 {/if}
+{#if items.length && readBack !== null && readBack > 0}
+  <p class="meta back">Showing posts back to {new Date(readBack).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}{sort !== "new" ? `, ranked ${SORT_LABELS[sort].toLowerCase()} in stretches as you load more` : ""}.</p>
+{/if}
 {#if items.length && !done}
   <button class="btn quiet more" disabled={loading} onclick={() => more()}>{loading ? "Loading…" : "Load more"}</button>
 {:else if loading}
@@ -205,5 +285,8 @@
   .welcome { display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: var(--pad) calc(var(--pad) + 4px); }
   .welcome p { margin: 4px 0 0; font-size: 14px; }
   .more { align-self: center; margin-top: 8px; }
+  .sort select { background: var(--chip); color: var(--ink); }
+  .sort :global(svg) { color: var(--ink); }
+  .back { text-align: center; margin: 4px 0 0; }
   @media (max-width: 760px) { .welcome { flex-direction: column; align-items: flex-start; } }
 </style>

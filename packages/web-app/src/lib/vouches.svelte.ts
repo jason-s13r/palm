@@ -4,6 +4,7 @@
  */
 import { humanUrl, palm, type Vouch } from "./api.ts";
 import { auth } from "./auth.svelte.ts";
+import { humans } from "./humans.svelte.ts";
 
 class VouchStore {
   list = $state<Vouch[]>([]);
@@ -36,12 +37,14 @@ class VouchStore {
   async add(url: string): Promise<void> {
     const vouch = await palm.vouch(url);
     this.list = [vouch, ...this.list.filter((v) => v.url !== vouch.url)];
+    humans.forget();
   }
 
   async remove(url: string): Promise<void> {
     const key = humanUrl(url) ?? url;
     await palm.unvouch(key);
     this.list = this.list.filter((v) => v.url !== key);
+    humans.forget();
   }
 }
 

@@ -211,7 +211,7 @@ export interface LPostView {
   post: LPost;
   creator: LPerson;
   community: LCommunity;
-  counts: { comments: number; score: number; upvotes: number; downvotes: number };
+  counts: { comments: number; score: number; upvotes: number; downvotes: number; newest_comment_time?: string };
   my_vote?: number;
   saved: boolean;
   subscribed?: string;
