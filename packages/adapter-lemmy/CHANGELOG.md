@@ -1,5 +1,12 @@
 # Changelog
 
+## adapter-lemmy@0.10.1 (2026-12-17)
+
+### Fixes
+
+- people without a picture show the same pattern in every app
+
+
 ## adapter-lemmy@0.10.0 (2026-12-17)
 
 ### Features

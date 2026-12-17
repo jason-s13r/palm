@@ -1,5 +1,22 @@
 # Changelog
 
+## worker@0.20.0 (2026-12-17)
+
+### Features
+
+- follower and following lists show whose they are, under a short profile header
+
+- videos over 95 MB upload in pieces, as the PeerTube app sends them
+
+### Fixes
+
+- people without a picture show the same pattern in every app
+
+### Dependencies
+
+- adapter-lemmy: 0.10.0 -> 0.10.1
+
+
 ## worker@0.19.0 (2026-12-17)
 
 ### Features

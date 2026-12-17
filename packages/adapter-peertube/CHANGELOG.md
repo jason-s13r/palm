@@ -1,5 +1,12 @@
 # Changelog
 
+## adapter-peertube@0.5.1 (2026-12-17)
+
+### Fixes
+
+- people without a picture show the same pattern in every app
+
+
 ## adapter-peertube@0.5.0 (2026-12-17)
 
 ### Features
