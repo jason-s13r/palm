@@ -292,3 +292,30 @@ export async function rememberSoftware(db: D1Database, domain: string, software:
     .bind(domain.toLowerCase(), software, version, now())
     .run();
 }
+
+/** The servers behind what someone follows: people, communities and channels. */
+export async function followedServers(db: D1Database, accountId: number): Promise<string[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT DISTINCT a.domain AS domain FROM account_follows f JOIN accounts a ON a.id = f.target_id
+         WHERE f.account_id = ? AND a.ap_id IS NOT NULL
+       UNION
+       SELECT DISTINCT c.domain AS domain FROM community_subscriptions s JOIN communities c ON c.id = s.community_id
+         WHERE s.account_id = ? AND c.ap_id IS NOT NULL`,
+    )
+    .bind(accountId, accountId)
+    .all<{ domain: string }>();
+  return results.map((r) => r.domain.toLowerCase());
+}
+
+/** The servers palm has heard most from lately, busiest first. */
+export async function busiestServers(db: D1Database, limit: number, days = 14): Promise<string[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT a.domain AS domain, COUNT(*) AS n FROM posts p JOIN accounts a ON a.id = p.account_id
+       WHERE a.ap_id IS NOT NULL AND p.created_at > ? GROUP BY a.domain ORDER BY n DESC LIMIT ?`,
+    )
+    .bind(now() - days * 86_400, limit)
+    .all<{ domain: string }>();
+  return results.map((r) => r.domain.toLowerCase());
+}

@@ -273,26 +273,7 @@ export {
   setQuoteState,
 } from "./quotes.ts";
 export type { QuoteAuthorizationRow, QuotePolicy, QuoteState } from "./quotes.ts";
-export {
-  createStory,
-  endStory,
-  followerIdsMatching,
-  followsAccount,
-  isLive,
-  knownSoftware,
-  liveStoriesOf,
-  liveStoryCount,
-  MAX_STORIES,
-  publishStory,
-  recordStoryView,
-  rememberSoftware,
-  removeEndedStories,
-  storiesFor,
-  storyByApId,
-  storyById,
-  STORY_SECONDS,
-  storyViewers,
-} from "./stories.ts";
+export { MAX_STORIES, STORY_SECONDS, busiestServers, createStory, endStory, followedServers, followerIdsMatching, followsAccount, isLive, knownSoftware, liveStoriesOf, liveStoryCount, publishStory, recordStoryView, rememberSoftware, removeEndedStories, storiesFor, storyByApId, storyById, storyViewers } from "./stories.ts";
 export type { NewStory, Story } from "./stories.ts";
 export {
   channelOwnerId,

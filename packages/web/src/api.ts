@@ -1,5 +1,5 @@
 import type { RequestContext } from "@palm/core";
-import { accountById, addVouch, covers, humanDocs, humanUrl, localVouches, MAX_VOUCHES, removeVouch, storeHumanDoc, tokenGrant, vouchesOf, type Account } from "@palm/db";
+import { accountById, addVouch, busiestServers, covers, followedServers, humanDocs, knownSoftware, rememberSoftware, humanUrl, localVouches, MAX_VOUCHES, removeVouch, storeHumanDoc, tokenGrant, vouchesOf, type Account } from "@palm/db";
 import { Hono, type Context } from "hono";
 
 /**
@@ -17,6 +17,14 @@ import { Hono, type Context } from "hono";
  * hops 0 is the person themselves, 1 someone they vouch for, 2 someone vouched
  * for by someone they vouch for, and so on to MAX_HOPS. via is the first-hop
  * vouch the chain goes through.
+ *
+ * Servers: where to read further than this server, for feeds that reach
+ * other servers' own public timelines.
+ *   GET    /api/palm/v1/servers?scope=following|seen  → { servers: [{ domain, software, apis }] }
+ *   GET    /api/palm/v1/servers?domain=example.org
+ * apis says which client APIs a server answers (mastodon, lemmy, peertube).
+ *   GET    /api/palm/v1/remote?url=…   another server's public timeline, for
+ *          browsers its CORS rules keep out; read-only, a few paths only.
  */
 
 type Env = { Bindings: RequestContext; Variables: { account: Account; scopes: string[] } };
@@ -146,10 +154,10 @@ async function vouchesFrom(c: C, sites: string[], spend: () => boolean): Promise
   return out;
 }
 
-async function readCapped(response: Response): Promise<string | null> {
-  if (!response.ok || Number(response.headers.get("content-length") ?? 0) > MAX_DOC) return null;
+async function readCapped(response: Response, max = MAX_DOC): Promise<string | null> {
+  if (!response.ok || Number(response.headers.get("content-length") ?? 0) > max) return null;
   const text = await response.text();
-  return text.length > MAX_DOC ? null : text;
+  return text.length > max ? null : text;
 }
 
 /** Finds a site's human.json from the link on its page, as verifiers do, and returns its vouches. */
@@ -172,6 +180,89 @@ async function readHumanJson(site: string, userAgent: string): Promise<string[] 
     .filter((u): u is string => !!u)
     .slice(0, MAX_VOUCHES);
 }
+
+// --- other servers ------------------------------------------------------------
+
+/** Which client APIs a server's software answers, by its nodeinfo name. */
+function apisOf(software: string | null, version: string | null): string[] {
+  if (!software) return [];
+  if (software === "palm" || (version ?? "").includes("+palm.")) return ["mastodon", "lemmy", "peertube"];
+  if (["mastodon", "hometown", "glitchcafe", "pixelfed", "akkoma", "pleroma", "gotosocial", "iceshrimp", "sharkey", "friendica"].includes(software)) return ["mastodon"];
+  if (software === "lemmy") return ["lemmy"];
+  if (software === "peertube") return ["peertube"];
+  return [];
+}
+
+/** A server's software from nodeinfo, kept a week (shared with the story check). */
+async function softwareOf(c: C, domain: string, spend: () => boolean): Promise<{ software: string | null; version: string | null } | null> {
+  const db = c.env.bindings.DB;
+  const known = await knownSoftware(db, domain);
+  if (known) return known;
+  if (!spend()) return null;
+  let unreachable = false;
+  const get = async (url: string) => {
+    const res = await fetch(url, { headers: { accept: "application/json", "user-agent": userAgent(c) }, signal: AbortSignal.timeout(4000) }).catch(() => null);
+    // No answer, or a server error: worth asking again next time, not remembering.
+    if (!res || res.status >= 500) unreachable = true;
+    return res?.ok ? ((await res.json().catch(() => null)) as Record<string, unknown> | null) : null;
+  };
+  const links = (await get(`https://${domain}/.well-known/nodeinfo`))?.links;
+  const href = Array.isArray(links) ? links.map((l) => (l as { href?: unknown }).href).find((h): h is string => typeof h === "string") : undefined;
+  const info = href ? await get(href) : null;
+  if (unreachable) return null;
+  const sw = info?.software as { name?: unknown; version?: unknown } | undefined;
+  const found = { software: typeof sw?.name === "string" ? sw.name.toLowerCase() : null, version: typeof sw?.version === "string" ? sw.version : null };
+  await rememberSoftware(db, domain, found.software, found.version);
+  return found;
+}
+
+const userAgent = (c: C) => `palm/${c.env.version} (+https://${c.env.domain.domain})`;
+const isDomain = (d: string) => /^(?=.{1,253}$)([a-z0-9-]+\.)+[a-z]{2,63}$/.test(d) && !/^[0-9.]+$/.test(d);
+/** Busiest servers a "servers palm has seen" feed reads from. */
+const SEEN_SERVERS = 12;
+
+app.get("/servers", async (c) => {
+  const db = c.env.bindings.DB;
+  const one = c.req.query("domain")?.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  let domains: string[];
+  if (one !== undefined) {
+    if (!isDomain(one)) return error(c, 422, "That isn't a server address");
+    domains = [one];
+  } else if (c.req.query("scope") === "seen") domains = await busiestServers(db, SEEN_SERVERS);
+  else domains = await followedServers(db, c.get("account").id);
+  domains = domains.filter((d) => d !== c.env.domain.domain);
+  // Nodeinfo for servers palm hasn't checked this week: a few per request.
+  let budget = 8;
+  const spend = () => budget-- > 0;
+  const servers = await Promise.all(
+    domains.map(async (domain) => {
+      const sw = await softwareOf(c, domain, spend);
+      return { domain, software: sw?.software ?? null, apis: apisOf(sw?.software ?? null, sw?.version ?? null), checked: sw !== null };
+    }),
+  );
+  return c.json({ servers }, 200, { "cache-control": "private, max-age=300" });
+});
+
+/** Public, read-only timelines a browser may ask palm to fetch for it. */
+const REMOTE_PATHS = /^\/api\/(v1\/timelines\/public|v3\/post\/list|v3\/community\/list|v1\/videos|v1\/config\/about|v1\/server\/stats|v1\/instance|v3\/site)$/;
+const MAX_REMOTE = 2_000_000;
+
+app.get("/remote", async (c) => {
+  let url: URL;
+  try {
+    url = new URL(c.req.query("url") ?? "");
+  } catch {
+    return error(c, 422, "url must be an address");
+  }
+  if (url.protocol !== "https:" || url.port || url.username || !isDomain(url.hostname) || !REMOTE_PATHS.test(url.pathname)) {
+    return error(c, 422, "palm only reads other servers' public timelines");
+  }
+  const res = await fetch(url, { headers: { accept: "application/json", "user-agent": userAgent(c) }, signal: AbortSignal.timeout(6000) }).catch(() => null);
+  if (!res) return c.json({ error: "The server didn't answer" }, 502);
+  const text = await readCapped(res, MAX_REMOTE);
+  if (text === null) return c.json({ error: `The server answered ${res.status}` }, 502);
+  return c.body(text, 200, { "content-type": "application/json", "cache-control": "private, max-age=60" });
+});
 
 app.notFound((c) => c.json({ error: "Record not found" }, 404));
 
