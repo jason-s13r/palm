@@ -23,6 +23,7 @@ export type Route =
   | { name: "lists" }
   | { name: "blocks" }
   | { name: "votes" }
+  | { name: "admin" }
   | { name: "peertubeServers" }
   | { name: "community"; name_: string }
   | { name: "compose" }
@@ -63,6 +64,7 @@ export function match(path: string, search = ""): Route {
   if (p === "/lists") return { name: "lists" };
   if (p === "/blocks") return { name: "blocks" };
   if (p === "/votes") return { name: "votes" };
+  if (p === "/admin") return { name: "admin" };
   if (p === "/peertube-servers") return { name: "peertubeServers" };
   if (p === "/resolve") return { name: "resolve", url: new URLSearchParams(search).get("url") ?? "" };
   if (p === "/about") return { name: "about" };

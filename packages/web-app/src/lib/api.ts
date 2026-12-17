@@ -263,6 +263,17 @@ export const lemmy = {
     get<{ comments: LCommentView[] }>("/api/v3/comment/list", { type_: "All", sort: "New", limit: 20, page, ...(score > 0 ? { liked_only: true } : { disliked_only: true }) }),
   /** A person's comments, newest first, as Lemmy's profile shows them. */
   personComments: (username: string, page = 1) => get<{ comments: LCommentView[] }>("/api/v3/user", { username, sort: "New", limit: 20, page }),
+  // Admin: reports, removals, bans and blocked servers, as Lemmy apps' admin screens do them.
+  postReports: () => get<{ post_reports: LReport[] }>("/api/v3/post/report/list", { unresolved_only: true, limit: 50 }),
+  commentReports: () => get<{ comment_reports: LReport[] }>("/api/v3/comment/report/list", { unresolved_only: true, limit: 50 }),
+  resolveReport: (kind: "post" | "comment", report_id: number) => put<unknown>(`/api/v3/${kind}/report/resolve`, { report_id, resolved: true }),
+  remove: (kind: "post" | "comment", id: number, reason: string) =>
+    post<unknown>(`/api/v3/${kind}/remove`, { [`${kind}_id`]: id, removed: true, reason }),
+  ban: (person_id: number, ban: boolean, remove_data = false) => post<unknown>("/api/v3/user/ban", { person_id, ban, remove_data }),
+  banned: () => get<{ banned: { person: LPerson }[] }>("/api/v3/user/banned"),
+  person: (username: string) => get<{ person_view: { person: LPerson } }>("/api/v3/user", { username, limit: 1 }),
+  instances: () => get<{ federated_instances: { blocked: { domain: string }[] } }>("/api/v3/federated_instances"),
+  setBlockedServers: (domains: string[]) => put<unknown>("/api/v3/site", { blocked_instances: domains }),
   hidePost: (post_id: number, hide: boolean) => post<{ success: boolean }>("/api/v3/post/hide", { post_ids: [post_id], hide }),
   community: (name: string) => get<{ community_view: LCommunityView; moderators: { moderator: LPerson }[] }>("/api/v3/community", { name }),
   communities: (type_: "Subscribed" | "Local" | "All" = "Subscribed", sort = "Active", page = 1) =>
@@ -340,6 +351,17 @@ export const peertube = {
     post<void>(`/api/v1/videos/${id}/studio/edit`, { tasks: [{ name: "cut", options: { ...(start !== undefined ? { start } : {}), ...(end !== undefined ? { end } : {}) } }] }),
   stats: () => get<PTStats>("/api/v1/server/stats"),
 };
+
+/** A report on a post or a comment, with what it's about. */
+export interface LReport {
+  post_report?: { id: number; reason: string; published: string };
+  comment_report?: { id: number; reason: string; published: string };
+  creator: LPerson;
+  post_creator?: LPerson;
+  comment_creator?: LPerson;
+  post: LPost;
+  comment?: { id: number; content: string };
+}
 
 /** Lemmy's site, for its figures. */
 export interface LSite {

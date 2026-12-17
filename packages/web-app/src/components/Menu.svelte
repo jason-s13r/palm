@@ -27,6 +27,7 @@
     <a role="menuitem" href="/votes" onclick={onclose}>Your votes</a>
     <a role="menuitem" href="/lists" onclick={onclose}>Lists</a>
     <a role="menuitem" href="/blocks" onclick={onclose}>Blocked and muted</a>
+    {#if auth.current?.admin}<a role="menuitem" href="/admin" onclick={onclose}>Admin</a>{/if}
     <a role="menuitem" href="/settings/profile" onclick={onclose}>Settings</a>
   {:else}
     <button role="menuitem" class="strong" onclick={() => beginSignIn()}>Sign in</button>

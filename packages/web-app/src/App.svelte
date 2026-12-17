@@ -21,6 +21,7 @@
   import Lists from "./routes/Lists.svelte";
   import Blocks from "./routes/Blocks.svelte";
   import Votes from "./routes/Votes.svelte";
+  import Admin from "./routes/Admin.svelte";
   import PeerTubeServers from "./routes/PeerTubeServers.svelte";
   import Compose from "./routes/Compose.svelte";
   import Explore from "./routes/Explore.svelte";
@@ -142,6 +143,8 @@
         <Lists />
       {:else if r.name === "blocks"}
         <Blocks />
+      {:else if r.name === "admin"}
+        <Admin />
       {:else if r.name === "votes"}
         <Votes />
       {:else if r.name === "creator"}
