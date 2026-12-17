@@ -35,8 +35,9 @@ export function accountView(ctx: RequestContext, a: Account, counts?: { follower
     followersCount: counts?.followers ?? a.remoteCounts.followers ?? 0,
     createdAt: iso(a.createdAt),
     updatedAt: iso(a.fetchedAt ?? a.createdAt),
-    avatars: images(ctx, a.avatarUrl, local),
-    avatar: images(ctx, a.avatarUrl, local)[0] ?? null,
+    // People without a picture get the same pattern Mastodon's API shows them with.
+    avatars: a.avatarUrl ? images(ctx, a.avatarUrl, local) : images(ctx, urls.avatar(ctx.domain.domain, a.apId ?? urls.user(a.domain, a.username)), true),
+    avatar: (a.avatarUrl ? images(ctx, a.avatarUrl, local) : images(ctx, urls.avatar(ctx.domain.domain, a.apId ?? urls.user(a.domain, a.username)), true))[0] ?? null,
     hostRedundancyAllowed: false,
     displayName: a.displayName || a.username,
     description: a.bio ? a.bio.replace(/<[^>]+>/g, "") : "",

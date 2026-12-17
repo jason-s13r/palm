@@ -48,7 +48,8 @@ export function person(ctx: RequestContext, account: Account): Person {
     name: account.username,
     ...(account.displayName ? { display_name: account.displayName } : {}),
     ...(account.bio ? { bio: local ? account.bio : htmlToText(account.bio) } : {}),
-    ...(account.avatarUrl ? { avatar: local ? account.avatarUrl : urls.proxy(ctx.domain.domain, account.avatarUrl) } : {}),
+    // People without a picture get the same pattern Mastodon's API shows them with.
+    avatar: account.avatarUrl ? (local ? account.avatarUrl : urls.proxy(ctx.domain.domain, account.avatarUrl)) : urls.avatar(ctx.domain.domain, account.apId ?? urls.user(account.domain, account.username)),
     ...(account.headerUrl ? { banner: local ? account.headerUrl : urls.proxy(ctx.domain.domain, account.headerUrl) } : {}),
     banned: false,
     published: iso(account.createdAt),
