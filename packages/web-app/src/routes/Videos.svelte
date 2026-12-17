@@ -60,8 +60,8 @@
   {#if signedIn}
     <button class="chip" aria-pressed={scope === "subscriptions"} onclick={() => (chosen = "subscriptions")}>Subscriptions</button>
     <button class="chip" aria-pressed={scope === "local"} onclick={() => (chosen = "local")}>{site.domain}</button>
-    <button class="chip" aria-pressed={scope === "servers"} onclick={() => (chosen = "servers")}>Servers you follow</button>
-    <button class="chip" aria-pressed={scope === "seen"} onclick={() => (chosen = "seen")}>Servers palm has seen</button>
+    <button class="chip" aria-pressed={scope === "servers"} onclick={() => (chosen = "servers")}>Nearby servers</button>
+    <button class="chip" aria-pressed={scope === "seen"} onclick={() => (chosen = "seen")}>Wider fediverse</button>
   {/if}
   {#if !reaching}<label class="sort">
     <span class="sr">Sort videos</span>

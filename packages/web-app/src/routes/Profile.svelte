@@ -4,7 +4,8 @@
   import HumanBadge from "../components/HumanBadge.svelte";
   import Icon from "../components/Icon.svelte";
   import StatusCard from "../components/StatusCard.svelte";
-  import { count, mastodon, statusHref, type MAccount, type MRelationship, type MStatus } from "../lib/api.ts";
+  import CommentRow from "../components/CommentRow.svelte";
+  import { count, lemmy, mastodon, statusHref, type LCommentView, type MAccount, type MList, type MRelationship, type MStatus } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { sanitize } from "../lib/sanitize.ts";
   import { site } from "../lib/site.svelte.ts";
@@ -15,7 +16,11 @@
   let account = $state<MAccount | null>(null);
   let rel = $state<MRelationship | null>(null);
   let statuses = $state<MStatus[]>([]);
-  let tab = $state<"posts" | "media">("posts");
+  let tab = $state<"posts" | "media" | "comments">("posts");
+  let comments = $state<LCommentView[]>([]);
+  let commentPage = $state(1);
+  let more = $state(false);
+  let lists = $state<MList[]>([]);
   let error = $state("");
   let loading = $state(false);
   let done = $state(false);
@@ -46,6 +51,15 @@
     if (!account || loading) return;
     loading = true;
     try {
+      if (tab === "comments") {
+        // A Lemmy profile's comments, newest first.
+        const at = reset ? 1 : commentPage + 1;
+        const got = (await lemmy.personComments(account.acct, at).catch(() => ({ comments: [] }))).comments;
+        comments = reset ? got : [...comments, ...got];
+        commentPage = at;
+        done = got.length < 20;
+        return;
+      }
       const max = reset ? undefined : statuses.at(-1)?.id;
       const page = await mastodon.accountStatuses(account.id, max, tab === "media");
       statuses = reset ? page : [...statuses, ...page];
@@ -82,6 +96,30 @@
     }
   }
 
+  async function setBlock(on: boolean) {
+    if (!account) return;
+    if (on && !confirm(`Block @${account.acct}? They stop following you, and you stop seeing each other's posts.`)) return;
+    rel = await mastodon.block(account.id, on).catch(() => rel);
+    more = false;
+  }
+  async function setMute(on: boolean) {
+    if (!account) return;
+    rel = await mastodon.mute(account.id, on).catch(() => rel);
+    more = false;
+  }
+  async function openMore() {
+    more = !more;
+    if (more && !lists.length) lists = await mastodon.lists().catch(() => []);
+  }
+  async function addToList(l: MList) {
+    if (!account) return;
+    await mastodon.addToList(l.id, account.id).then(
+      () => (error = ""),
+      (e: unknown) => (error = e instanceof Error && /follow/i.test(e.message) ? "Lists hold people you follow: follow them first." : String(e)),
+    );
+    more = false;
+  }
+
   async function follow() {
     if (!auth.current) return beginSignIn();
     if (!account) return;
@@ -116,6 +154,17 @@
               title={vouched ? "In your human.json as human. Tap to take it back." : "Vouch for them as human, in your human.json"}
             ><Icon name="human" size={20} /></button>
           {/if}
+          <span class="more-wrap">
+            <button class="btn quiet" aria-label="More actions" aria-expanded={more} onclick={openMore}>⋯</button>
+            {#if more}
+              <div class="more-menu" role="menu">
+                <button role="menuitem" onclick={() => setMute(!rel?.muting)}>{rel?.muting ? "Unmute" : "Mute"}</button>
+                <button role="menuitem" class="danger" onclick={() => setBlock(!rel?.blocking)}>{rel?.blocking ? "Unblock" : "Block"}</button>
+                {#each lists as l (l.id)}<button role="menuitem" onclick={() => addToList(l)}>Add to “{l.title}”</button>{/each}
+                <a role="menuitem" href="/lists">Lists…</a>
+              </div>
+            {/if}
+          </span>
           <button class="btn {rel?.following || rel?.requested ? 'quiet' : 'primary'}" onclick={follow}>{rel?.following ? "Following" : rel?.requested ? "Requested" : rel?.followed_by ? "Follow back" : "Follow"}</button>
         {/if}
       </div>
@@ -134,9 +183,14 @@
     <nav class="tabs" aria-label="Profile sections">
       <button aria-pressed={tab === "posts"} onclick={() => (tab = "posts")}>Posts</button>
       <button aria-pressed={tab === "media"} onclick={() => (tab = "media")}>Media</button>
+      <button aria-pressed={tab === "comments"} onclick={() => (tab = "comments")}>Comments</button>
     </nav>
   </section>
-  {#if tab === "media"}
+  {#if tab === "comments"}
+    {#each comments as c (c.comment.id)}<CommentRow view={c} />{/each}
+    {#if !loading && !comments.length}<div class="empty">No comments yet.</div>{/if}
+    {#if comments.length && !done}<button class="btn quiet more" disabled={loading} onclick={() => load()}>{loading ? "Loading…" : "Load more"}</button>{/if}
+  {:else if tab === "media"}
     <!-- Pixelfed's grid: the first picture of each post, square. -->
     <div class="grid">
       {#each statuses as s (s.id)}
@@ -152,8 +206,8 @@
   {:else}
     {#each statuses as s (s.id)}<StatusCard status={s} />{/each}
   {/if}
-  {#if !loading && !statuses.length}<div class="empty">No posts yet.</div>{/if}
-  {#if statuses.length && !done}<button class="btn quiet more" disabled={loading} onclick={() => load()}>{loading ? "Loading…" : "Load more"}</button>{/if}
+  {#if tab !== "comments" && !loading && !statuses.length}<div class="empty">No posts yet.</div>{/if}
+  {#if tab !== "comments" && statuses.length && !done}<button class="btn quiet more" disabled={loading} onclick={() => load()}>{loading ? "Loading…" : "Load more"}</button>{/if}
 {:else if !error}
   <div class="empty">Loading…</div>
 {/if}
@@ -165,6 +219,10 @@
   .pic { margin-top: -42px; width: 92px; padding: 4px; background: var(--surface); border-radius: 24%; position: relative; }
   .buttons { float: right; margin-top: -36px; display: flex; gap: 6px; }
   .vouch { padding: 0 10px; }
+  .more-wrap { position: relative; }
+  .more-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 200px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); box-shadow: 0 6px 24px rgb(0 0 0 / 0.15); display: flex; flex-direction: column; padding: 4px 0; }
+  .more-menu > * { text-align: left; padding: 10px 14px; font-size: 14px; color: var(--ink); }
+  .more-menu .danger { color: var(--danger); }
   .vouch[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
   h1 { margin: 8px 0 0; font-size: 22px; }
   .note { margin-top: 10px; }
@@ -177,7 +235,7 @@
   .stats { display: flex; gap: 16px; margin-top: 12px; }
   .stats strong { color: var(--ink); }
   .stats a { color: inherit; }
-  .tabs { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); }
+  .tabs { display: grid; grid-template-columns: 1fr 1fr 1fr; border-top: 1px solid var(--line); }
   .tabs button { min-height: 44px; font-size: 14px; color: var(--muted); }
   .tabs button[aria-pressed="true"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
   .more { align-self: center; }

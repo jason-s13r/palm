@@ -15,6 +15,7 @@
     type PTChannel,
   } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
+  import { router } from "../lib/router.svelte.ts";
   import { site } from "../lib/site.svelte.ts";
 
   /** seen: everything palm has heard of; local: this server only. */
@@ -39,8 +40,27 @@
   // Signed out, Explore shows what's on this server.
   const scope = $derived<Where>(signedIn ? where : "local");
 
+  /** Communities busiest right now (Lemmy's Hot), as Voyager's search page shows them. */
+  let trending = $state<LCommunityView[]>([]);
+  let picking = $state(false);
+
+  /** A community at random, from a random page of everything palm knows. */
+  async function random() {
+    picking = true;
+    try {
+      const pick = async (page: number) => (await lemmy.communities(scope === "local" ? "Local" : "All", "New", page)).communities;
+      let pool = await pick(1 + Math.floor(Math.random() * 4));
+      if (!pool.length) pool = await pick(1);
+      const c = pool[Math.floor(Math.random() * pool.length)];
+      if (c) router.go(`/c/${acctOf(c.community)}`);
+    } finally {
+      picking = false;
+    }
+  }
+
   $effect(() => {
     const local = scope === "local";
+    lemmy.communities(local ? "Local" : "All", "Hot").then((x) => (trending = x.communities.slice(0, 6)), () => (trending = []));
     lemmy.communities(local ? "Local" : "All", "TopMonth").then((x) => (communities = x.communities), () => (communities = []));
     mastodon.directory(local).then((x) => (people = x), () => (people = []));
   });
@@ -111,13 +131,29 @@
   {#if serverish}<a class="browse" href="/servers/{serverish}">Browse {serverish}'s own posts →</a>{/if}
   {#if signedIn}
     <div class="chips">
-      <button class="chip" aria-pressed={where === "seen"} onclick={() => (where = "seen")}>Servers palm has seen</button>
+      <button class="chip" aria-pressed={where === "seen"} onclick={() => (where = "seen")}>Wider fediverse</button>
       <button class="chip" aria-pressed={where === "local"} onclick={() => (where = "local")}>{site.domain}</button>
     </div>
   {/if}
 </section>
 
 {#if searchError}<div class="error">{searchError}</div>{/if}
+
+{#if trending.length}
+  <section class="card list">
+    <h2>Trending communities</h2>
+    {#each trending as c (c.community.id)}
+      <a class="row" href="/c/{acctOf(c.community)}">
+        <span class="glyph trend" aria-hidden="true">↗</span>
+        <span class="grow"><strong>{c.community.title || c.community.name}</strong><span class="meta">!{acctOf(c.community)}</span></span>
+      </a>
+    {/each}
+    <button class="row random" disabled={picking} onclick={random}>
+      <span class="glyph" aria-hidden="true">⤨</span>
+      <span class="grow"><strong>{picking ? "Picking…" : "Random community"}</strong></span>
+    </button>
+  </section>
+{/if}
 {#if found}
   {#if found.people.length || found.communities.length || found.channels.length}
     <section class="card list">
@@ -205,6 +241,8 @@
   .search { display: flex; gap: 8px; }
   .search input { flex: 1; min-width: 0; min-height: 40px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0 12px; font-size: 15px; }
   .hint { margin: 0; }
+  .trend { color: var(--accent); font-weight: 700; }
+  .random { width: 100%; text-align: left; }
   .browse { font-weight: 600; }
   .list { display: flex; flex-direction: column; }
   h2 { margin: 0; padding: 12px var(--pad) 6px; font-size: 12px; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; color: var(--muted); }

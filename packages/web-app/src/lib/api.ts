@@ -120,6 +120,11 @@ export interface MNotification {
   status?: MStatus;
 }
 
+export interface MList {
+  id: string;
+  title: string;
+}
+
 export interface MRelationship {
   id: string;
   following: boolean;
@@ -142,6 +147,19 @@ export const mastodon = {
   lookup: (acct: string) => get<MAccount>("/api/v1/accounts/lookup", { acct }),
   accountStatuses: (id: string, max_id?: string, only_media = false) =>
     get<MStatus[]>(`/api/v1/accounts/${id}/statuses`, { max_id, limit: 20, exclude_replies: true, only_media: only_media || undefined }),
+  lists: () => get<MList[]>("/api/v1/lists"),
+  createList: (title: string) => post<MList>("/api/v1/lists", { title }),
+  renameList: (id: string, title: string) => put<MList>(`/api/v1/lists/${id}`, { title }),
+  deleteList: (id: string) => call<null>("DELETE", `/api/v1/lists/${id}`),
+  listAccounts: (id: string) => get<MAccount[]>(`/api/v1/lists/${id}/accounts`, { limit: 0 }),
+  addToList: (id: string, accountId: string) => post<null>(`/api/v1/lists/${id}/accounts`, { account_ids: [accountId] }),
+  removeFromList: (id: string, accountId: string) => call<null>("DELETE", `/api/v1/lists/${id}/accounts`, { json: { account_ids: [accountId] } }),
+  listTimeline: (id: string, max_id?: string) => get<MStatus[]>(`/api/v1/timelines/list/${id}`, { max_id, limit: 20 }),
+  searchFollowing: (q: string) => get<MAccount[]>("/api/v1/accounts/search", { q, following: true, limit: 10 }),
+  blocks: () => get<MAccount[]>("/api/v1/blocks", { limit: 80 }),
+  mutes: () => get<MAccount[]>("/api/v1/mutes", { limit: 80 }),
+  block: (id: string, on: boolean) => post<MRelationship>(`/api/v1/accounts/${id}/${on ? "block" : "unblock"}`),
+  mute: (id: string, on: boolean) => post<MRelationship>(`/api/v1/accounts/${id}/${on ? "mute" : "unmute"}`),
   relationships: (id: string) => get<MRelationship[]>("/api/v1/accounts/relationships", { "id[]": id }),
   follow: (id: string) => post<MRelationship>(`/api/v1/accounts/${id}/follow`),
   unfollow: (id: string) => post<MRelationship>(`/api/v1/accounts/${id}/unfollow`),
@@ -213,6 +231,7 @@ export interface LPostView {
   creator: LPerson;
   community: LCommunity;
   counts: { comments: number; score: number; upvotes: number; downvotes: number; newest_comment_time?: string };
+  hidden?: boolean;
   my_vote?: number;
   saved: boolean;
   subscribed?: string;
@@ -233,12 +252,18 @@ export interface LCommunityView {
 }
 
 export const lemmy = {
-  posts: (q: { type_?: "All" | "Local" | "Subscribed"; sort?: string; page?: number; community_name?: string }) =>
+  posts: (q: { type_?: "All" | "Local" | "Subscribed"; sort?: string; page?: number; community_name?: string; liked_only?: boolean; disliked_only?: boolean; show_hidden?: boolean }) =>
     get<{ posts: LPostView[] }>("/api/v3/post/list", { limit: 20, sort: "New", ...q }),
   post: (id: string | number) => get<{ post_view: LPostView; community_view: LCommunityView; moderators: { moderator: LPerson }[] }>("/api/v3/post", { id }),
   comments: (post_id: string | number, sort = "Top") =>
     get<{ comments: LCommentView[] }>("/api/v3/comment/list", { post_id, sort, max_depth: 8, limit: 200, type_: "All" }),
   comment: (id: string | number) => get<{ comment_view: LCommentView }>("/api/v3/comment", { id }),
+  /** Comments you voted on: 1 up, -1 down. */
+  votedComments: (score: 1 | -1, page = 1) =>
+    get<{ comments: LCommentView[] }>("/api/v3/comment/list", { type_: "All", sort: "New", limit: 20, page, ...(score > 0 ? { liked_only: true } : { disliked_only: true }) }),
+  /** A person's comments, newest first, as Lemmy's profile shows them. */
+  personComments: (username: string, page = 1) => get<{ comments: LCommentView[] }>("/api/v3/user", { username, sort: "New", limit: 20, page }),
+  hidePost: (post_id: number, hide: boolean) => post<{ success: boolean }>("/api/v3/post/hide", { post_ids: [post_id], hide }),
   community: (name: string) => get<{ community_view: LCommunityView; moderators: { moderator: LPerson }[] }>("/api/v3/community", { name }),
   communities: (type_: "Subscribed" | "Local" | "All" = "Subscribed", sort = "Active", page = 1) =>
     get<{ communities: LCommunityView[] }>("/api/v3/community/list", { type_, sort, limit: 50, page }),

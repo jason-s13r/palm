@@ -18,6 +18,9 @@
   import ServerFeed from "./routes/ServerFeed.svelte";
   import ServerAbout from "./routes/ServerAbout.svelte";
   import Creator from "./routes/Creator.svelte";
+  import Lists from "./routes/Lists.svelte";
+  import Blocks from "./routes/Blocks.svelte";
+  import Votes from "./routes/Votes.svelte";
   import PeerTubeServers from "./routes/PeerTubeServers.svelte";
   import Compose from "./routes/Compose.svelte";
   import Explore from "./routes/Explore.svelte";
@@ -135,6 +138,12 @@
         <ServerFeed domain={r.domain} />
       {:else if r.name === "serverAbout"}
         <ServerAbout domain={r.domain} />
+      {:else if r.name === "lists"}
+        <Lists />
+      {:else if r.name === "blocks"}
+        <Blocks />
+      {:else if r.name === "votes"}
+        <Votes />
       {:else if r.name === "creator"}
         <Creator />
       {:else if r.name === "peertubeServers"}

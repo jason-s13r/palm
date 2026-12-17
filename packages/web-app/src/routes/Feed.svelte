@@ -5,7 +5,7 @@
   import StatusCard from "../components/StatusCard.svelte";
   import Stories from "../components/Stories.svelte";
   import VideoCard from "../components/VideoCard.svelte";
-  import { lemmy, mastodon, peertube, type LPostView, type MStatus, type PTVideo } from "../lib/api.ts";
+  import { lemmy, mastodon, peertube, type LPostView, type MList, type MStatus, type PTVideo } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { fromLemmy, fromMastodon, fromPeerTube, remoteGet, server as lookupServer, servers as serverList, type Server } from "../lib/remote.ts";
   import { rank, SORT_LABELS, windowStart, type Ranked } from "../lib/feed.ts";
@@ -46,6 +46,33 @@
   const scope = $derived<Scope>(signedIn ? (scopeOnly ?? prefs.scope) : "local");
   const kinds = $derived(kindsOnly ?? prefs.kinds);
   const sort = $derived<Sort>(bare ? "new" : prefs.sort);
+  /** A Mastodon list in place of a scope: its people's statuses only. */
+  const list = $derived(signedIn && !bare && !only ? prefs.list : "");
+  let lists = $state<MList[]>([]);
+  $effect(() => {
+    if (signedIn && !bare && !only) mastodon.lists().then((l) => (lists = l), () => (lists = []));
+  });
+
+  function listSource(id: string): Source {
+    let max: string | undefined;
+    return {
+      floor: Infinity,
+      done: false,
+      active: () => kinds.includes("posts") || kinds.includes("photos"),
+      async page() {
+        const page = await mastodon.listTimeline(id, max);
+        max = page.at(-1)?.id ?? max;
+        const items = page
+          .filter((s) => prefs.replies || !s.in_reply_to_id)
+          .map((s): Item => {
+            const o = s.reblog ?? s;
+            return { key: `s${o.id}`, at: Date.parse(s.created_at), points: o.favourites_count + o.reblogs_count, comments: o.replies_count, kind: statusKind(s), type: "status", s };
+          })
+          .filter((i) => kinds.includes(i.kind));
+        return { items, oldest: oldestOf(page.map((s) => Date.parse(s.created_at))) };
+      },
+    };
+  }
 
   $effect(() => {
     if (preset === "local") untrack(() => prefs.set("scope", "local"));
@@ -259,6 +286,8 @@
         reading = srv ? [srv] : [];
         sources = srv ? remoteSources(srv) : [];
         if (!srv?.apis.length) error = !srv || srv.checked === false ? `palm couldn't reach ${only} just now; try again shortly.` : `palm can't read ${only}'s posts: it doesn't answer a Mastodon, Lemmy or PeerTube API.`;
+      } else if (list) {
+        sources = [listSource(list)];
       } else {
         sources = [statusSource(), communitySource(), videoSource()];
         if (scope === "servers" || scope === "seen") {
@@ -287,6 +316,7 @@
   $effect(() => {
     void scope;
     void only;
+    void list;
     void kinds.join();
     void prefs.replies;
     void sort;
@@ -304,8 +334,18 @@
   {#if signedIn && !only}
     <label class="scope">
       <span class="sr">Show posts from</span>
-      <select value={prefs.scope} onchange={(e) => prefs.set("scope", e.currentTarget.value as Scope)}>
+      <select
+        value={list ? `list:${list}` : prefs.scope}
+        onchange={(e) => {
+          const v = e.currentTarget.value;
+          if (v.startsWith("list:")) prefs.setList(v.slice(5));
+          else (prefs.setList(""), prefs.set("scope", v as Scope));
+        }}
+      >
         {#each SCOPES as sc (sc)}<option value={sc}>{scopeLabel(sc, site.domain)}</option>{/each}
+        {#if lists.length}
+          <optgroup label="Lists">{#each lists as l (l.id)}<option value="list:{l.id}">{l.title}</option>{/each}</optgroup>
+        {/if}
       </select>
       <Icon name="chevron" size={14} />
     </label>
@@ -327,7 +367,7 @@
 
 {/if}
 
-{#if signedIn && scope === "following" && !bare && !only}<Stories />{/if}
+{#if signedIn && scope === "following" && !list && !bare && !only}<Stories />{/if}
 
 {#if !signedIn && !bare && !only}
   <div class="card welcome">

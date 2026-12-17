@@ -11,7 +11,7 @@ export type Theme = "auto" | "light" | "dark";
 export type Scope = "following" | "local" | "servers" | "seen";
 export const SCOPES: readonly Scope[] = ["following", "local", "servers", "seen"];
 export const scopeLabel = (scope: Scope, domain: string) =>
-  ({ following: "Following", local: domain, servers: "Servers you follow", seen: "Servers palm has seen" })[scope];
+  ({ following: "Following", local: domain, servers: "Nearby servers", seen: "Wider fediverse" })[scope];
 /** The kinds of post the Home feed shows. */
 export type Kind = "posts" | "photos" | "communities" | "videos";
 export const KINDS: readonly Kind[] = ["posts", "photos", "communities", "videos"];
@@ -25,6 +25,14 @@ function read<T extends string>(key: string, allowed: readonly T[], fallback: T)
     return v && allowed.includes(v) ? v : fallback;
   } catch {
     return fallback;
+  }
+}
+
+function readString(key: string): string {
+  try {
+    return localStorage.getItem(key) ?? "";
+  } catch {
+    return "";
   }
 }
 
@@ -56,6 +64,13 @@ class Prefs {
   scope = $state<Scope>(read("palm.scope", SCOPES, "following"));
   kinds = $state<Kind[]>(readKinds());
   sort = $state<Sort>(read("palm.sort", SORTS, "new"));
+  /** A Mastodon list the Home feed shows instead of a scope, or "" for none. */
+  list = $state<string>(readString("palm.list"));
+
+  setList(id: string) {
+    this.list = id;
+    write("palm.list", id);
+  }
   replies = $state(read("palm.replies", ["on", "off"] as const, "off") === "on");
 
   set<K extends "density" | "theme" | "scope" | "sort">(key: K, value: this[K]) {
