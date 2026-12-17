@@ -10,7 +10,7 @@
 <section class="card pad">
   <h1>{domain}</h1>
   <p class="meta">This server's own public posts, read from it directly. Following, voting or replying fetches a post into palm first.</p>
-  <p><a href="https://{domain}" target="_blank" rel="noopener">Open {domain}</a></p>
+  <p><a href="/servers/{domain}/about">About {domain}</a> · <a href="https://{domain}" target="_blank" rel="noopener">Open {domain}</a></p>
 </section>
 {#key domain}<Feed server={domain} />{/key}
 

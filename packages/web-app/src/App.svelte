@@ -16,6 +16,9 @@
   import People from "./routes/People.svelte";
   import Resolve from "./routes/Resolve.svelte";
   import ServerFeed from "./routes/ServerFeed.svelte";
+  import ServerAbout from "./routes/ServerAbout.svelte";
+  import Creator from "./routes/Creator.svelte";
+  import PeerTubeServers from "./routes/PeerTubeServers.svelte";
   import Compose from "./routes/Compose.svelte";
   import Explore from "./routes/Explore.svelte";
   import Feed from "./routes/Feed.svelte";
@@ -130,6 +133,12 @@
         <Resolve url={r.url} />
       {:else if r.name === "server"}
         <ServerFeed domain={r.domain} />
+      {:else if r.name === "serverAbout"}
+        <ServerAbout domain={r.domain} />
+      {:else if r.name === "creator"}
+        <Creator />
+      {:else if r.name === "peertubeServers"}
+        <PeerTubeServers />
       {:else if r.name === "communities"}
         <Communities />
       {:else if r.name === "community"}

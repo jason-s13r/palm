@@ -3,9 +3,22 @@
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
   import PhotoEditor from "../components/PhotoEditor.svelte";
+  import Trim from "../components/Trim.svelte";
+  import { peertube } from "../lib/api.ts";
 
   type Kind = "note" | "photo" | "community" | "video";
-  let kind = $state<Kind>("note");
+  // /compose?kind=video, as the Creator page's Publish opens it.
+  const asked = new URLSearchParams(location.search).get("kind");
+  let kind = $state<Kind>(asked === "video" || asked === "photo" || asked === "community" ? asked : "note");
+  /** Trimming a video needs the studio (the server's runner). */
+  let studio = $state(false);
+  let trim = $state(false);
+  let cutStart = $state(0);
+  let cutEnd = $state(0);
+  let cutLength = $state(0);
+  $effect(() => {
+    if (kind === "video" && auth.current) peertube.config().then((c) => (studio = !!c.videoStudio?.enabled), () => (studio = false));
+  });
   let text = $state("");
   let cw = $state("");
   let showCw = $state(false);
@@ -37,6 +50,7 @@
     }, () => undefined);
   });
 
+  const videoUrl = $derived(kind === "video" && files[0] ? URL.createObjectURL(files[0]) : "");
   const previews = $derived(files.map((f) => URL.createObjectURL(f)));
 
   function pick(e: Event) {
@@ -98,6 +112,11 @@
         if (text.trim()) form.set("description", text.trim());
         form.set("privacy", visibility === "unlisted" ? "2" : "1");
         const { video } = await uploadVideo(form);
+        // The cut runs after upload: the whole file goes up, the runner trims it.
+        const cutsEnd = cutEnd > 0 && cutEnd < cutLength;
+        if (trim && studio && (cutStart > 0 || cutsEnd)) {
+          await peertube.cut(video.id, cutStart > 0 ? cutStart : undefined, cutsEnd ? cutEnd : undefined).catch(() => undefined);
+        }
         router.go(`/post/${video.id}`);
       } else {
         if (kind === "photo" && !files.length) throw new Error("Add a photo.");
@@ -186,6 +205,10 @@
             <!-- On phones these open the camera straight away. -->
             <label class="btn quiet">{kind === "video" ? "Record video" : "Take photo"}<input class="sr" type="file" accept={kind === "video" ? "video/*" : "image/*"} capture="environment" onchange={pick} /></label>
           </div>
+        {/if}
+        {#if kind === "video" && files[0] && studio}
+          <label class="sensitive"><input type="checkbox" bind:checked={trim} /> Trim video <span class="meta">Set a new start and end</span></label>
+          {#if trim}<Trim src={videoUrl} bind:start={cutStart} bind:end={cutEnd} bind:length={cutLength} />{/if}
         {/if}
         {#if kind === "photo" && files.length}
           <label class="sensitive"><input type="checkbox" bind:checked={sensitive} /> Mark as sensitive <span class="meta">Hidden until tapped</span></label>

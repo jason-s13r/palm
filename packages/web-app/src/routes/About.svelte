@@ -1,6 +1,7 @@
 <script lang="ts">
   import { markdown } from "../lib/sanitize.ts";
   import { site } from "../lib/site.svelte.ts";
+  import ServerFigures from "../components/ServerFigures.svelte";
 
   interface AboutData {
     release: { version: string; date: string; packages: { name: string; version: string; notes: string }[] };
@@ -30,6 +31,11 @@
     {site.domain} runs <a href="https://github.com/jason-s13r/palm" target="_blank" rel="noopener">palm</a>{site.version ? ` ${site.version}` : ""}:
     one ActivityPub identity, used from Lemmy, Mastodon, Pixelfed and PeerTube apps, and from this web app. palm is released into the public domain (the Unlicense).
   </p>
+</section>
+
+<section class="card pad">
+  <h2 class="figures-title">{site.domain} in figures</h2>
+  <ServerFigures />
 </section>
 
 {#if error}<div class="error">{error}</div>{/if}
@@ -65,6 +71,7 @@
 
 <style>
   .pad { padding: var(--pad) calc(var(--pad) + 4px); }
+  .figures-title { padding: 0; }
   h1 { margin: 0 0 8px; font-size: 21px; }
   .list { display: flex; flex-direction: column; }
   h2 { margin: 0; padding: 14px calc(var(--pad) + 4px) 8px; font-size: 15px; font-weight: 600; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }

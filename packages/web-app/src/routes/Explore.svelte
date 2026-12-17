@@ -187,6 +187,10 @@
 
 <section class="card list">
   <h2>Elsewhere on the fediverse</h2>
+  <a class="row person" href="/peertube-servers">
+    <span class="glyph"><Icon name="video" size={18} /></span>
+    <span class="grow"><strong>PeerTube servers</strong><span class="meta">Find servers by people and videos, browse their videos, see their figures</span></span>
+  </a>
   {#each ELSEWHERE as [title, href, note] (href)}
     <a class="row person" {href} target="_blank" rel="noopener">
       <span class="glyph"><Icon name="link" size={18} /></span>

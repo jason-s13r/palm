@@ -243,6 +243,7 @@ export const lemmy = {
   communities: (type_: "Subscribed" | "Local" | "All" = "Subscribed", sort = "Active", page = 1) =>
     get<{ communities: LCommunityView[] }>("/api/v3/community/list", { type_, sort, limit: 50, page }),
   /** A pasted handle or URL (!name@host, @name@host, https://...), fetched from its server if palm doesn't know it. */
+  site: () => get<LSite>("/api/v3/site"),
   resolve: (q: string) => get<{ community?: LCommunityView; post?: LPostView; person?: { person: LPerson } }>("/api/v3/resolve_object", { q }),
   follow: (community_id: number, follow: boolean) => post<{ community_view: LCommunityView }>("/api/v3/community/follow", { community_id, follow }),
   votePost: (post_id: number, score: number) => post<{ post_view: LPostView }>("/api/v3/post/like", { post_id, score }),
@@ -304,7 +305,42 @@ export const peertube = {
   video: (id: string | number) => get<PTVideo>(`/api/v1/videos/${id}`),
   channelVideos: (handle: string) => get<{ total: number; data: PTVideo[] }>(`/api/v1/video-channels/${handle}/videos`, { count: 10, sort: "-publishedAt" }),
   rate: (id: number, rating: "like" | "dislike" | "none") => put<void>(`/api/v1/videos/${id}/rate`, { rating }),
+  me: () => get<{ username: string; videoQuota: number; account: { name: string } }>("/api/v1/users/me"),
+  quotaUsed: () => get<{ videoQuotaUsed: number }>("/api/v1/users/me/video-quota-used"),
+  myVideos: (start = 0) => get<{ total: number; data: PTVideo[] }>("/api/v1/users/me/videos", { start, count: 20, sort: "-publishedAt" }),
+  accountChannels: (name: string) => get<{ total: number; data: (PTChannel & { videosCount?: number })[] }>(`/api/v1/accounts/${name}/video-channels`, { count: 20 }),
+  config: () => get<{ videoStudio?: { enabled: boolean } }>("/api/v1/config"),
+  /** PeerTube's studio cut: a runner trims the video, and its renditions are made again. */
+  cut: (id: number, start?: number, end?: number) =>
+    post<void>(`/api/v1/videos/${id}/studio/edit`, { tasks: [{ name: "cut", options: { ...(start !== undefined ? { start } : {}), ...(end !== undefined ? { end } : {}) } }] }),
+  stats: () => get<PTStats>("/api/v1/server/stats"),
 };
+
+/** Lemmy's site, for its figures. */
+export interface LSite {
+  site_view: {
+    site: { name: string; description?: string; sidebar?: string; icon?: string; banner?: string };
+    counts: { users: number; posts: number; comments: number; communities: number; users_active_month?: number };
+  };
+}
+
+/** PeerTube's server figures, as its apps' About pages show them. */
+export interface PTStats {
+  totalUsers: number;
+  totalModerators?: number;
+  totalLocalVideos: number;
+  totalLocalVideoViews: number;
+  totalLocalVideoComments: number;
+  totalLocalVideoFilesSize: number;
+  totalLocalVideoChannels?: number;
+}
+
+export function bytes(n: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (n >= 1000 && i < units.length - 1) (n /= 1000), i++;
+  return `${n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1)} ${units[i]}`;
+}
 
 // --- helpers ----------------------------------------------------------------------
 

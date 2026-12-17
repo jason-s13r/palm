@@ -67,6 +67,8 @@
     <span class="sr">Sort videos</span>
     <select bind:value={sort}>{#each SORTS as [v, label] (v)}<option value={v}>{label}</option>{/each}</select>
   </label>{/if}
+  {#if signedIn}<a class="chip" href="/creator">Your videos</a>{/if}
+  <a class="chip" href="/peertube-servers">PeerTube servers</a>
   {#if player.queue.length}
     <button class="chip" onclick={() => (player.showQueue = true)}>Queue · {player.queue.length}</button>
   {/if}
