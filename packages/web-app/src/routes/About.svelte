@@ -3,28 +3,25 @@
   import { site } from "../lib/site.svelte.ts";
 
   interface AboutData {
-    changelogs: { name: string; title: string; text: string }[];
+    release: { version: string; date: string; packages: { name: string; version: string; notes: string }[] };
     libraries: { name: string; version: string; license: string; homepage: string; usedBy: string; licenseText: string }[];
   }
 
   let data = $state<AboutData | null>(null);
   let error = $state("");
-  let tab = $state<"changes" | "libraries">("changes");
-  let pkg = $state("worker");
 
   $effect(() => {
-    // Built with the app: every package's changelog and the libraries palm ships.
+    // Built with the app: this release's notes and the libraries palm ships.
     fetch("/_palm/app/about.json")
       .then((r) => (r.ok ? (r.json() as Promise<AboutData>) : Promise.reject(new Error(`about.json: ${r.status}`))))
       .then((d) => (data = d), (e: unknown) => (error = String(e)));
   });
 
-  const current = $derived(data?.changelogs.find((c) => c.name === pkg) ?? data?.changelogs[0]);
-  /** Changelogs are Markdown with headings; the app's Markdown keeps them readable. */
-  const rendered = $derived(current ? markdown(current.text.replace(/^# .*\n/, "")) : "");
+  /** Release notes are Markdown with "### Features"-style headings. */
+  const notes = (text: string) => markdown(text.replace(/^### /gm, "#### "));
 </script>
 
-<svelte:head><title>About palm</title></svelte:head>
+<svelte:head><title>About {site.name}</title></svelte:head>
 
 <section class="card pad">
   <h1>About {site.name}</h1>
@@ -33,43 +30,32 @@
     {site.domain} runs <a href="https://github.com/jason-s13r/palm" target="_blank" rel="noopener">palm</a>{site.version ? ` ${site.version}` : ""}:
     one ActivityPub identity, used from Lemmy, Mastodon, Pixelfed and PeerTube apps, and from this web app. palm is released into the public domain (the Unlicense).
   </p>
-  <nav class="chips">
-    <button class="chip" aria-pressed={tab === "changes"} onclick={() => (tab = "changes")}>Changelogs</button>
-    <button class="chip" aria-pressed={tab === "libraries"} onclick={() => (tab = "libraries")}>Libraries and licences</button>
-  </nav>
 </section>
 
 {#if error}<div class="error">{error}</div>{/if}
 
-{#if data && tab === "changes"}
-  <section class="card pad">
-    <label class="field">Package
-      <select bind:value={pkg}>
-        {#each data.changelogs as c (c.name)}<option value={c.name}>{c.title}</option>{/each}
-      </select>
-    </label>
-    <div class="content log">{@html rendered}</div>
+{#if data}
+  <section class="card list">
+    <h2>What's new in palm {data.release.version} <span class="meta">{data.release.date}</span></h2>
+    {#each data.release.packages as pkg, i (pkg.name)}
+      <details open={i === 0}>
+        <summary><span class="name">{pkg.name}</span><span class="meta">{pkg.version}</span></summary>
+        <div class="content notes">{@html notes(pkg.notes)}</div>
+      </details>
+    {/each}
+    <a class="more" href="https://github.com/jason-s13r/palm/releases" target="_blank" rel="noopener">Earlier releases on GitHub</a>
   </section>
-{:else if data}
-  <section class="card pad">
-    <p class="muted">palm is built on these open-source libraries. Each keeps its own licence; the full texts are below.</p>
-    <table>
-      <thead><tr><th>Library</th><th>Version</th><th>Licence</th><th>Used by</th></tr></thead>
-      <tbody>
-        {#each data.libraries as l (l.name)}
-          <tr>
-            <td>{#if l.homepage}<a href={l.homepage} target="_blank" rel="noopener">{l.name}</a>{:else}{l.name}{/if}</td>
-            <td class="mono">{l.version}</td>
-            <td>{l.license}</td>
-            <td class="muted">{l.usedBy}</td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-    {#each data.libraries.filter((l) => l.licenseText) as l (l.name)}
+
+  <section class="card list">
+    <h2>Libraries and licences</h2>
+    <p class="muted intro">palm is built on these open-source libraries. Each keeps its own licence.</p>
+    {#each data.libraries as l (l.name)}
       <details>
-        <summary>{l.name} licence</summary>
-        <pre>{l.licenseText}</pre>
+        <summary><span class="name">{l.name}</span><span class="meta">{l.version} · {l.license}</span></summary>
+        <div class="lib">
+          <p class="meta">Used by {l.usedBy}{#if l.homepage}{" · "}<a href={l.homepage} target="_blank" rel="noopener">project page</a>{/if}</p>
+          {#if l.licenseText}<pre>{l.licenseText}</pre>{/if}
+        </div>
       </details>
     {/each}
   </section>
@@ -80,14 +66,20 @@
 <style>
   .pad { padding: var(--pad) calc(var(--pad) + 4px); }
   h1 { margin: 0 0 8px; font-size: 21px; }
-  .chips { margin-top: 10px; }
-  .log { margin-top: 14px; font-size: 14px; }
-  .log :global(h4) { margin: 18px 0 6px; font-size: 15px; }
-  .log :global(ul) { padding-left: 20px; }
-  table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 10px 0 16px; }
-  th, td { text-align: left; padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
-  th { font-size: 12px; color: var(--muted); font-weight: 600; }
-  details { border-top: 1px solid var(--line-soft); padding: 8px 0; }
-  summary { cursor: pointer; font-size: 14px; }
-  pre { white-space: pre-wrap; font-size: 12px; background: var(--sunk); padding: 10px; border-radius: var(--radius-sm); max-height: 320px; overflow: auto; }
+  .list { display: flex; flex-direction: column; }
+  h2 { margin: 0; padding: 14px calc(var(--pad) + 4px) 8px; font-size: 15px; font-weight: 600; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .intro { margin: 0; padding: 0 calc(var(--pad) + 4px) 8px; font-size: 14px; }
+  details { border-top: 1px solid var(--line-soft); }
+  summary { cursor: pointer; display: flex; align-items: baseline; gap: 10px; padding: 10px calc(var(--pad) + 4px); list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary::before { content: "▸"; color: var(--muted); font-size: 12px; transition: transform 0.15s; }
+  details[open] > summary::before { transform: rotate(90deg); }
+  @media (prefers-reduced-motion: reduce) { summary::before { transition: none; } }
+  .name { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+  .notes, .lib { padding: 0 calc(var(--pad) + 4px) 12px 34px; font-size: 14px; }
+  .notes :global(h4) { margin: 8px 0 4px; font-size: 13px; color: var(--muted); }
+  .notes :global(ul) { margin: 0; padding-left: 18px; }
+  .lib p { margin: 0 0 8px; }
+  pre { white-space: pre-wrap; font-size: 12px; background: var(--sunk); padding: 10px; border-radius: var(--radius-sm); max-height: 320px; overflow: auto; margin: 0; }
+  .more { display: block; padding: 10px calc(var(--pad) + 4px) 14px; border-top: 1px solid var(--line-soft); font-size: 14px; }
 </style>

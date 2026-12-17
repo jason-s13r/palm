@@ -21,8 +21,11 @@
   const normal = $derived(acct.endsWith(`@${site.domain}`) ? acct.slice(0, -site.domain.length - 1) : acct);
   const isMe = $derived(!!auth.current && account?.id === auth.current.id);
 
+  const remote = $derived(normal.includes("@"));
+
   $effect(() => {
     const want = normal;
+    if (!auth.current && remote) return;
     account = null;
     rel = null;
     statuses = [];
@@ -63,7 +66,12 @@
 
 <svelte:head><title>{account ? `${account.display_name || account.username} (@${account.acct})` : "Profile"}</title></svelte:head>
 
-{#if error}<div class="error">{error}</div>{/if}
+{#if !auth.current && remote}
+  <div class="card pad">
+    <p>@{normal} is on {normal.split("@")[1]}. People from other servers show here once you're signed in to {site.domain}.</p>
+    <p><a href="https://{normal.split("@")[1]}/@{normal.split("@")[0]}" data-external>Open their profile on {normal.split("@")[1]}</a></p>
+  </div>
+{:else if error}<div class="error">{error}</div>{/if}
 {#if account}
   <section class="card profile">
     <div class="banner" style:background-image={account.header && !account.header.endsWith("/header.png") ? `url(${account.header})` : undefined}></div>
@@ -101,6 +109,7 @@
 {/if}
 
 <style>
+  .pad { padding: var(--pad) calc(var(--pad) + 4px); }
   .banner { height: 120px; background: var(--chip) center / cover; }
   .info { padding: 0 var(--pad) var(--pad); }
   .pic { margin-top: -42px; width: 92px; padding: 4px; background: var(--surface); border-radius: 24%; position: relative; }

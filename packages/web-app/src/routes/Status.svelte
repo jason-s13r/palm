@@ -1,8 +1,10 @@
 <script lang="ts">
+  import Replies, { replyTree } from "../components/Replies.svelte";
   import StatusCard from "../components/StatusCard.svelte";
   import { mastodon, type MStatus } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { textOf } from "../lib/sanitize.ts";
+  import { site } from "../lib/site.svelte.ts";
 
   let { id }: { id: string } = $props();
 
@@ -19,6 +21,12 @@
     error = "";
     Promise.all([mastodon.status(want), mastodon.context(want).catch(() => ({ ancestors: [], descendants: [] }))]).then(
       ([s, ctx]) => {
+        // Signed out, the app shows this server's own posts; others link to their home.
+        if (!auth.current && s.account.acct.includes("@")) {
+          error = "remote";
+          status = s;
+          return;
+        }
         status = s;
         ancestors = ctx.ancestors;
         descendants = ctx.descendants;
@@ -29,6 +37,8 @@
       (e: unknown) => (error = e instanceof Error ? e.message : String(e)),
     );
   });
+
+  const tree = $derived(status ? replyTree(status.id, descendants) : []);
 
   async function reply(e: SubmitEvent) {
     e.preventDefault();
@@ -49,29 +59,38 @@
 
 <svelte:head><title>{status ? `${status.account.display_name || status.account.username}: ${textOf(status.content).slice(0, 60)}` : "Post"}</title></svelte:head>
 
-{#if error}<div class="error">{error}</div>{/if}
-{#if status}
+{#if error === "remote" && status}
+  <div class="card pad">
+    <p>This post is from {status.account.acct.split("@")[1]}. It's shown here to people signed in to {site.domain}.</p>
+    <p><a href={status.url ?? status.uri} data-external>Open it on {status.account.acct.split("@")[1]}</a> · <button class="btn" onclick={() => beginSignIn()}>Sign in</button></p>
+  </div>
+{:else if error}
+  <div class="error">{error}</div>
+{:else if status}
   {#each ancestors as a (a.id)}<div class="ancestor"><StatusCard status={a} /></div>{/each}
   <StatusCard {status} detail />
-  {#if auth.current}
-    <form class="card reply" onsubmit={reply}>
-      <label class="meta" for="reply">reply as {auth.current.acct}</label>
-      <textarea id="reply" rows="3" bind:value={draft}></textarea>
-      <div><button class="btn primary" disabled={sending || !draft.trim()}>Reply</button></div>
-    </form>
-  {:else}
-    <div class="card reply"><span class="muted">Sign in to reply.</span> <button class="btn" onclick={() => beginSignIn()}>Sign in</button></div>
-  {/if}
-  {#each descendants as d (d.id)}<div class="reply-item" class:deep={d.in_reply_to_id !== status.id}><StatusCard status={d} /></div>{/each}
-{:else if !error}
+  <section class="card discussion">
+    {#if auth.current}
+      <form class="new" onsubmit={reply}>
+        <label class="meta" for="reply">reply as {auth.current.acct}</label>
+        <textarea id="reply" rows="3" bind:value={draft}></textarea>
+        <div><button class="btn primary" disabled={sending || !draft.trim()}>Reply</button></div>
+      </form>
+    {:else}
+      <p class="muted">Sign in to reply. <button class="btn" onclick={() => beginSignIn()}>Sign in</button></p>
+    {/if}
+    <div class="bar meta">{descendants.length} replies</div>
+    <Replies nodes={tree} opId={status.account.id} onreply={(s) => (descendants = [...descendants, s])} />
+  </section>
+{:else}
   <div class="empty">Loading…</div>
 {/if}
 
 <style>
+  .pad { padding: var(--pad) calc(var(--pad) + 4px); }
   .ancestor { opacity: 0.85; }
-  .reply { padding: var(--pad); display: flex; flex-direction: column; gap: 6px; }
-  .reply textarea { width: 100%; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px; }
-  .reply-item { margin-left: 16px; }
-  .reply-item.deep { margin-left: 32px; }
-  @media (max-width: 760px) { .reply-item { margin-left: 8px; } .reply-item.deep { margin-left: 16px; } }
+  .discussion { padding: var(--pad) calc(var(--pad) + 4px) calc(var(--pad) + 4px); }
+  .new { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+  .new textarea { width: 100%; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px; }
+  .bar { padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
 </style>

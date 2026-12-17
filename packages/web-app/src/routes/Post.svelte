@@ -23,9 +23,11 @@
   let sending = $state(false);
   let highlight = $state<number | undefined>(undefined);
   let rating = $state<"like" | "dislike" | "none">("none");
+  let remoteLink = $state<string | null>(null);
 
   async function load() {
     error = "";
+    remoteLink = null;
     view = null;
     video = null;
     comments = [];
@@ -38,8 +40,17 @@
       }
       const [p, vid] = await Promise.all([lemmy.post(postId!).catch(() => null), peertube.video(postId!).catch(() => null)]);
       if (!p && !vid) {
-        // Not a forum post or a video: it's a status, which has its own page.
+        // Not a community post or a video: it's a status, which has its own page.
         router.go(`/@_/${postId}`, true);
+        return;
+      }
+      // Signed out, the app shows posts in this server's own communities.
+      if (!auth.current && p && !p.post_view.community.local) {
+        remoteLink = p.post_view.post.ap_id;
+        return;
+      }
+      if (!auth.current && !p && vid && !vid.isLocal) {
+        remoteLink = vid.url ?? null;
         return;
       }
       if (p) {
@@ -134,6 +145,12 @@
 <svelte:head><title>{video?.name ?? view?.post.name ?? "Post"}</title></svelte:head>
 
 {#if error}<div class="error">{error}</div>{/if}
+{#if remoteLink}
+  <div class="card thread">
+    <p>This is from another server. It shows here once you're signed in.</p>
+    <p><a href={remoteLink} data-external>Open it where it was posted</a> · <button class="btn" onclick={() => beginSignIn()}>Sign in</button></p>
+  </div>
+{/if}
 
 {#if video}
   <section class="watch">
@@ -170,8 +187,8 @@
 {:else if view}
   <article class="card thread">
     <div class="where">
-      <span class="tag-forum">FORUM</span>
-      <a class="mono community" href="/c/{acctOf(view.community)}">!{acctOf(view.community)}</a>
+      <a class="community" href="/c/{acctOf(view.community)}">{view.community.title || view.community.name}</a>
+      <span class="meta">!{acctOf(view.community)}</span>
       <span class="meta">· <a href="/@{acctOf(view.creator)}">{acctOf(view.creator)}</a> · {ago(view.post.published)}</span>
     </div>
     <h1>{view.post.name}</h1>
@@ -210,7 +227,7 @@
     </div>
     <Comments nodes={nodes} postId={view?.post.id ?? video!.id} opId={view?.creator.id ?? -1} {highlight} onreply={(c) => (comments = [...comments, c])} />
   </section>
-{:else if !error}
+{:else if !error && !remoteLink}
   <div class="empty">Loading…</div>
 {/if}
 
@@ -227,7 +244,7 @@
   .next { display: flex; flex-direction: column; gap: var(--gap); }
   .thread { padding: var(--pad) calc(var(--pad) + 4px); }
   .where { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  .community { font-size: 12px; font-weight: 600; color: var(--forum); }
+  .community { font-size: 12px; font-weight: 600; color: var(--community); }
   .thread h1 { margin: 8px 0 0; font-size: 22px; line-height: 1.3; }
   .link { display: inline-flex; gap: 6px; align-items: center; margin-top: 8px; font-size: 14px; word-break: break-all; }
   .pic { margin-top: 10px; border-radius: var(--radius-sm); max-height: 520px; }

@@ -3,6 +3,7 @@
   import Avatar from "../components/Avatar.svelte";
   import StatusCard from "../components/StatusCard.svelte";
   import { ago, mastodon, statusHref, type MNotification } from "../lib/api.ts";
+  import { alerts } from "../lib/alerts.svelte.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { textOf } from "../lib/sanitize.ts";
 
@@ -29,6 +30,7 @@
     try {
       const page = await mastodon.notifications(reset ? undefined : list.at(-1)?.id);
       list = reset ? page : [...list, ...page];
+      if (reset && page[0]) alerts.markSeen(page[0].id);
       done = !page.length;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);

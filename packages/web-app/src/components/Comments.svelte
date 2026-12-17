@@ -108,7 +108,7 @@
   .head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .fold { color: var(--muted); font-family: var(--mono); }
   .who { color: var(--ink); font-weight: 600; }
-  .op { color: var(--forum); font-weight: 600; }
+  .op { color: var(--community); font-weight: 600; }
   .content { margin: 4px 0 0; font-size: var(--text); }
   .actions { margin-left: -8px; }
   .actions button, .actions a { min-height: 30px; }

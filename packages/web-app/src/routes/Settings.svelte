@@ -90,9 +90,9 @@
           <input type="checkbox" checked={prefs.keepPlaying} onchange={(e) => prefs.setKeepPlaying(e.currentTarget.checked)} />
         </label>
         <label class="setting">
-          <div><strong>Start on</strong><span class="muted">The feed Home opens to.</span></div>
-          <select value={prefs.startTab} onchange={(e) => prefs.set("startTab", e.currentTarget.value as typeof prefs.startTab)}>
-            <option value="following">Following</option><option value="local">Local</option><option value="forums">Forums</option><option value="videos">Videos</option>
+          <div><strong>Home shows</strong><span class="muted">Where the Home feed draws from. The feed's own menu changes it too.</span></div>
+          <select value={prefs.scope} onchange={(e) => prefs.set("scope", e.currentTarget.value as typeof prefs.scope)}>
+            <option value="following">Following</option><option value="local">This server</option><option value="known">Known network</option>
           </select>
         </label>
       </section>

@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { ago, count, mastodon, statusHref, type MStatus } from "../lib/api.ts";
+  import { untrack } from "svelte";
+  import { ago, count, lemmy, mastodon, statusHref, type LPostView, type MStatus } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { sanitize } from "../lib/sanitize.ts";
   import Avatar from "./Avatar.svelte";
+  import CommunityPostCard from "./CommunityPostCard.svelte";
   import Icon from "./Icon.svelte";
 
   let { status: given, detail = false }: { status: MStatus; detail?: boolean } = $props();
@@ -14,6 +16,17 @@
     local = null;
   });
   const s = $derived(local ?? given.reblog ?? given);
+
+  // palm gives a community post to Mastodon apps as a status led by its bold
+  // title; here it shows as the community post it is, community, votes and all.
+  const titled = $derived(!s.in_reply_to_id && /^<p><strong>[^<]+<\/strong><\/p>/.test(s.content));
+  let communityPost = $state<LPostView | null>(null);
+  $effect(() => {
+    const id = s.id;
+    communityPost = null;
+    if (!titled) return;
+    untrack(() => lemmy.post(id).then((x) => (communityPost = x.post_view), () => undefined));
+  });
 
   const images = $derived(s.media_attachments.filter((m) => m.type === "image" || m.type === "gifv"));
   const videos = $derived(s.media_attachments.filter((m) => m.type === "video" || m.type === "audio"));
@@ -34,6 +47,9 @@
   }
 </script>
 
+{#if communityPost}
+<CommunityPostCard view={communityPost} />
+{:else}
 <article class="card status">
   {#if boostedBy}
     <div class="boosted meta"><Icon name="boost" size={14} /> <a href="/@{boostedBy.acct}">{boostedBy.display_name || boostedBy.username}</a> boosted</div>
@@ -49,6 +65,9 @@
     <a class="meta when" href={statusHref(s)}>{ago(s.created_at)}</a>
   </header>
 
+  {#if s.in_reply_to_id && !detail}
+    <a class="meta replying" href={statusHref(s)}><Icon name="reply" size={12} /> a reply</a>
+  {/if}
   <div class="body" class:detail>
     {#if s.spoiler_text}
       <details>
@@ -87,6 +106,7 @@
     <button class:on={s.bookmarked} aria-pressed={!!s.bookmarked} aria-label="Save" onclick={() => toggle("bookmark")}><Icon name="bookmark" size={16} /></button>
   </footer>
 </article>
+{/if}
 
 <style>
   .status { padding: var(--pad) var(--pad) 2px; }
@@ -99,6 +119,7 @@
   .names .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .when { align-self: flex-start; }
   .body { margin-top: 8px; }
+  .replying { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; }
   .body.detail { font-size: calc(var(--text) + 2px); }
   details summary { cursor: pointer; font-weight: 600; }
   .media { margin: 10px calc(var(--pad) * -1) 0; display: block; }

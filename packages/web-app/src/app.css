@@ -16,7 +16,7 @@
   --accent: #24704c;
   --accent-ink: #ffffff;
   --accent-soft: #e6f1eb;
-  --forum: #2152a3;
+  --community: #2152a3;
   --danger: #a1361b;
   --badge: #c0462b;
   --radius: 8px;
@@ -43,7 +43,7 @@
     --accent: #5cc08d;
     --accent-ink: #0d1f15;
     --accent-soft: #1c2e24;
-    --forum: #7fa6ef;
+    --community: #7fa6ef;
     --danger: #f08a6c;
     color-scheme: dark;
   }
@@ -61,7 +61,7 @@
   --accent: #5cc08d;
   --accent-ink: #0d1f15;
   --accent-soft: #1c2e24;
-  --forum: #7fa6ef;
+  --community: #7fa6ef;
   --danger: #f08a6c;
   color-scheme: dark;
 }
@@ -133,11 +133,6 @@ input, textarea, select { font: inherit; color: var(--ink); background: var(--su
 .chip:hover { text-decoration: none; }
 .chip[aria-current="page"], .chip[aria-pressed="true"] { background: var(--ink); color: var(--bg); font-weight: 600; }
 
-.tag-forum {
-  font-family: var(--font); font-size: 10px; font-weight: 700; letter-spacing: 0.5px;
-  color: #fff; background: var(--forum); padding: 2px 6px; border-radius: 4px;
-}
-:root[data-theme="dark"] .tag-forum { color: #0c1730; }
 
 .actions { display: flex; flex-wrap: wrap; gap: 2px; font-family: var(--mono); font-size: var(--meta); color: var(--muted); }
 .actions button, .actions a {

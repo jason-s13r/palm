@@ -20,7 +20,7 @@
 {:else}
   <h1 class="title">Saved</h1>
   {#each list as s (s.id)}<StatusCard status={s} />{/each}
-  {#if loaded && !list.length}<div class="empty">Nothing saved yet. Use the bookmark on a post, or "save" on a forum post.</div>{/if}
+  {#if loaded && !list.length}<div class="empty">Nothing saved yet. Use the bookmark on a post, or the bookmark on a community post.</div>{/if}
 {/if}
 
 <style>

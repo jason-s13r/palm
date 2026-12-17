@@ -6,7 +6,10 @@
  */
 
 export type Route =
-  | { name: "home"; tab: "following" | "local" | "forums" | "videos" }
+  | { name: "home"; preset?: "local" | "communities" }
+  | { name: "explore" }
+  | { name: "videos" }
+  | { name: "me" }
   | { name: "status"; acct: string; id: string }
   | { name: "post"; id: string }
   | { name: "comment"; id: string }
@@ -16,7 +19,6 @@ export type Route =
   | { name: "notifications" }
   | { name: "search"; q: string }
   | { name: "saved" }
-  | { name: "you" }
   | { name: "about" }
   | { name: "settings"; section: string }
   | { name: "login" }
@@ -36,14 +38,16 @@ const SETTINGS_ALIASES: Record<string, string> = {
 
 export function match(path: string, search = ""): Route {
   const p = decodeURIComponent(path.replace(/\/+$/, "") || "/");
-  if (p === "/" || p === "/home") return { name: "home", tab: "following" };
-  if (p === "/local") return { name: "home", tab: "local" };
-  if (p === "/forums") return { name: "home", tab: "forums" };
-  if (p === "/videos") return { name: "home", tab: "videos" };
+  if (p === "/" || p === "/home") return { name: "home" };
+  // Older links: the feed with that source or kind picked.
+  if (p === "/local") return { name: "home", preset: "local" };
+  if (p === "/forums") return { name: "home", preset: "communities" };
+  if (p === "/explore") return { name: "explore" };
+  if (p === "/videos") return { name: "videos" };
+  if (p === "/me") return { name: "me" };
   if (p === "/compose") return { name: "compose" };
   if (p === "/notifications") return { name: "notifications" };
   if (p === "/saved") return { name: "saved" };
-  if (p === "/you") return { name: "you" };
   if (p === "/about") return { name: "about" };
   if (p === "/search") return { name: "search", q: new URLSearchParams(search).get("q") ?? "" };
   if (p === "/login") return { name: "login" };

@@ -1,7 +1,7 @@
 // Turns Vite's build into dist/embedded.js: the shell page's tags and every
 // built file as a string, for the worker to serve from memory. Also writes
 // about.json: every package's changelog and the libraries palm ships, for the
-// app's About page.
+// app's About page: this release's notes and the libraries palm ships.
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
@@ -14,18 +14,33 @@ const TYPES = { js: "text/javascript; charset=utf-8", css: "text/css; charset=ut
 
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 
-const changelogs = [];
+/** A changelog's sections, newest first: "## name@version (date)" and its notes. */
+function sections(text) {
+  return [...text.matchAll(/^## (\S+)@(\S+) \(([^)]+)\)\n([\s\S]*?)(?=^## |(?![\s\S]))/gm)].map((m) => ({ name: m[1], version: m[2], date: m[3], notes: m[4].trim() }));
+}
+
+const logs = new Map();
 for (const space of ["apps", "packages"]) {
   for (const name of readdirSync(join(repo, space)).sort()) {
     const file = join(repo, space, name, "CHANGELOG.md");
-    if (!existsSync(file)) continue;
-    const manifest = readJson(join(repo, space, name, "package.json"));
-    const title = name === "worker" ? `palm (${manifest.name})` : manifest.name;
-    changelogs.push({ name, title, text: readFileSync(file, "utf8") });
+    if (existsSync(file)) logs.set(name, sections(readFileSync(file, "utf8")));
   }
 }
-// palm itself first.
-changelogs.sort((a, b) => (a.name === "worker" ? -1 : b.name === "worker" ? 1 : a.name.localeCompare(b.name)));
+
+// The release this build is: palm's (the worker's) newest notes, and the notes
+// of the internal packages that release brought in: those its notes list under
+// Dependencies, and any released the same day.
+const latest = logs.get("worker")?.[0];
+const release = { version: latest?.version ?? "", date: latest?.date ?? "", packages: [] };
+if (latest) {
+  const bumped = new Map([...latest.notes.matchAll(/^- ([\w-]+): \S+ -> (\S+)$/gm)].map((m) => [m[1], m[2]]));
+  release.packages.push({ name: "palm", version: latest.version, notes: latest.notes.replace(/\n### Dependencies[\s\S]*$/, "").trim() });
+  for (const [name, list] of logs) {
+    if (name === "worker") continue;
+    const section = list.find((x) => x.version === bumped.get(name)) ?? (list[0]?.date === latest.date ? list[0] : undefined);
+    if (section) release.packages.push({ name, version: section.version, notes: section.notes });
+  }
+}
 
 /** A dependency's package directory, as seen from a workspace package (pnpm links them there). */
 function packageDir(from, name) {
@@ -76,7 +91,7 @@ addLibrary(join(repo, "packages/adapter-mastodon"), "hono", "server");
 addLibrary(join(here, ".."), "svelte", "web app", 1);
 addLibrary(join(here, ".."), "hls.js", "web app (video)", 1);
 
-writeFileSync(join(out, "about.json"), JSON.stringify({ changelogs, libraries: [...libraries.values()].sort((a, b) => a.name.localeCompare(b.name)) }));
+writeFileSync(join(out, "about.json"), JSON.stringify({ release, libraries: [...libraries.values()].sort((a, b) => a.name.localeCompare(b.name)) }));
 
 // --- embedded.js ------------------------------------------------------------------
 
@@ -104,4 +119,4 @@ writeFileSync(
   join(here, "../dist/embedded.d.ts"),
   `/** The stylesheet and script tags that start the app, for a page's <head>. */\nexport declare const headTags: string;\n/** Built files by path (/_palm/app/...): [content type, text]. */\nexport declare const files: Record<string, [string, string]>;\n`,
 );
-console.log(`embedded ${Object.keys(files).length} files; ${changelogs.length} changelogs, ${libraries.size} libraries`);
+console.log(`embedded ${Object.keys(files).length} files; release ${release.version} with ${release.packages.length} packages' notes, ${libraries.size} libraries`);

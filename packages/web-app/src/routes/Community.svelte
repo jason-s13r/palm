@@ -1,9 +1,10 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import ForumCard from "../components/ForumCard.svelte";
+  import CommunityPostCard from "../components/CommunityPostCard.svelte";
   import { acctOf, count, lemmy, type LCommunityView, type LPerson, type LPostView } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { markdown } from "../lib/sanitize.ts";
+  import { site } from "../lib/site.svelte.ts";
 
   let { name }: { name: string } = $props();
 
@@ -16,9 +17,12 @@
   let done = $state(false);
   let error = $state("");
 
+  const remote = $derived(name.includes("@"));
+
   $effect(() => {
     const want = name;
     community = null;
+    if (!auth.current && remote) return;
     error = "";
     lemmy.community(want).then(
       (x) => {
@@ -51,6 +55,7 @@
   $effect(() => {
     void name;
     void sort;
+    if (!auth.current && remote) return;
     untrack(() => load(true));
   });
 
@@ -63,7 +68,12 @@
 
 <svelte:head><title>{community ? `!${acctOf(community.community)}` : "Community"}</title></svelte:head>
 
-{#if error}<div class="error">{error}</div>{/if}
+{#if !auth.current && remote}
+  <div class="card pad">
+    <p>!{name} is a community on {name.split("@")[1]}. Communities from other servers show here once you're signed in to {site.domain}.</p>
+    <p><a href="https://{name.split("@")[1]}/c/{name.split("@")[0]}" data-external>Open it on {name.split("@")[1]}</a></p>
+  </div>
+{:else if error}<div class="error">{error}</div>{/if}
 {#if community}
   <section class="card head">
     <div class="band"></div>
@@ -90,12 +100,13 @@
     {/each}
   </div>
 {/if}
-{#each posts as v (v.post.id)}<ForumCard view={v} showCommunity={false} />{/each}
+{#each posts as v (v.post.id)}<CommunityPostCard view={v} showCommunity={false} />{/each}
 {#if !loading && !posts.length && community}<div class="empty">No posts here yet.</div>{/if}
 {#if posts.length && !done}<button class="btn quiet more" disabled={loading} onclick={() => load()}>{loading ? "Loading…" : "Load more"}</button>{/if}
 
 <style>
-  .band { height: 40px; background: var(--forum); }
+  .pad { padding: var(--pad) calc(var(--pad) + 4px); }
+  .band { height: 40px; background: var(--community); }
   .body { padding: var(--pad) calc(var(--pad) + 4px); }
   .top { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
   h1 { margin: 0; font-size: 21px; }

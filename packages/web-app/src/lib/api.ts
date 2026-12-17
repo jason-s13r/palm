@@ -1,6 +1,6 @@
 /**
  * palm's own client APIs, as any app uses them: Mastodon's for people,
- * statuses, timelines and notifications; Lemmy's for communities, forum posts,
+ * statuses, timelines and notifications; Lemmy's for communities, their posts,
  * comments and votes; PeerTube's for videos. One OAuth token works for all three.
  */
 import { auth } from "./auth.svelte.ts";
@@ -100,6 +100,15 @@ export interface MStatus {
   card: MCard | null;
 }
 
+export interface Story {
+  id: string;
+  type: "photo" | "video";
+  src: string;
+  duration: number;
+  seen: boolean;
+  created_at: string;
+}
+
 export interface MNotification {
   id: string;
   type: string;
@@ -121,6 +130,9 @@ export const mastodon = {
   instance: () => get<{ title: string; description: string; version: string; domain?: string; uri?: string }>("/api/v1/instance"),
   home: (max_id?: string) => get<MStatus[]>("/api/v1/timelines/home", { max_id, limit: 20 }),
   local: (max_id?: string) => get<MStatus[]>("/api/v1/timelines/public", { local: true, max_id, limit: 20 }),
+  /** Everything palm has seen from other servers. */
+  known: (max_id?: string) => get<MStatus[]>("/api/v1/timelines/public", { max_id, limit: 20 }),
+  directory: (local: boolean, offset = 0) => get<MAccount[]>("/api/v1/directory", { local, order: "active", limit: 20, offset }),
   status: (id: string) => get<MStatus>(`/api/v1/statuses/${id}`),
   context: (id: string) => get<{ ancestors: MStatus[]; descendants: MStatus[] }>(`/api/v1/statuses/${id}/context`),
   lookup: (acct: string) => get<MAccount>("/api/v1/accounts/lookup", { acct }),
@@ -144,6 +156,11 @@ export const mastodon = {
     if (description) form.set("description", description);
     return call<MMedia>("POST", "/api/v2/media", { form });
   },
+  stories: () =>
+    get<{ nodes: { id: string; user: { id: string; username: string; username_acct: string; avatar: string; local: boolean }; nodes: Story[]; seen: boolean }[] }>(
+      "/api/pixelfed/v1/stories/carousel",
+    ),
+  storySeen: (id: string) => post<unknown>("/api/v1.1/stories/seen", { id }),
   verify: () => get<MAccount & { role?: { name: string } }>("/api/v1/accounts/verify_credentials"),
   updateProfile: (fields: { display_name?: string; note?: string; avatar?: File; header?: File }) => {
     const form = new FormData();
@@ -218,8 +235,10 @@ export const lemmy = {
     get<{ comments: LCommentView[] }>("/api/v3/comment/list", { post_id, sort, max_depth: 8, limit: 200, type_: "All" }),
   comment: (id: string | number) => get<{ comment_view: LCommentView }>("/api/v3/comment", { id }),
   community: (name: string) => get<{ community_view: LCommunityView; moderators: { moderator: LPerson }[] }>("/api/v3/community", { name }),
-  communities: (type_: "Subscribed" | "Local" | "All" = "Subscribed") =>
-    get<{ communities: LCommunityView[] }>("/api/v3/community/list", { type_, sort: "Active", limit: 50 }),
+  communities: (type_: "Subscribed" | "Local" | "All" = "Subscribed", sort = "Active", page = 1) =>
+    get<{ communities: LCommunityView[] }>("/api/v3/community/list", { type_, sort, limit: 50, page }),
+  /** A pasted handle or URL (!name@host, @name@host, https://...), fetched from its server if palm doesn't know it. */
+  resolve: (q: string) => get<{ community?: LCommunityView; post?: LPostView; person?: { person: LPerson } }>("/api/v3/resolve_object", { q }),
   follow: (community_id: number, follow: boolean) => post<{ community_view: LCommunityView }>("/api/v3/community/follow", { community_id, follow }),
   votePost: (post_id: number, score: number) => post<{ post_view: LPostView }>("/api/v3/post/like", { post_id, score }),
   voteComment: (comment_id: number, score: number) => post<{ comment_view: LCommentView }>("/api/v3/comment/like", { comment_id, score }),
@@ -253,8 +272,29 @@ export interface PTVideo {
   userRating?: string;
 }
 
+export interface PTChannel {
+  id: number;
+  name: string;
+  displayName: string;
+  description?: string | null;
+  host: string;
+  url: string;
+  followersCount: number;
+  avatars?: { path: string; fileUrl?: string }[];
+  ownerAccount?: { name: string; host: string };
+}
+
+/** A PeerTube channel's handle: "name" here, "name@host" elsewhere. */
+export const channelHandle = (c: { name: string; host: string }) => (c.host === location.host ? c.name : `${c.name}@${c.host}`);
+
 export const peertube = {
-  videos: (start = 0) => get<{ total: number; data: PTVideo[] }>("/api/v1/videos", { start, count: 20, sort: "-publishedAt" }),
+  videos: (start = 0, localOnly = false) =>
+    get<{ total: number; data: PTVideo[] }>("/api/v1/videos", { start, count: 20, sort: "-publishedAt", isLocal: localOnly || undefined }),
+  channels: () => get<{ total: number; data: PTChannel[] }>("/api/v1/video-channels", { count: 50 }),
+  searchChannels: (search: string) => get<{ total: number; data: PTChannel[] }>("/api/v1/search/video-channels", { search, count: 20 }),
+  mySubscriptions: () => get<{ total: number; data: PTChannel[] }>("/api/v1/users/me/subscriptions", { count: 100 }),
+  subscribe: (handle: string) => post<void>("/api/v1/users/me/subscriptions", { uri: handle }),
+  unsubscribe: (handle: string) => call<void>("DELETE", `/api/v1/users/me/subscriptions/${encodeURIComponent(handle)}`),
   subscriptions: (start = 0) => get<{ total: number; data: PTVideo[] }>("/api/v1/users/me/subscriptions/videos", { start, count: 20, sort: "-publishedAt" }),
   video: (id: string | number) => get<PTVideo>(`/api/v1/videos/${id}`),
   channelVideos: (handle: string) => get<{ total: number; data: PTVideo[] }>(`/api/v1/video-channels/${handle}/videos`, { count: 10, sort: "-publishedAt" }),

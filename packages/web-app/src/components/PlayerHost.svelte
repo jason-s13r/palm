@@ -1,6 +1,7 @@
 <script lang="ts">
   import { duration } from "../lib/api.ts";
   import { player, sourceOf } from "../lib/player.svelte.ts";
+  import { auth } from "../lib/auth.svelte.ts";
   import { prefs } from "../lib/prefs.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
   import Icon from "./Icon.svelte";
@@ -70,7 +71,7 @@
   const left = $derived(player.queue.length - player.index - 1);
 </script>
 
-<section class="player" class:full class:mini={!full} hidden={!v} aria-label={full ? "Video player" : "Now playing"}>
+<section class="player" class:full class:mini={!full} class:nobar={!auth.current} hidden={!v} aria-label={full ? "Video player" : "Now playing"}>
   <div class="frame">
     <!-- svelte-ignore a11y_media_has_caption -->
     <video
@@ -144,5 +145,6 @@
     .mini .bar { grid-row: 1; }
     .mini .queue { grid-column: 1 / -1; }
     .mini .expand, .mini .close { display: none; }
+    .mini.nobar { bottom: env(safe-area-inset-bottom); }
   }
 </style>

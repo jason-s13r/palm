@@ -2,7 +2,7 @@
   // Stroke icons, drawn on a 24 px grid.
   const PATHS: Record<string, string> = {
     home: "M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z",
-    forum: "M4 5h16v11H9l-5 4z",
+    comments: "M4 5h16v11H9l-5 4z",
     video: "M3 5h18v14H3zM10 9l5 3-5 3z",
     bell: "M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0",
     search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-3.5-3.5",
@@ -26,6 +26,12 @@
     chevron: "m6 9 6 6 6-6",
     link: "M10 14 21 3M15 3h6v6M18 13v8H3V6h8",
     info: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 11v5M12 8v.5",
+    eye: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+    share: "M12 3v12M7 8l5-5 5 5M5 13v7h14v-7",
+    user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c1.5-4 4.5-6 8-6s6.5 2 8 6",
+    compass: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM15.5 8.5l-2 5-5 2 2-5z",
+    menu: "M4 7h16M4 12h16M4 17h16",
+    filter: "M4 6h16M7 12h10M10 18h4",
   };
   const FILLED = new Set(["play", "pause", "next"]);
 

@@ -3,7 +3,7 @@
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
 
-  type Kind = "note" | "photo" | "forum" | "video";
+  type Kind = "note" | "photo" | "community" | "video";
   let kind = $state<Kind>("note");
   let text = $state("");
   let cw = $state("");
@@ -63,8 +63,8 @@
     error = "";
     progress = 0;
     try {
-      if (kind === "forum") {
-        if (!communityId || !title.trim()) throw new Error("A forum post needs a community and a title.");
+      if (kind === "community") {
+        if (!communityId || !title.trim()) throw new Error("A community post needs a community and a title.");
         const { post_view } = await lemmy.createPost({ community_id: communityId, name: title.trim(), ...(link.trim() ? { url: link.trim() } : {}), ...(text.trim() ? { body: text.trim() } : {}) });
         router.go(`/post/${post_view.post.id}`);
       } else if (kind === "video") {
@@ -95,7 +95,7 @@
   const KINDS: [Kind, string][] = [
     ["note", "Note"],
     ["photo", "Photo"],
-    ["forum", "Forum"],
+    ["community", "Community"],
     ["video", "Video"],
   ];
 </script>
@@ -112,23 +112,23 @@
       {/each}
     </div>
 
-    {#if kind === "forum"}
+    {#if kind === "community"}
       <label class="field">Community
         <select bind:value={communityId}>
           {#each communities as c (c.community.id)}<option value={c.community.id}>!{acctOf(c.community)}</option>{/each}
         </select>
       </label>
     {/if}
-    {#if kind === "forum" || kind === "video"}
+    {#if kind === "community" || kind === "video"}
       <label class="field">Title<input bind:value={title} required maxlength="200" /></label>
     {/if}
-    {#if kind === "forum"}
+    {#if kind === "community"}
       <label class="field">Link <span class="muted">Optional</span><input type="url" bind:value={link} placeholder="https://" /></label>
     {/if}
     {#if showCw && (kind === "note" || kind === "photo")}
       <label class="field">Content warning<input bind:value={cw} /></label>
     {/if}
-    <label class="field">{kind === "forum" ? "Body" : kind === "video" ? "Description" : "What's on your mind?"}
+    <label class="field">{kind === "community" ? "Body" : kind === "video" ? "Description" : "What's on your mind?"}
       <textarea rows={kind === "note" ? 6 : 4} bind:value={text}></textarea>
     </label>
 
@@ -152,7 +152,7 @@
         <button type="button" class="btn quiet" aria-pressed={showCw} onclick={() => (showCw = !showCw)}>CW</button>
       {/if}
       <span class="grow"></span>
-      {#if kind !== "forum"}
+      {#if kind !== "community"}
         <label class="vis meta">Visible to
           <select bind:value={visibility}>
             <option value="public">Public</option>
@@ -163,7 +163,7 @@
       {/if}
       <button class="btn primary" disabled={busy}>{busy ? (progress ? `Uploading ${Math.round(progress * 100)}%` : "Posting…") : "Post"}</button>
     </div>
-    {#if kind === "forum"}<p class="meta">Mastodon followers see a forum post as a status with the title as its first line.</p>{/if}
+    {#if kind === "community"}<p class="meta">Mastodon followers see a community post as a status with the title as its first line.</p>{/if}
     {#if error}<div class="error">{error}</div>{/if}
   </form>
 {/if}

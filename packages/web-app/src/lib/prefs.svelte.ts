@@ -1,16 +1,34 @@
-/** Appearance settings, kept per browser and applied to <html> as data attributes. */
+/** Appearance and feed settings, kept per browser. Appearance is applied to <html> as data attributes. */
 
 export type Density = "roomy" | "default" | "compact";
 export type Theme = "auto" | "light" | "dark";
+/** Where the Home feed draws from. */
+export type Scope = "following" | "local" | "known";
+/** The kinds of post the Home feed shows. */
+export type Kind = "posts" | "photos" | "communities" | "videos";
+export const KINDS: readonly Kind[] = ["posts", "photos", "communities", "videos"];
 
-const read = <T extends string>(key: string, allowed: readonly T[], fallback: T): T => {
+function read<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
   try {
     const v = localStorage.getItem(key) as T | null;
     return v && allowed.includes(v) ? v : fallback;
   } catch {
     return fallback;
   }
-};
+}
+
+function readKinds(): Kind[] {
+  try {
+    const v = JSON.parse(localStorage.getItem("palm.kinds") ?? "null") as unknown;
+    if (Array.isArray(v)) {
+      const kinds = v.filter((k): k is Kind => KINDS.includes(k as Kind));
+      if (kinds.length) return kinds;
+    }
+  } catch {
+    // Falls through to everything.
+  }
+  return [...KINDS];
+}
 
 const write = (key: string, value: string) => {
   try {
@@ -22,11 +40,13 @@ const write = (key: string, value: string) => {
 
 class Prefs {
   density = $state<Density>(read("palm.density", ["roomy", "default", "compact"] as const, "default"));
-  theme = $state<Theme>(read("palm.theme", ["auto", "light", "dark"] as const, "auto"));
+  theme = $state<Theme>(read("palm.theme", ["auto", "light", "dark"] as const, "light"));
   keepPlaying = $state(read("palm.keepPlaying", ["on", "off"] as const, "on") === "on");
-  startTab = $state(read("palm.startTab", ["following", "local", "forums", "videos"] as const, "following"));
+  scope = $state<Scope>(read("palm.scope", ["following", "local", "known"] as const, "following"));
+  kinds = $state<Kind[]>(readKinds());
+  replies = $state(read("palm.replies", ["on", "off"] as const, "off") === "on");
 
-  set<K extends "density" | "theme" | "startTab">(key: K, value: this[K]) {
+  set<K extends "density" | "theme" | "scope">(key: K, value: this[K]) {
     this[key] = value;
     write(`palm.${key}`, value as string);
     apply();
@@ -35,6 +55,24 @@ class Prefs {
   setKeepPlaying(on: boolean) {
     this.keepPlaying = on;
     write("palm.keepPlaying", on ? "on" : "off");
+  }
+
+  setReplies(on: boolean) {
+    this.replies = on;
+    write("palm.replies", on ? "on" : "off");
+  }
+
+  /** Turns a kind on or off; at least one stays on. */
+  toggleKind(kind: Kind) {
+    const next = this.kinds.includes(kind) ? this.kinds.filter((k) => k !== kind) : [...this.kinds, kind];
+    this.kinds = next.length ? KINDS.filter((k) => next.includes(k)) : [kind];
+    write("palm.kinds", JSON.stringify(this.kinds));
+  }
+
+  /** Just this kind, or everything again if it's already the only one. */
+  onlyKind(kind: Kind) {
+    this.kinds = this.kinds.length === 1 && this.kinds[0] === kind ? [...KINDS] : [kind];
+    write("palm.kinds", JSON.stringify(this.kinds));
   }
 }
 

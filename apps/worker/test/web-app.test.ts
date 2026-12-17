@@ -18,15 +18,16 @@ describe("The web app", () => {
 
     const about = await worker.fetch(`${SITE}/_palm/app/about.json`);
     expect(about.status).toBe(200);
-    const body = await about.json<{ changelogs: { name: string }[]; libraries: { name: string; license: string }[] }>();
-    expect(body.changelogs.map((c) => c.name)).toContain("worker");
+    const body = await about.json<{ release: { version: string; packages: { name: string }[] }; libraries: { name: string; license: string }[] }>();
+    expect(body.release.version).toMatch(/^\d+\.\d+\.\d+/);
+    expect(body.release.packages[0]?.name).toBe("palm");
     expect(body.libraries.find((l) => l.name === "@fedify/fedify")?.license).toBe("MIT");
 
     expect((await worker.fetch(`${SITE}/_palm/app/nope.js`)).status).toBe(404);
   });
 
   it("answers its own pages with the app, and the app's sign-in pages too", async () => {
-    for (const path of ["/local", "/forums", "/settings/profile", "/settings/preferences", "/auth/edit", "/login/callback", "/about"]) {
+    for (const path of ["/local", "/forums", "/explore", "/me", "/settings/profile", "/settings/preferences", "/auth/edit", "/login/callback", "/about"]) {
       const res = await worker.fetch(`${SITE}${path}`, BROWSER);
       expect(res.status, path).toBe(200);
       expect(res.headers.get("content-security-policy"), path).toContain("script-src 'self'");

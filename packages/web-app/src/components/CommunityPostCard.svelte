@@ -1,0 +1,105 @@
+<script lang="ts">
+  import { acctOf, ago, count, lemmy, type LPostView } from "../lib/api.ts";
+  import { auth, beginSignIn } from "../lib/auth.svelte.ts";
+  import { markdown, textOf } from "../lib/sanitize.ts";
+  import Avatar from "./Avatar.svelte";
+  import Icon from "./Icon.svelte";
+
+  let { view: given, showCommunity = true }: { view: LPostView; showCommunity?: boolean } = $props();
+
+  // A vote or save replaces the view locally; a new view from the parent replaces it again.
+  let local = $state<LPostView | null>(null);
+  $effect(() => {
+    void given;
+    local = null;
+  });
+  const v = $derived(local ?? given);
+  const p = $derived(v.post);
+  const host = $derived(p.url ? new URL(p.url).host : null);
+  // An image post shows its picture like a photo; a link shows a preview.
+  const isImage = $derived(!!p.url && /\.(jpe?g|png|gif|webp|avif)(\?|$)/i.test(p.url));
+  const excerpt = $derived(p.body ? textOf(markdown(p.body).replace(/<\/(p|li|h4|pre|blockquote)>/g, " </$1>")).replace(/\s+/g, " ").slice(0, 280) : "");
+
+  async function vote(dir: 1 | -1) {
+    if (!auth.current) return beginSignIn();
+    const was = v;
+    const score = v.my_vote === dir ? 0 : dir;
+    local = { ...v, my_vote: score, counts: { ...v.counts, score: v.counts.score - (was.my_vote ?? 0) + score } };
+    try {
+      local = (await lemmy.votePost(p.id, score)).post_view;
+    } catch {
+      local = was;
+    }
+  }
+
+  async function save() {
+    if (!auth.current) return beginSignIn();
+    const was = v;
+    local = { ...v, saved: !v.saved };
+    try {
+      local = (await lemmy.savePost(p.id, !was.saved)).post_view;
+    } catch {
+      local = was;
+    }
+  }
+</script>
+
+<article class="card post">
+  <header>
+    <a href="/@{acctOf(v.creator)}" class="who">
+      <Avatar src={v.creator.avatar} name={v.creator.display_name || v.creator.name} size={36} />
+    </a>
+    <span class="names">
+      <span class="line1"><a href="/@{acctOf(v.creator)}" class="name">{v.creator.display_name || v.creator.name}</a>{#if showCommunity}<span class="muted">{" in "}</span><a class="community" href="/c/{acctOf(v.community)}">{v.community.title || v.community.name}</a>{/if}</span>
+      <span class="meta">{showCommunity ? `!${acctOf(v.community)}` : `@${acctOf(v.creator)}`}</span>
+    </span>
+    <a class="meta when" href="/post/{p.id}">{ago(p.published)}</a>
+  </header>
+
+  <h2><a href="/post/{p.id}">{p.name}</a></h2>
+  {#if excerpt}<p class="excerpt">{excerpt}</p>{/if}
+
+  {#if isImage}
+    <a class="media" href="/post/{p.id}"><img src={p.thumbnail_url ?? p.url} alt="" loading="lazy" /></a>
+  {:else if p.url}
+    <a class="link-card" href={p.url} target="_blank" rel="noopener">
+      {#if p.thumbnail_url}<img src={p.thumbnail_url} alt="" loading="lazy" />{:else}<span class="glyph"><Icon name="link" size={18} /></span>{/if}
+      <span class="meta">{host}</span>
+    </a>
+  {/if}
+
+  <footer class="actions">
+    <span class="votes">
+      <button class:on={v.my_vote === 1} aria-pressed={v.my_vote === 1} aria-label="Upvote" onclick={() => vote(1)}><Icon name="up" size={16} /></button>
+      <span class:on={v.my_vote === 1} class:down={v.my_vote === -1}>{count(v.counts.score)}</span>
+      <button class:down={v.my_vote === -1} aria-pressed={v.my_vote === -1} aria-label="Downvote" onclick={() => vote(-1)}><Icon name="down" size={16} /></button>
+    </span>
+    <a href="/post/{p.id}" aria-label="Comments, {v.counts.comments}"><Icon name="comments" size={16} />{count(v.counts.comments)}</a>
+    <button class:on={v.saved} aria-pressed={v.saved} aria-label="Save" onclick={save}><Icon name="bookmark" size={16} /></button>
+  </footer>
+</article>
+
+<style>
+  .post { padding: var(--pad) var(--pad) 2px; }
+  header { display: flex; align-items: center; gap: 10px; }
+  .who { flex-shrink: 0; }
+  .names { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+  .line1 { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .name { color: var(--ink); font-weight: 600; }
+  .community { color: var(--community); font-weight: 600; }
+  .names .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .when { align-self: flex-start; }
+  h2 { margin: 8px 0 0; font-size: calc(var(--text) + 1px); line-height: 1.3; font-weight: 600; }
+  h2 a { color: var(--ink); }
+  .excerpt { margin: 4px 0 0; color: var(--ink-2); font-size: 14px; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .media { display: block; margin: 10px calc(var(--pad) * -1) 0; }
+  .media img { display: block; width: 100%; max-height: 640px; object-fit: cover; background: var(--sunk); }
+  :global(:root[data-density="compact"]) .media { margin: 8px 0 0; max-width: var(--media-max); }
+  .link-card { display: flex; align-items: center; gap: 10px; margin-top: 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; color: var(--ink); }
+  .link-card img, .glyph { width: 72px; height: 72px; object-fit: cover; flex-shrink: 0; background: var(--sunk); display: flex; align-items: center; justify-content: center; color: var(--muted); }
+  footer { margin: 2px -8px 0; }
+  .votes { display: inline-flex; align-items: center; }
+  .votes button { padding: 0 6px !important; }
+  .on { color: var(--accent) !important; font-weight: 600; }
+  .down { color: var(--danger) !important; font-weight: 600; }
+</style>
