@@ -230,8 +230,11 @@ const SORTS: Record<string, string> = {
   "-originallyPublishedAt": "COALESCE(v.originally_published_at, p.created_at) DESC",
   "-views": "v.views DESC, p.id DESC",
   "-likes": "v.likes DESC, p.id DESC",
-  "-trending": "v.views DESC, p.id DESC",
-  "-hot": "v.likes DESC, p.created_at DESC",
+  // PeerTube's trending is views over recent days, and hot weighs likes and
+  // comments against age; palm keeps no per-day counts, so both are rates:
+  // views (trending), or likes, comments and views (hot), per hour of age.
+  "-trending": "(v.views + 1.0) / (strftime('%s', 'now') - p.created_at + 7200) DESC, p.id DESC",
+  "-hot": "(v.likes * 10 + v.views + 1.0) / (strftime('%s', 'now') - p.created_at + 7200) DESC, p.id DESC",
   "-best": "v.likes DESC, p.created_at DESC",
   name: "p.title COLLATE NOCASE ASC",
   "-name": "p.title COLLATE NOCASE DESC",
