@@ -134,7 +134,6 @@ export const mastodon = {
   home: (max_id?: string) => get<MStatus[]>("/api/v1/timelines/home", { max_id, limit: 20 }),
   local: (max_id?: string) => get<MStatus[]>("/api/v1/timelines/public", { local: true, max_id, limit: 20 }),
   /** Everything palm has seen from other servers. */
-  known: (max_id?: string) => get<MStatus[]>("/api/v1/timelines/public", { max_id, limit: 20 }),
   directory: (local: boolean, offset = 0) => get<MAccount[]>("/api/v1/directory", { local, order: "active", limit: 20, offset }),
   status: (id: string) => get<MStatus>(`/api/v1/statuses/${id}`),
   context: (id: string) => get<{ ancestors: MStatus[]; descendants: MStatus[] }>(`/api/v1/statuses/${id}/context`),

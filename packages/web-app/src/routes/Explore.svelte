@@ -17,8 +17,9 @@
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { site } from "../lib/site.svelte.ts";
 
-  type Where = "local" | "known";
-  let where = $state<Where>("known");
+  /** seen: everything palm has heard of; local: this server only. */
+  type Where = "local" | "seen";
+  let where = $state<Where>("seen");
   let communities = $state<LCommunityView[]>([]);
   let channels = $state<PTChannel[]>([]);
   let subscribed = $state<Set<string>>(new Set());
@@ -30,6 +31,11 @@
   let searchError = $state("");
 
   const signedIn = $derived(!!auth.current);
+  /** What's typed, if it looks like a server's address rather than a handle. */
+  const serverish = $derived.by(() => {
+    const d = q.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/$/, "");
+    return signedIn && /^([a-z0-9-]+\.)+[a-z]{2,}$/.test(d) ? d : "";
+  });
   // Signed out, Explore shows what's on this server.
   const scope = $derived<Where>(signedIn ? where : "local");
 
@@ -101,10 +107,11 @@
     <input id="explore-q" type="search" bind:value={q} placeholder="@name@server, !community@server, or a link" />
     <button class="btn primary" disabled={searching}>{searching ? "Looking…" : "Find"}</button>
   </form>
-  <p class="meta hint">Paste a handle or link from anywhere on the fediverse; {site.domain} fetches it so you can follow, join or subscribe.</p>
+  <p class="meta hint">Paste a handle or link from anywhere on the fediverse; {site.domain} fetches it so you can follow, join or subscribe. A server's address (like lemmy.nz) browses its own public posts.</p>
+  {#if serverish}<a class="browse" href="/servers/{serverish}">Browse {serverish}'s own posts →</a>{/if}
   {#if signedIn}
     <div class="chips">
-      <button class="chip" aria-pressed={where === "known"} onclick={() => (where = "known")}>Known network</button>
+      <button class="chip" aria-pressed={where === "seen"} onclick={() => (where = "seen")}>Servers palm has seen</button>
       <button class="chip" aria-pressed={where === "local"} onclick={() => (where = "local")}>{site.domain}</button>
     </div>
   {/if}
@@ -194,6 +201,7 @@
   .search { display: flex; gap: 8px; }
   .search input { flex: 1; min-width: 0; min-height: 40px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0 12px; font-size: 15px; }
   .hint { margin: 0; }
+  .browse { font-weight: 600; }
   .list { display: flex; flex-direction: column; }
   h2 { margin: 0; padding: 12px var(--pad) 6px; font-size: 12px; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; color: var(--muted); }
   .row { display: flex; align-items: center; gap: 10px; padding: 8px var(--pad); border-top: 1px solid var(--line-soft); color: var(--ink); }

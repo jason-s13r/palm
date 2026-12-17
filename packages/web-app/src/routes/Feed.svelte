@@ -7,13 +7,23 @@
   import VideoCard from "../components/VideoCard.svelte";
   import { lemmy, mastodon, peertube, type LPostView, type MStatus, type PTVideo } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
+  import { fromLemmy, fromMastodon, fromPeerTube, remoteGet, server as lookupServer, servers as serverList, type Server } from "../lib/remote.ts";
   import { rank, SORT_LABELS, windowStart, type Ranked } from "../lib/feed.ts";
-  import { KINDS, prefs, SORTS, type Kind, type Scope, type Sort } from "../lib/prefs.svelte.ts";
+  import { KINDS, prefs, SCOPES, scopeLabel, SORTS, type Kind, type Scope, type Sort } from "../lib/prefs.svelte.ts";
   import { site } from "../lib/site.svelte.ts";
 
-  let { preset }: { preset?: "local" | "communities" | undefined } = $props();
+  /** server: one other server's own public feed, from Explore's "browse a server". */
+  /** kindsOnly, scopeOnly and bare: the Videos page's reaching scopes use this feed for videos alone, without its toolbar. */
+  let {
+    preset,
+    server: only,
+    kindsOnly,
+    scopeOnly,
+    bare = false,
+  }: { preset?: "local" | "communities" | undefined; server?: string | undefined; kindsOnly?: Kind[] | undefined; scopeOnly?: Scope | undefined; bare?: boolean } = $props();
 
-  type Item = Ranked & { key: string; kind: Kind } & ({ type: "status"; s: MStatus } | { type: "community"; v: LPostView } | { type: "video"; video: PTVideo });
+  /** origin: the other server this came from, for posts palm may not hold yet. */
+  type Item = Ranked & { key: string; kind: Kind; origin?: string } & ({ type: "status"; s: MStatus } | { type: "community"; v: LPostView } | { type: "video"; video: PTVideo });
 
   /** One place a feed reads from, newest first, a page at a time. */
   interface Source {
@@ -33,9 +43,9 @@
 
   const signedIn = $derived(!!auth.current);
   // Signed out, the feed is this server's own public posts.
-  const scope = $derived<Scope>(signedIn ? prefs.scope : "local");
-  const kinds = $derived(prefs.kinds);
-  const sort = $derived<Sort>(prefs.sort);
+  const scope = $derived<Scope>(signedIn ? (scopeOnly ?? prefs.scope) : "local");
+  const kinds = $derived(kindsOnly ?? prefs.kinds);
+  const sort = $derived<Sort>(bare ? "new" : prefs.sort);
 
   $effect(() => {
     if (preset === "local") untrack(() => prefs.set("scope", "local"));
@@ -50,6 +60,9 @@
 
   const oldestOf = (times: number[]) => (times.length ? Math.min(...times) : null);
 
+  /** This server's own sources read as `here`: the reaching scopes take its local feed. */
+  const here = (): "following" | "local" | "all" => (scope === "following" ? "following" : "local");
+
   function statusSource(): Source {
     let max: string | undefined;
     return {
@@ -57,7 +70,7 @@
       done: false,
       active: () => kinds.includes("posts") || kinds.includes("photos"),
       async page() {
-        const page = await (scope === "following" ? mastodon.home(max) : scope === "local" ? mastodon.local(max) : mastodon.known(max));
+        const page = await (here() === "following" ? mastodon.home(max) : mastodon.local(max));
         max = page.at(-1)?.id ?? max;
         const items = page
           .filter((s) => (signedIn || isLocalStatus(s)) && (prefs.replies || !s.in_reply_to_id))
@@ -78,7 +91,7 @@
       done: false,
       active: () => kinds.includes("communities"),
       async page() {
-        const type_ = scope === "following" ? "Subscribed" : scope === "local" ? "Local" : "All";
+        const type_ = here() === "following" ? "Subscribed" : "Local";
         const { posts } = await lemmy.posts({ type_, sort: "New", page: page++ });
         const items = posts
           .filter((v) => signedIn || v.community.local)
@@ -104,7 +117,7 @@
       done: false,
       active: () => kinds.includes("videos"),
       async page() {
-        const { data } = scope === "following" ? await peertube.subscriptions(start) : await peertube.videos(start, scope === "local");
+        const { data } = here() === "following" ? await peertube.subscriptions(start) : await peertube.videos(start, true);
         start += data.length;
         const items = data
           .filter((v) => signedIn || v.isLocal)
@@ -114,6 +127,74 @@
       },
     };
   }
+
+  /** Another server's own public timelines, read the same way. */
+  function remoteSources(srv: Server): Source[] {
+    const out: Source[] = [];
+    const d = srv.domain;
+    if (srv.apis.includes("mastodon")) {
+      let max: string | undefined;
+      out.push({
+        floor: Infinity,
+        done: false,
+        active: () => kinds.includes("posts") || kinds.includes("photos"),
+        async page() {
+          const page = await remoteGet<MStatus[]>(d, "/api/v1/timelines/public", { local: "true", limit: 20, max_id: max });
+          max = page.at(-1)?.id ?? max;
+          const items = page
+            .map((raw) => fromMastodon(raw, d))
+            .filter((s) => prefs.replies || !s.in_reply_to_id)
+            .map((s): Item => {
+              const o = s.reblog ?? s;
+              return { key: `${d}:s${o.id}`, origin: d, at: Date.parse(s.created_at), points: o.favourites_count + o.reblogs_count, comments: o.replies_count, kind: statusKind(s), type: "status", s };
+            })
+            .filter((i) => kinds.includes(i.kind));
+          return { items, oldest: oldestOf(page.map((s) => Date.parse(s.created_at))) };
+        },
+      });
+    }
+    if (srv.apis.includes("lemmy")) {
+      let pageNo = 1;
+      out.push({
+        floor: Infinity,
+        done: false,
+        active: () => kinds.includes("communities"),
+        async page() {
+          const { posts } = await remoteGet<{ posts: LPostView[] }>(d, "/api/v3/post/list", { type_: "Local", sort: "New", limit: 20, page: pageNo++ });
+          const items = posts.map(fromLemmy).map((v): Item => ({
+            key: `${d}:f${v.post.id}`,
+            origin: d,
+            at: Date.parse(v.post.published),
+            points: v.counts.score,
+            comments: v.counts.comments,
+            active: v.counts.newest_comment_time ? Date.parse(v.counts.newest_comment_time) : null,
+            kind: "communities",
+            type: "community",
+            v,
+          }));
+          return { items, oldest: oldestOf(posts.map((v) => Date.parse(v.post.published))) };
+        },
+      });
+    }
+    if (srv.apis.includes("peertube")) {
+      let start = 0;
+      out.push({
+        floor: Infinity,
+        done: false,
+        active: () => kinds.includes("videos"),
+        async page() {
+          const { data } = await remoteGet<{ data: PTVideo[] }>(d, "/api/v1/videos", { isLocal: "true", sort: "-publishedAt", count: 20, start });
+          start += data.length;
+          const items = data.map((v) => fromPeerTube(v, d)).map((video): Item => ({ key: `${d}:v${video.id}`, origin: d, at: Date.parse(video.publishedAt), points: video.likes - video.dislikes + Math.floor(video.views / 25), comments: 0, kind: "videos", type: "video", video }));
+          return { items, oldest: oldestOf(data.map((v) => Date.parse(v.publishedAt))) };
+        },
+      });
+    }
+    return out;
+  }
+
+  /** The other servers a reaching feed reads, for the note under it. */
+  let reading = $state<Server[]>([]);
 
   let sources: Source[] = [];
   /** Read but not placed yet: older than some source has reached. */
@@ -138,9 +219,10 @@
           else source.floor = Math.min(source.floor, oldest);
           pending.push(...page);
         } catch (e) {
-          // One service failing leaves the others' posts showing.
+          // One service failing leaves the others' posts showing; another
+          // server that won't answer is just left out.
           source.done = true;
-          error = e instanceof Error ? e.message : String(e);
+          if (!(source as Source & { remote?: boolean }).remote) error = e instanceof Error ? e.message : String(e);
         }
       }),
     );
@@ -171,7 +253,20 @@
       readBack = null;
       pending = [];
       placed = new Set();
-      sources = [statusSource(), communitySource(), videoSource()];
+      reading = [];
+      if (only) {
+        const srv = await lookupServer(only).catch(() => null);
+        reading = srv ? [srv] : [];
+        sources = srv ? remoteSources(srv) : [];
+        if (!srv?.apis.length) error = !srv || srv.checked === false ? `palm couldn't reach ${only} just now; try again shortly.` : `palm can't read ${only}'s posts: it doesn't answer a Mastodon, Lemmy or PeerTube API.`;
+      } else {
+        sources = [statusSource(), communitySource(), videoSource()];
+        if (scope === "servers" || scope === "seen") {
+          const list = await serverList(scope === "servers" ? "following" : "seen").catch(() => [] as Server[]);
+          reading = list.filter((srv) => srv.apis.length);
+          for (const srv of reading) for (const src of remoteSources(srv)) sources.push(Object.assign(src, { remote: true }));
+        }
+      }
     }
     try {
       // Ranked sorts read further before placing, so "Top this week" is the week's.
@@ -191,6 +286,7 @@
 
   $effect(() => {
     void scope;
+    void only;
     void kinds.join();
     void prefs.replies;
     void sort;
@@ -203,14 +299,13 @@
 
 <svelte:head><title>{site.name}</title></svelte:head>
 
+{#if !bare}
 <div class="filters" role="toolbar" aria-label="Feed filters">
-  {#if signedIn}
+  {#if signedIn && !only}
     <label class="scope">
       <span class="sr">Show posts from</span>
       <select value={prefs.scope} onchange={(e) => prefs.set("scope", e.currentTarget.value as Scope)}>
-        <option value="following">Following</option>
-        <option value="local">{site.domain}</option>
-        <option value="known">Known network</option>
+        {#each SCOPES as sc (sc)}<option value={sc}>{scopeLabel(sc, site.domain)}</option>{/each}
       </select>
       <Icon name="chevron" size={14} />
     </label>
@@ -230,9 +325,11 @@
   {/if}
 </div>
 
-{#if signedIn && scope === "following"}<Stories />{/if}
+{/if}
 
-{#if !signedIn}
+{#if signedIn && scope === "following" && !bare && !only}<Stories />{/if}
+
+{#if !signedIn && !bare && !only}
   <div class="card welcome">
     <div>
       <strong>{site.name}</strong>
@@ -245,11 +342,11 @@
 
 {#each items as item (item.key)}
   {#if item.type === "status"}
-    <StatusCard status={item.s} />
+    <StatusCard status={item.s} origin={item.origin} />
   {:else if item.type === "community"}
-    <CommunityPostCard view={item.v} />
+    <CommunityPostCard view={item.v} origin={item.origin} />
   {:else}
-    <VideoCard video={item.video} />
+    <VideoCard video={item.video} origin={item.origin} />
   {/if}
 {/each}
 
@@ -259,6 +356,9 @@
     {#if scope === "following"}Nothing here yet. Follow people, join communities or subscribe to channels (try Explore), and their posts show up here.
     {:else}Nothing here yet.{/if}
   </div>
+{/if}
+{#if reading.length && !only}
+  <p class="meta back">Also reading {reading.length === 1 ? reading[0]!.domain : `${reading.length} other servers`}{reading.length > 1 ? `: ${reading.map((r) => r.domain).join(", ")}` : ""}.</p>
 {/if}
 {#if items.length && readBack !== null && readBack > 0}
   <p class="meta back">Showing posts back to {new Date(readBack).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}{sort !== "new" ? `, ranked ${SORT_LABELS[sort].toLowerCase()} in stretches as you load more` : ""}.</p>

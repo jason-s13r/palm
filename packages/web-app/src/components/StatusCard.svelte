@@ -4,6 +4,7 @@
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { lightbox } from "../lib/lightbox.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
+  import { localStatus, resolveHref } from "../lib/remote.ts";
   import { tapToOpen } from "../lib/tap.ts";
   import { sanitize } from "../lib/sanitize.ts";
   import Avatar from "./Avatar.svelte";
@@ -11,7 +12,8 @@
   import HumanBadge from "./HumanBadge.svelte";
   import Icon from "./Icon.svelte";
 
-  let { status: given, detail = false }: { status: MStatus; detail?: boolean } = $props();
+  /** origin: the other server this came from, read from its own public timeline. */
+  let { status: given, detail = false, origin }: { status: MStatus; detail?: boolean; origin?: string | undefined } = $props();
 
   const boostedBy = $derived(given.reblog ? given.account : null);
   let local = $state<MStatus | null>(null);
@@ -23,7 +25,8 @@
 
   // palm gives a community post to Mastodon apps as a status led by its bold
   // title; here it shows as the community post it is, community, votes and all.
-  const titled = $derived(!s.in_reply_to_id && /^<p><strong>[^<]+<\/strong><\/p>/.test(s.content));
+  const href = $derived(origin && !local ? resolveHref(s.uri ?? s.url ?? "") : statusHref(s));
+  const titled = $derived(!origin && !s.in_reply_to_id && /^<p><strong>[^<]+<\/strong><\/p>/.test(s.content));
   let communityPost = $state<LPostView | null>(null);
   $effect(() => {
     const id = s.id;
@@ -57,6 +60,12 @@
 
   async function toggle(kind: "favourite" | "reblog" | "bookmark") {
     if (!auth.current) return beginSignIn();
+    // Another server's post palm doesn't hold yet: fetched in first.
+    if (origin && !local) {
+      const here = await localStatus(s).catch(() => null);
+      if (!here) return;
+      local = here;
+    }
     const was = { ...s };
     const on = !(kind === "favourite" ? s.favourited : kind === "reblog" ? s.reblogged : s.bookmarked);
     if (kind === "favourite") local = { ...s, favourited: on, favourites_count: s.favourites_count + (on ? 1 : -1) };
@@ -74,7 +83,7 @@
 {#if communityPost}
 <CommunityPostCard view={communityPost} />
 {:else}
-<article class="card status" use:tapToOpen={detail ? null : statusHref(s)}>
+<article class="card status" use:tapToOpen={detail ? null : href}>
   {#if boostedBy}
     <div class="boosted meta"><Icon name="boost" size={14} /> <a href="/@{boostedBy.acct}">{boostedBy.display_name || boostedBy.username}</a> boosted</div>
   {/if}
@@ -86,11 +95,11 @@
         <span class="meta">@{s.account.acct}</span>
       </span>
     </a>
-    <a class="meta when" href={statusHref(s)}>{ago(s.created_at)}</a>
+    <a class="meta when" href={href}>{ago(s.created_at)}</a>
   </header>
 
   {#if s.in_reply_to_id && !detail}
-    <a class="meta replying" href={statusHref(s)}><Icon name="reply" size={12} /> a reply</a>
+    <a class="meta replying" href={href}><Icon name="reply" size={12} /> a reply</a>
   {/if}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="body" class:detail onclick={contentClick}>
@@ -134,7 +143,7 @@
   {/if}
 
   <footer class="actions">
-    <a href={statusHref(s)} aria-label="Replies, {s.replies_count}"><Icon name="reply" size={16} />{count(s.replies_count)}</a>
+    <a href={href} aria-label="Replies, {s.replies_count}"><Icon name="reply" size={16} />{count(s.replies_count)}</a>
     <button class:on={s.reblogged} aria-pressed={!!s.reblogged} aria-label="Boost" onclick={() => toggle("reblog")}><Icon name="boost" size={16} />{count(s.reblogs_count)}</button>
     <button class:on={s.favourited} aria-pressed={!!s.favourited} aria-label="Favourite" onclick={() => toggle("favourite")}><Icon name="heart" size={16} />{count(s.favourites_count)}</button>
     <button class:on={s.bookmarked} aria-pressed={!!s.bookmarked} aria-label="Save" onclick={() => toggle("bookmark")}><Icon name="bookmark" size={16} /></button>

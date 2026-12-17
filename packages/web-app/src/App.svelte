@@ -14,6 +14,8 @@
   import Communities from "./routes/Communities.svelte";
   import Community from "./routes/Community.svelte";
   import People from "./routes/People.svelte";
+  import Resolve from "./routes/Resolve.svelte";
+  import ServerFeed from "./routes/ServerFeed.svelte";
   import Compose from "./routes/Compose.svelte";
   import Explore from "./routes/Explore.svelte";
   import Feed from "./routes/Feed.svelte";
@@ -124,6 +126,10 @@
         <Profile acct={r.acct} />
       {:else if r.name === "people"}
         <People acct={r.acct} list={r.list} />
+      {:else if r.name === "resolve"}
+        <Resolve url={r.url} />
+      {:else if r.name === "server"}
+        <ServerFeed domain={r.domain} />
       {:else if r.name === "communities"}
         <Communities />
       {:else if r.name === "community"}

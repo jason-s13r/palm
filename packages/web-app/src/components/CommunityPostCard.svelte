@@ -2,6 +2,7 @@
   import { acctOf, ago, count, lemmy, type LPostView } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { lightbox } from "../lib/lightbox.svelte.ts";
+  import { localPost, resolveHref } from "../lib/remote.ts";
   import { tapToOpen } from "../lib/tap.ts";
   import { markdown, textOf } from "../lib/sanitize.ts";
   import { personUrl } from "../lib/humans.svelte.ts";
@@ -10,7 +11,8 @@
   import HumanBadge from "./HumanBadge.svelte";
   import Icon from "./Icon.svelte";
 
-  let { view: given, showCommunity = true, detail = false }: { view: LPostView; showCommunity?: boolean; detail?: boolean } = $props();
+  /** origin: the other server this came from, read from its own public timeline. */
+  let { view: given, showCommunity = true, detail = false, origin }: { view: LPostView; showCommunity?: boolean; detail?: boolean; origin?: string | undefined } = $props();
 
   // A vote or save replaces the view locally; a new view from the parent replaces it again.
   let local = $state<LPostView | null>(null);
@@ -20,6 +22,15 @@
   });
   const v = $derived(local ?? given);
   const p = $derived(v.post);
+  const href = $derived(origin && !local ? resolveHref(p.ap_id) : `/post/${p.id}`);
+
+  /** Another server's post palm doesn't hold yet: fetched in before acting. */
+  async function here(): Promise<boolean> {
+    if (!origin || local) return true;
+    const found = await localPost(v).catch(() => null);
+    if (found) local = found;
+    return !!found;
+  }
   const host = $derived(p.url ? new URL(p.url).host : null);
   // An image post shows its picture like a photo; a link shows a preview.
   const isImage = $derived(!!p.url && /\.(jpe?g|png|gif|webp|avif)(\?|$)/i.test(p.url));
@@ -27,6 +38,7 @@
 
   async function vote(dir: 1 | -1) {
     if (!auth.current) return beginSignIn();
+    if (!(await here())) return;
     const was = v;
     const score = v.my_vote === dir ? 0 : dir;
     local = { ...v, my_vote: score, counts: { ...v.counts, score: v.counts.score - (was.my_vote ?? 0) + score } };
@@ -39,6 +51,7 @@
 
   async function save() {
     if (!auth.current) return beginSignIn();
+    if (!(await here())) return;
     const was = v;
     local = { ...v, saved: !v.saved };
     try {
@@ -49,7 +62,7 @@
   }
 </script>
 
-<article class="card post" use:tapToOpen={detail ? null : `/post/${p.id}`}>
+<article class="card post" use:tapToOpen={detail ? null : href}>
   <header>
     <a href="/@{acctOf(v.creator)}" class="who">
       <Avatar src={v.creator.avatar} name={v.creator.display_name || v.creator.name} size={36} />
@@ -58,10 +71,10 @@
       <span class="line1"><a href="/@{acctOf(v.creator)}" class="name">{v.creator.display_name || v.creator.name}</a><HumanBadge url={personUrl(v.creator.actor_id, site.domain)} />{#if showCommunity}<span class="muted">{" in "}</span><a class="community" href="/c/{acctOf(v.community)}">{v.community.title || v.community.name}</a>{/if}</span>
       {#if showCommunity}<a class="meta" href="/c/{acctOf(v.community)}">!{acctOf(v.community)}</a>{:else}<a class="meta" href="/@{acctOf(v.creator)}">@{acctOf(v.creator)}</a>{/if}
     </span>
-    <a class="meta when" href="/post/{p.id}">{ago(p.published)}</a>
+    <a class="meta when" href={href}>{ago(p.published)}</a>
   </header>
 
-  <h2><a href="/post/{p.id}">{p.name}</a></h2>
+  <h2><a href={href}>{p.name}</a></h2>
   {#if excerpt}<p class="excerpt">{excerpt}</p>{/if}
 
   {#if isImage}
@@ -81,7 +94,7 @@
       <span class:on={v.my_vote === 1} class:down={v.my_vote === -1}>{count(v.counts.score)}</span>
       <button class:down={v.my_vote === -1} aria-pressed={v.my_vote === -1} aria-label="Downvote" onclick={() => vote(-1)}><Icon name="down" size={16} /></button>
     </span>
-    <a href="/post/{p.id}" aria-label="Comments, {v.counts.comments}"><Icon name="comments" size={16} />{count(v.counts.comments)}</a>
+    <a href={href} aria-label="Comments, {v.counts.comments}"><Icon name="comments" size={16} />{count(v.counts.comments)}</a>
     <button class:on={v.saved} aria-pressed={v.saved} aria-label="Save" onclick={save}><Icon name="bookmark" size={16} /></button>
   </footer>
 </article>

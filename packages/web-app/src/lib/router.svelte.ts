@@ -16,6 +16,8 @@ export type Route =
   | { name: "profile"; acct: string }
   | { name: "people"; acct: string; list: "followers" | "following" }
   | { name: "communities" }
+  | { name: "resolve"; url: string }
+  | { name: "server"; domain: string }
   | { name: "community"; name_: string }
   | { name: "compose" }
   | { name: "notifications" }
@@ -51,6 +53,7 @@ export function match(path: string, search = ""): Route {
   if (p === "/notifications") return { name: "notifications" };
   if (p === "/saved") return { name: "saved" };
   if (p === "/communities") return { name: "communities" };
+  if (p === "/resolve") return { name: "resolve", url: new URLSearchParams(search).get("url") ?? "" };
   if (p === "/about") return { name: "about" };
   if (p === "/search") return { name: "search", q: new URLSearchParams(search).get("q") ?? "" };
   if (p === "/login") return { name: "login" };
@@ -64,6 +67,8 @@ export function match(path: string, search = ""): Route {
   if (m) return { name: "people", acct: m[1]!, list: m[2] as "followers" | "following" };
   m = /^\/@([^/]+)$/.exec(p);
   if (m) return { name: "profile", acct: m[1]! };
+  m = /^\/servers\/([a-z0-9.-]+)$/i.exec(p);
+  if (m) return { name: "server", domain: m[1]!.toLowerCase() };
   m = /^\/post\/(\d+)$/.exec(p);
   if (m) return { name: "post", id: m[1]! };
   m = /^\/comment\/(\d+)$/.exec(p);

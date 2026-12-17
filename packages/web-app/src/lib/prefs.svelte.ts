@@ -3,7 +3,15 @@
 export type Density = "roomy" | "default" | "compact";
 export type Theme = "auto" | "light" | "dark";
 /** Where the Home feed draws from. */
-export type Scope = "following" | "local" | "known";
+/**
+ * How far the Home feed reaches: who you follow; this server; this server and
+ * the servers of everyone you follow; this server and the busiest servers
+ * palm has heard from.
+ */
+export type Scope = "following" | "local" | "servers" | "seen";
+export const SCOPES: readonly Scope[] = ["following", "local", "servers", "seen"];
+export const scopeLabel = (scope: Scope, domain: string) =>
+  ({ following: "Following", local: domain, servers: "Servers you follow", seen: "Servers palm has seen" })[scope];
 /** The kinds of post the Home feed shows. */
 export type Kind = "posts" | "photos" | "communities" | "videos";
 export const KINDS: readonly Kind[] = ["posts", "photos", "communities", "videos"];
@@ -45,7 +53,7 @@ class Prefs {
   density = $state<Density>(read("palm.density", ["roomy", "default", "compact"] as const, "default"));
   theme = $state<Theme>(read("palm.theme", ["auto", "light", "dark"] as const, "light"));
   keepPlaying = $state(read("palm.keepPlaying", ["on", "off"] as const, "on") === "on");
-  scope = $state<Scope>(read("palm.scope", ["following", "local", "known"] as const, "following"));
+  scope = $state<Scope>(read("palm.scope", SCOPES, "following"));
   kinds = $state<Kind[]>(readKinds());
   sort = $state<Sort>(read("palm.sort", SORTS, "new"));
   replies = $state(read("palm.replies", ["on", "off"] as const, "off") === "on");

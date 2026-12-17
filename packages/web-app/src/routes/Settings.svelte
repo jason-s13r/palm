@@ -1,7 +1,8 @@
 <script lang="ts">
   import { mastodon } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
-  import { prefs } from "../lib/prefs.svelte.ts";
+  import { prefs, SCOPES, scopeLabel } from "../lib/prefs.svelte.ts";
+  import { site } from "../lib/site.svelte.ts";
   import { textOf } from "../lib/sanitize.ts";
   import { vouches } from "../lib/vouches.svelte.ts";
 
@@ -116,7 +117,7 @@
         <label class="setting">
           <div><strong>Home shows</strong><span class="muted">Where the Home feed draws from. The feed's own menu changes it too.</span></div>
           <select value={prefs.scope} onchange={(e) => prefs.set("scope", e.currentTarget.value as typeof prefs.scope)}>
-            <option value="following">Following</option><option value="local">This server</option><option value="known">Known network</option>
+            {#each SCOPES as sc (sc)}<option value={sc}>{scopeLabel(sc, site.domain)}</option>{/each}
           </select>
         </label>
       </section>

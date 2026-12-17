@@ -1,12 +1,14 @@
 <script lang="ts">
   import { ago, count, duration, type PTVideo } from "../lib/api.ts";
   import { player } from "../lib/player.svelte.ts";
+  import { resolveHref } from "../lib/remote.ts";
   import { tapToOpen } from "../lib/tap.ts";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
 
-  let { video, compact = false }: { video: PTVideo; compact?: boolean } = $props();
-  const href = $derived(`/post/${video.id}`);
+  /** origin: the other server this came from; it opens through palm, fetched in on the way. */
+  let { video, compact = false, origin }: { video: PTVideo; compact?: boolean; origin?: string | undefined } = $props();
+  const href = $derived(origin ? resolveHref(video.url ?? `https://${origin}/videos/watch/${video.uuid}`) : `/post/${video.id}`);
   const remote = $derived(!!video.channel.host && !video.isLocal);
   const channel = $derived(remote ? `${video.channel.name}@${video.channel.host}` : video.channel.name);
   const queued = $derived(player.queue.some((v) => v.id === video.id));
@@ -46,7 +48,7 @@
       <span aria-label="{video.views} views"><Icon name="eye" size={16} />{count(video.views)}</span>
       <span aria-label="{video.likes} likes"><Icon name="heart" size={16} />{count(video.likes)}</span>
       <a {href} aria-label="Comments"><Icon name="comments" size={16} /></a>
-      <button class:on={queued} aria-pressed={queued} onclick={toggleQueue}><Icon name="queue" size={16} />{queued ? "queued" : "queue"}</button>
+      {#if !origin}<button class:on={queued} aria-pressed={queued} onclick={toggleQueue}><Icon name="queue" size={16} />{queued ? "queued" : "queue"}</button>{/if}
     </footer>
   </article>
 {/if}
