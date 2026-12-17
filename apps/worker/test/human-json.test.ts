@@ -55,4 +55,28 @@ describe("human.json", () => {
     expect((await worker.fetch(`${SITE}/@robo/human.json`)).status).toBe(404);
     expect((await worker.fetch(`${SITE}/@nobody/human.json`)).status).toBe(404);
   });
+
+  it("counts hops along vouches from the person asking", async () => {
+    const ids = await Promise.all(["hop0", "hop1", "hop2"].map((n) => createAccount(n, "pw-pw-pw")));
+    const tokens = await Promise.all(ids.map((id) => mastodonToken(id)));
+    const vouch = (token: string, url: string) =>
+      worker.fetch(`${SITE}/api/palm/v1/vouches`, { ...json({ url }), headers: { ...json({}).headers, ...auth(token) } });
+    await vouch(tokens[0]!, "https://palm.test/@hop1");
+    await vouch(tokens[1]!, "https://palm.test/@hop2/");
+    const q = ["https://palm.test/@hop0", "https://palm.test/@hop1", "https://palm.test/@hop2/123", "https://palm.test/@nobody", "nonsense"]
+      .map((u) => `url=${encodeURIComponent(u)}`)
+      .join("&");
+    const res = await worker.fetch(`${SITE}/api/palm/v1/humans?${q}`, { headers: auth(tokens[0]!) });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      humans: {
+        "https://palm.test/@hop0": { hops: 0, via: null },
+        "https://palm.test/@hop1": { hops: 1, via: "https://palm.test/@hop1" },
+        "https://palm.test/@hop2/123": { hops: 2, via: "https://palm.test/@hop1" },
+        "https://palm.test/@nobody": null,
+        nonsense: null,
+      },
+      partial: false,
+    });
+  });
 });

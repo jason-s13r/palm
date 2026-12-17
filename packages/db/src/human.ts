@@ -53,3 +53,58 @@ export async function addVouch(db: D1Database, accountId: number, url: string, t
 export async function removeVouch(db: D1Database, accountId: number, url: string): Promise<void> {
   await db.prepare("DELETE FROM human_vouches WHERE account_id = ? AND url = ?").bind(accountId, url).run();
 }
+
+/** Whether a vouch for `site` covers `url`: the same address, or a page under it. */
+export const covers = (site: string, url: string) => url === site || url.startsWith(`${site}/`);
+
+/** The vouches of palm's own people, by their sites (https://domain/@name). */
+export async function localVouches(db: D1Database, domain: string, sites: string[]): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  const names = new Map<string, string>();
+  for (const site of sites) {
+    const m = new RegExp(`^https://${domain.replace(/\./g, "\\.")}/@([^/@]+)$`).exec(site);
+    if (m) names.set(decodeURIComponent(m[1]!).toLowerCase(), site);
+  }
+  if (!names.size) return out;
+  const list = [...names.keys()];
+  const { results } = await db
+    .prepare(
+      `SELECT lower(a.username) AS name, v.url FROM accounts a LEFT JOIN human_vouches v ON v.account_id = a.id
+       WHERE a.ap_id IS NULL AND a.banned_at IS NULL AND (a.actor_type IS NULL OR a.actor_type != 'Service')
+         AND lower(a.username) IN (${list.map(() => "?").join(",")})`,
+    )
+    .bind(...list)
+    .all<{ name: string; url: string | null }>();
+  for (const r of results) {
+    const site = names.get(r.name)!;
+    const urls = out.get(site) ?? [];
+    if (r.url) urls.push(r.url);
+    out.set(site, urls);
+  }
+  return out;
+}
+
+export interface HumanDoc {
+  vouches: string[] | null;
+  fetchedAt: number;
+}
+
+export async function humanDocs(db: D1Database, sites: string[]): Promise<Map<string, HumanDoc>> {
+  const out = new Map<string, HumanDoc>();
+  for (let i = 0; i < sites.length; i += 50) {
+    const chunk = sites.slice(i, i + 50);
+    const { results } = await db
+      .prepare(`SELECT url, vouches, fetched_at FROM human_docs WHERE url IN (${chunk.map(() => "?").join(",")})`)
+      .bind(...chunk)
+      .all<{ url: string; vouches: string | null; fetched_at: number }>();
+    for (const r of results) out.set(r.url, { vouches: r.vouches ? (JSON.parse(r.vouches) as string[]) : null, fetchedAt: r.fetched_at });
+  }
+  return out;
+}
+
+export async function storeHumanDoc(db: D1Database, site: string, vouches: string[] | null): Promise<void> {
+  await db
+    .prepare("INSERT INTO human_docs (url, vouches, fetched_at) VALUES (?, ?, ?) ON CONFLICT (url) DO UPDATE SET vouches = excluded.vouches, fetched_at = excluded.fetched_at")
+    .bind(site, vouches ? JSON.stringify(vouches) : null, Math.floor(Date.now() / 1000))
+    .run();
+}

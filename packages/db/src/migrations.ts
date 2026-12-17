@@ -1063,6 +1063,20 @@ CREATE TABLE IF NOT EXISTS human_vouches (
 )
 `,
   },
+  {
+    version: 39,
+    name: "human.json documents",
+    // Other sites' human.json, as palm last read them, for following vouch
+    // chains: their vouched URLs as a JSON array, or null when the site has
+    // none (or it couldn't be read), so it isn't asked again too soon.
+    sql: `
+CREATE TABLE IF NOT EXISTS human_docs (
+  url TEXT PRIMARY KEY,
+  vouches TEXT,
+  fetched_at INTEGER NOT NULL
+)
+`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

@@ -75,7 +75,10 @@ the actor behind every signing key to check it owns the key.
   Each person's human.json (codeberg.org/robida/human.json) is here too, at
   `/@name/human.json`, linked from their pages under `/@name`; bots have none.
   So is palm's own API, `/api/palm/v1` (`api.ts`), for what no app's API
-  covers: vouches for now, signed in with palm's Mastodon OAuth tokens.
+  covers: vouches, and how many hops along vouches each person is from the
+  one asking (`/humans`: palm's own people from D1, other sites' human.json
+  read and kept a day in `human_docs`, a few per request), signed in with
+  palm's Mastodon OAuth tokens.
 - `packages/web-app`: palm's web app, in Svelte 5, built by Vite into
   `dist/` (`scripts/embed.mjs` turns the build into a module the worker
   imports, plus `about.json`: every package's changelog and the libraries
