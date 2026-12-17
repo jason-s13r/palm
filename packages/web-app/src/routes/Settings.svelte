@@ -3,12 +3,14 @@
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { prefs } from "../lib/prefs.svelte.ts";
   import { textOf } from "../lib/sanitize.ts";
+  import { vouches } from "../lib/vouches.svelte.ts";
 
   let { section }: { section: string } = $props();
 
   const SECTIONS: [string, string][] = [
     ["profile", "Profile"],
     ["appearance", "Appearance"],
+    ["vouches", "Human vouches"],
     ["account", "Account & sign-in"],
   ];
 
@@ -27,6 +29,28 @@
       note = a.source?.note ?? textOf(a.note);
     }, () => undefined);
   });
+
+  let vouchUrl = $state("");
+  let vouchError = $state("");
+  let vouchBusy = $state(false);
+
+  $effect(() => {
+    if (section === "vouches" && auth.current) vouches.load(true);
+  });
+
+  async function addVouch(e: SubmitEvent) {
+    e.preventDefault();
+    vouchError = "";
+    vouchBusy = true;
+    try {
+      await vouches.add(/^[a-z]+:\/\//i.test(vouchUrl.trim()) ? vouchUrl.trim() : `https://${vouchUrl.trim()}`);
+      vouchUrl = "";
+    } catch (err) {
+      vouchError = err instanceof Error ? err.message : String(err);
+    } finally {
+      vouchBusy = false;
+    }
+  }
 
   async function saveProfile(e: SubmitEvent) {
     e.preventDefault();
@@ -96,6 +120,34 @@
           </select>
         </label>
       </section>
+    {:else if section === "vouches"}
+      <section class="card pad stack">
+        <h1>Human vouches</h1>
+        <p class="muted">
+          Sites you vouch for as written by a human, published in your
+          {#if vouches.humanJson}<a href={vouches.humanJson} data-external>human.json</a>{:else}human.json{/if}
+          (<a href="https://codeberg.org/robida/human.json" target="_blank" rel="noopener">what's this?</a>). A vouch covers every page under its address.
+          Vouch for people here from their profiles, or add any site below. Removing a vouch takes it back.
+        </p>
+        <form class="row add" onsubmit={addVouch}>
+          <input type="text" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://example.com/~you" bind:value={vouchUrl} aria-label="Site address" />
+          <button class="btn primary" disabled={vouchBusy || !vouchUrl.trim()}>Vouch</button>
+        </form>
+        {#if vouchError}<div class="error">{vouchError}</div>{/if}
+        {#if vouches.list.length}
+          <ul class="vouches">
+            {#each vouches.list as v (v.url)}
+              <li>
+                <a class="mono" href={v.url} target="_blank" rel="noopener">{v.url.replace(/^https:\/\//, "")}</a>
+                <span class="meta">since {v.vouched_at}</span>
+                <button class="btn quiet danger" onclick={() => vouches.remove(v.url).catch((err: unknown) => (vouchError = String(err)))}>Remove</button>
+              </li>
+            {/each}
+          </ul>
+        {:else if vouches.loadedFor}
+          <p class="meta">You haven't vouched for anyone yet.</p>
+        {/if}
+      </section>
     {:else if section === "account"}
       <section class="card pad stack">
         <h1>Account &amp; sign-in</h1>
@@ -116,11 +168,16 @@
   .pad { padding: var(--pad) calc(var(--pad) + 4px); }
   .stack { display: flex; flex-direction: column; gap: 14px; }
   h1 { margin: 0; font-size: 21px; }
+  .stack > p { margin: 0; }
   .row { display: flex; align-items: center; gap: 10px; }
   .setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 12px; border-top: 1px solid var(--line-soft); }
   .setting > div:first-child { display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
   .setting .seg { min-width: 240px; }
   .setting input[type="checkbox"] { width: 22px; height: 22px; accent-color: var(--accent); }
   .setting select { min-height: 36px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+  .add input { flex: 1; min-width: 0; min-height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); }
+  .vouches { list-style: none; margin: 0; padding: 0; }
+  .vouches li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 0; border-top: 1px solid var(--line-soft); }
+  .vouches a { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
   @media (max-width: 600px) { .setting { flex-direction: column; align-items: stretch; } .setting .seg { min-width: 0; } }
 </style>

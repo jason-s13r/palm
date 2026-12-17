@@ -66,6 +66,7 @@ export interface MMedia {
   type: "image" | "video" | "gifv" | "audio" | "unknown";
   url: string;
   preview_url: string | null;
+  remote_url?: string | null;
   description: string | null;
   meta?: { original?: { width?: number; height?: number; aspect?: number } };
 }
@@ -98,6 +99,8 @@ export interface MStatus {
   account: MAccount;
   media_attachments: MMedia[];
   card: MCard | null;
+  mentions?: { id: string; username: string; url: string; acct: string }[];
+  tags?: { name: string; url: string }[];
 }
 
 export interface Story {
@@ -197,6 +200,7 @@ export interface LPost {
   url?: string;
   body?: string;
   thumbnail_url?: string;
+  alt_text?: string;
   published: string;
   nsfw: boolean;
   ap_id: string;
@@ -327,3 +331,35 @@ export function duration(seconds: number): string {
 }
 
 export const count = (n: number) => (n >= 10000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+
+// --- palm's own API ------------------------------------------------------------
+
+export interface Vouch {
+  url: string;
+  vouched_at: string;
+}
+
+export interface Vouches {
+  human_json: string;
+  url: string;
+  max: number;
+  vouches: Vouch[];
+}
+
+/** palm's /api/palm/v1, for what no app's API covers. */
+export const palm = {
+  vouches: () => get<Vouches>("/api/palm/v1/vouches"),
+  vouch: (url: string) => post<Vouch>("/api/palm/v1/vouches", { url }),
+  unvouch: (url: string) => call<null>("DELETE", "/api/palm/v1/vouches", { query: { url } }),
+};
+
+/** A URL as human.json compares them (palm stores them so too). */
+export function humanUrl(input: string): string | null {
+  try {
+    const url = new URL(input.trim());
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    return `${url.protocol}//${url.host.toLowerCase()}${url.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return null;
+  }
+}

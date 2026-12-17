@@ -160,3 +160,7 @@ input, textarea, select { font: inherit; color: var(--ink); background: var(--su
 .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; padding: 3px; background: var(--chip); border-radius: calc(var(--radius-sm) + 2px); }
 .seg button { min-height: 32px; border-radius: var(--radius-sm); font-size: 13px; }
 .seg button[aria-pressed="true"] { background: var(--surface); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
+
+/* Cards that open their post on a tap anywhere that isn't a link of its own. */
+.tappable { cursor: pointer; }
+.tappable :is(h2, .content, .excerpt, p) { cursor: inherit; }

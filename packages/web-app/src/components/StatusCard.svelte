@@ -2,6 +2,9 @@
   import { untrack } from "svelte";
   import { ago, count, lemmy, mastodon, statusHref, type LPostView, type MStatus } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
+  import { lightbox } from "../lib/lightbox.svelte.ts";
+  import { router } from "../lib/router.svelte.ts";
+  import { tapToOpen } from "../lib/tap.ts";
   import { sanitize } from "../lib/sanitize.ts";
   import Avatar from "./Avatar.svelte";
   import CommunityPostCard from "./CommunityPostCard.svelte";
@@ -31,6 +34,23 @@
   const images = $derived(s.media_attachments.filter((m) => m.type === "image" || m.type === "gifv"));
   const videos = $derived(s.media_attachments.filter((m) => m.type === "video" || m.type === "audio"));
 
+  const view = (i: number) =>
+    lightbox.open(images.map((m) => ({ src: m.url, alt: m.description, original: m.remote_url ?? m.url })), i);
+
+  // Mentions and hashtags in the text open here, not on the other server.
+  function contentClick(e: MouseEvent) {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey) return;
+    const a = (e.target as Element | null)?.closest("a");
+    if (!a) return;
+    const href = a.getAttribute("href") ?? "";
+    const mention = s.mentions?.find((m) => m.url === href);
+    const tag = a.classList.contains("hashtag") ? (s.tags?.find((t) => t.url === href)?.name ?? a.textContent?.replace(/^#/, "")) : null;
+    if (mention) router.go(`/@${mention.acct}`);
+    else if (tag) router.go(`/search?q=${encodeURIComponent(`#${tag}`)}`);
+    else return;
+    e.preventDefault();
+  }
+
   async function toggle(kind: "favourite" | "reblog" | "bookmark") {
     if (!auth.current) return beginSignIn();
     const was = { ...s };
@@ -50,7 +70,7 @@
 {#if communityPost}
 <CommunityPostCard view={communityPost} />
 {:else}
-<article class="card status">
+<article class="card status" use:tapToOpen={detail ? null : statusHref(s)}>
   {#if boostedBy}
     <div class="boosted meta"><Icon name="boost" size={14} /> <a href="/@{boostedBy.acct}">{boostedBy.display_name || boostedBy.username}</a> boosted</div>
   {/if}
@@ -68,7 +88,8 @@
   {#if s.in_reply_to_id && !detail}
     <a class="meta replying" href={statusHref(s)}><Icon name="reply" size={12} /> a reply</a>
   {/if}
-  <div class="body" class:detail>
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="body" class:detail onclick={contentClick}>
     {#if s.spoiler_text}
       <details>
         <summary>{s.spoiler_text}</summary>
@@ -81,8 +102,11 @@
 
   {#if images.length}
     <div class="media" class:grid={images.length > 1}>
-      {#each images.slice(0, 4) as m (m.id)}
-        <a href={m.url} target="_blank" rel="noopener"><img src={m.preview_url ?? m.url} alt={m.description ?? ""} loading="lazy" /></a>
+      {#each images.slice(0, 4) as m, i (m.id)}
+        <button class="pic" aria-label={m.description ? `View picture: ${m.description}` : "View picture"} onclick={() => view(i)}>
+          <img src={m.preview_url ?? m.url} alt={m.description ?? ""} loading="lazy" />
+          {#if i === 3 && images.length > 4}<span class="more">+{images.length - 4}</span>{/if}
+        </button>
       {/each}
     </div>
   {/if}
@@ -126,6 +150,8 @@
   .media img, .media video { display: block; width: 100%; max-height: 640px; object-fit: cover; background: var(--sunk); }
   .media.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
   .media.grid img { aspect-ratio: 1; height: 100%; }
+  .pic { display: block; width: 100%; padding: 0; position: relative; cursor: zoom-in; }
+  .more { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgb(0 0 0 / 0.45); color: #fff; font-size: 22px; font-weight: 600; }
   :global(:root[data-density="compact"]) .media { margin: 8px 0 0; max-width: var(--media-max); }
   .link-card { display: flex; gap: 10px; margin-top: 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; color: var(--ink); }
   .link-card img { width: 88px; height: 88px; object-fit: cover; flex-shrink: 0; }

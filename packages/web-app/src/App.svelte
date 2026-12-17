@@ -2,6 +2,7 @@
   import Avatar from "./components/Avatar.svelte";
   import Icon from "./components/Icon.svelte";
   import Menu from "./components/Menu.svelte";
+  import Lightbox from "./components/Lightbox.svelte";
   import PlayerHost from "./components/PlayerHost.svelte";
   import { acctOf, lemmy, type LCommunityView } from "./lib/api.ts";
   import { alerts, watchAlerts } from "./lib/alerts.svelte.ts";
@@ -98,6 +99,7 @@
 
   <div class="column">
     <PlayerHost />
+    <Lightbox />
     <main>
       {#if r.name === "home"}
         <Feed preset={r.preset} />

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { lightbox } from "../lib/lightbox.svelte.ts";
   import { untrack } from "svelte";
   import Avatar from "../components/Avatar.svelte";
   import Comments, { tree } from "../components/Comments.svelte";
@@ -195,7 +196,11 @@
     {#if view.post.url}
       <a class="link" href={view.post.url} target="_blank" rel="noopener"><Icon name="link" size={16} /> {view.post.url}</a>
     {/if}
-    {#if view.post.thumbnail_url && !view.post.body}<img class="pic" src={view.post.thumbnail_url} alt="" />{/if}
+    {#if view.post.thumbnail_url && !view.post.body}
+      <button class="pic-button" aria-label="View picture" onclick={() => lightbox.open([{ src: /\.(jpe?g|png|gif|webp|avif)(\?|$)/i.test(view!.post.url ?? "") ? view!.post.url! : view!.post.thumbnail_url!, alt: view!.post.alt_text ?? view!.post.name, original: view!.post.url ?? null }])}>
+        <img class="pic" src={view.post.thumbnail_url} alt={view.post.alt_text ?? ""} />
+      </button>
+    {/if}
     {#if view.post.body}<div class="content body">{@html markdown(view.post.body)}</div>{/if}
     <div class="actions votes">
       <button class:on={view.my_vote === 1} aria-pressed={view.my_vote === 1} onclick={() => votePost(1)}>▲ {count(view.counts.score)}</button>
@@ -257,4 +262,5 @@
   .new textarea { width: 100%; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px; }
   .bar { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
   .bar button.on { color: var(--ink); font-weight: 600; text-decoration: underline; }
+  .pic-button { display: block; padding: 0; width: 100%; cursor: zoom-in; }
 </style>

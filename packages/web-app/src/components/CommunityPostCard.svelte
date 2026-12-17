@@ -1,11 +1,13 @@
 <script lang="ts">
   import { acctOf, ago, count, lemmy, type LPostView } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
+  import { lightbox } from "../lib/lightbox.svelte.ts";
+  import { tapToOpen } from "../lib/tap.ts";
   import { markdown, textOf } from "../lib/sanitize.ts";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
 
-  let { view: given, showCommunity = true }: { view: LPostView; showCommunity?: boolean } = $props();
+  let { view: given, showCommunity = true, detail = false }: { view: LPostView; showCommunity?: boolean; detail?: boolean } = $props();
 
   // A vote or save replaces the view locally; a new view from the parent replaces it again.
   let local = $state<LPostView | null>(null);
@@ -44,14 +46,14 @@
   }
 </script>
 
-<article class="card post">
+<article class="card post" use:tapToOpen={detail ? null : `/post/${p.id}`}>
   <header>
     <a href="/@{acctOf(v.creator)}" class="who">
       <Avatar src={v.creator.avatar} name={v.creator.display_name || v.creator.name} size={36} />
     </a>
     <span class="names">
       <span class="line1"><a href="/@{acctOf(v.creator)}" class="name">{v.creator.display_name || v.creator.name}</a>{#if showCommunity}<span class="muted">{" in "}</span><a class="community" href="/c/{acctOf(v.community)}">{v.community.title || v.community.name}</a>{/if}</span>
-      <span class="meta">{showCommunity ? `!${acctOf(v.community)}` : `@${acctOf(v.creator)}`}</span>
+      {#if showCommunity}<a class="meta" href="/c/{acctOf(v.community)}">!{acctOf(v.community)}</a>{:else}<a class="meta" href="/@{acctOf(v.creator)}">@{acctOf(v.creator)}</a>{/if}
     </span>
     <a class="meta when" href="/post/{p.id}">{ago(p.published)}</a>
   </header>
@@ -60,7 +62,9 @@
   {#if excerpt}<p class="excerpt">{excerpt}</p>{/if}
 
   {#if isImage}
-    <a class="media" href="/post/{p.id}"><img src={p.thumbnail_url ?? p.url} alt="" loading="lazy" /></a>
+    <button class="media" aria-label="View picture" onclick={() => lightbox.open([{ src: p.url!, alt: p.alt_text ?? p.name, original: p.url ?? null }])}>
+      <img src={p.thumbnail_url ?? p.url} alt={p.alt_text ?? ""} loading="lazy" />
+    </button>
   {:else if p.url}
     <a class="link-card" href={p.url} target="_blank" rel="noopener">
       {#if p.thumbnail_url}<img src={p.thumbnail_url} alt="" loading="lazy" />{:else}<span class="glyph"><Icon name="link" size={18} /></span>{/if}
@@ -87,12 +91,13 @@
   .line1 { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .name { color: var(--ink); font-weight: 600; }
   .community { color: var(--community); font-weight: 600; }
+  .names a.meta { color: var(--muted); }
   .names .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .when { align-self: flex-start; }
   h2 { margin: 8px 0 0; font-size: calc(var(--text) + 1px); line-height: 1.3; font-weight: 600; }
   h2 a { color: var(--ink); }
   .excerpt { margin: 4px 0 0; color: var(--ink-2); font-size: 14px; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-  .media { display: block; margin: 10px calc(var(--pad) * -1) 0; }
+  .media { display: block; width: calc(100% + var(--pad) * 2); padding: 0; margin: 10px calc(var(--pad) * -1) 0; cursor: zoom-in; }
   .media img { display: block; width: 100%; max-height: 640px; object-fit: cover; background: var(--sunk); }
   :global(:root[data-density="compact"]) .media { margin: 8px 0 0; max-width: var(--media-max); }
   .link-card { display: flex; align-items: center; gap: 10px; margin-top: 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; color: var(--ink); }

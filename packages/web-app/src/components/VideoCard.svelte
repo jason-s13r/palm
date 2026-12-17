@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ago, count, duration, type PTVideo } from "../lib/api.ts";
   import { player } from "../lib/player.svelte.ts";
+  import { tapToOpen } from "../lib/tap.ts";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
 
@@ -10,27 +11,28 @@
   const channel = $derived(remote ? `${video.channel.name}@${video.channel.host}` : video.channel.name);
   const queued = $derived(player.queue.some((v) => v.id === video.id));
   const avatar = $derived(video.channel.avatars?.[0]?.fileUrl ?? video.channel.avatars?.[0]?.path);
+  const channelHref = $derived(`/c/${remote ? `${video.channel.name}@${video.channel.host}` : video.channel.name}`);
   const toggleQueue = () => (queued ? player.remove(video.id) : player.enqueue(video));
 </script>
 
 {#if compact}
-  <article class="card row">
+  <article class="card row" use:tapToOpen={href}>
     <a class="thumb small" {href} aria-label="Watch {video.name}, {duration(video.duration)}">
       {#if video.thumbnailPath}<img src={video.thumbnailPath} alt="" loading="lazy" />{/if}
       <span class="dur mono">{duration(video.duration)}</span>
     </a>
     <div class="info">
       <h2><a {href}>{video.name}</a></h2>
-      <div class="meta">{channel}<br />{count(video.views)} views · {ago(video.publishedAt)}</div>
+      <div class="meta"><a class="meta" href={channelHref}>{channel}</a><br />{count(video.views)} views · {ago(video.publishedAt)}</div>
     </div>
   </article>
 {:else}
-  <article class="card video">
+  <article class="card video" use:tapToOpen={href}>
     <header>
-      <Avatar src={avatar} name={video.channel.displayName || video.channel.name} size={36} />
+      <a href={channelHref} class="who"><Avatar src={avatar} name={video.channel.displayName || video.channel.name} size={36} /></a>
       <span class="names">
-        <span class="name">{video.channel.displayName || video.channel.name}</span>
-        <span class="meta">{channel}</span>
+        <a class="name" href={channelHref}>{video.channel.displayName || video.channel.name}</a>
+        <a class="meta" href={channelHref}>{channel}</a>
       </span>
       <a class="meta when" {href}>{ago(video.publishedAt)}</a>
     </header>
@@ -53,7 +55,9 @@
   .video { padding: var(--pad) var(--pad) 2px; }
   header { display: flex; align-items: center; gap: 10px; }
   .names { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
-  .name { font-size: 14px; font-weight: 600; }
+  .name { font-size: 14px; font-weight: 600; color: var(--ink); }
+  a.meta { color: var(--muted); }
+  .who { flex-shrink: 0; }
   .names .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .when { align-self: flex-start; }
   .thumb { position: relative; display: block; margin: 10px calc(var(--pad) * -1) 0; aspect-ratio: 16 / 9; background: #26272a; overflow: hidden; }

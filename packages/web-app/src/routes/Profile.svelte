@@ -6,6 +6,7 @@
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { sanitize } from "../lib/sanitize.ts";
   import { site } from "../lib/site.svelte.ts";
+  import { vouches } from "../lib/vouches.svelte.ts";
 
   let { acct }: { acct: string } = $props();
 
@@ -57,6 +58,28 @@
     if (account) untrack(() => load(true));
   });
 
+  $effect(() => {
+    if (auth.current) untrack(() => vouches.load());
+  });
+
+  const local = $derived(!!account && !account.acct.includes("@"));
+  const vouched = $derived(!!account && vouches.has(account.url));
+  let vouching = $state(false);
+
+  async function vouch() {
+    if (!auth.current) return beginSignIn();
+    if (!account || vouching) return;
+    vouching = true;
+    try {
+      if (vouched) await vouches.remove(account.url);
+      else await vouches.add(account.url);
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      vouching = false;
+    }
+  }
+
   async function follow() {
     if (!auth.current) return beginSignIn();
     if (!account) return;
@@ -81,11 +104,16 @@
         {#if isMe}
           <a class="btn quiet" href="/settings/profile">Edit profile</a>
         {:else}
+          {#if auth.current && !account.bot}
+            <button class="btn quiet vouch" aria-pressed={vouched} disabled={vouching} onclick={vouch} title={vouched ? "Listed in your human.json. Tap to take it back." : "Add their profile to your human.json, saying a human writes it"}>
+              {vouched ? "Vouched human ✓" : "Vouch as human"}
+            </button>
+          {/if}
           <button class="btn {rel?.following || rel?.requested ? 'quiet' : 'primary'}" onclick={follow}>{rel?.following ? "Following" : rel?.requested ? "Requested" : rel?.followed_by ? "Follow back" : "Follow"}</button>
         {/if}
       </div>
       <h1>{account.display_name || account.username}</h1>
-      <div class="meta">@{account.acct.includes("@") ? account.acct : `${account.acct}@${site.domain}`}{#if rel?.followed_by} · follows you{/if}</div>
+      <div class="meta">@{account.acct.includes("@") ? account.acct : `${account.acct}@${site.domain}`}{#if rel?.followed_by} · follows you{/if}{#if local && !account.bot}{" · "}<a href="/@{account.username}/human.json" data-external title="Who this person vouches for as human">human.json</a>{/if}</div>
       {#if account.note}<div class="content note">{@html sanitize(account.note)}</div>{/if}
       {#if account.fields.length}
         <dl>
@@ -113,7 +141,8 @@
   .banner { height: 120px; background: var(--chip) center / cover; }
   .info { padding: 0 var(--pad) var(--pad); }
   .pic { margin-top: -42px; width: 92px; padding: 4px; background: var(--surface); border-radius: 24%; position: relative; }
-  .buttons { float: right; margin-top: -36px; }
+  .buttons { float: right; margin-top: -36px; display: flex; gap: 6px; }
+  .vouch[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
   h1 { margin: 8px 0 0; font-size: 22px; }
   .note { margin-top: 10px; }
   dl { margin: 12px 0 0; border: 1px solid var(--line); border-radius: var(--radius-sm); font-size: 14px; }
