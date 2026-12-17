@@ -38,6 +38,7 @@ import {
   savedVideoIds,
   setPasswordHash,
   setVideoChapters,
+  addStudioJob,
   setVideoCounts,
   subscribe,
   subscription,
@@ -64,7 +65,7 @@ import {
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { fail, params, type C, type Env } from "./http.ts";
-import { masterPlaylist, runnerRoutes } from "./runner.ts";
+import { masterPlaylist, runnerRoutes, runnersEnabled } from "./runner.ts";
 import { capabilities, uploadRoutes } from "./upload.ts";
 import { CATEGORIES, LANGUAGES, LICENCES, PLAYLIST_PRIVACIES, PRIVACIES } from "./labels.ts";
 import { fromShortUuid, isUuid, toShortUuid } from "./short-uuid.ts";
@@ -492,7 +493,8 @@ function serverConfig(c: C) {
       transcoding: { enabled: false, remoteRunners: { enabled: false }, enabledResolutions: [], profile: "default", availableProfiles: ["default"] },
       rtmp: { port: 1935 },
     },
-    videoStudio: { enabled: false, remoteRunners: { enabled: false } },
+    // Studio edits (cutting a video's start and end) run on the remote runner.
+    videoStudio: { enabled: runnersEnabled(c.env), remoteRunners: { enabled: runnersEnabled(c.env) } },
     videoFile: { update: { enabled: false } },
     videoTranscription: { enabled: false, remoteRunners: { enabled: false } },
     import: {
@@ -886,6 +888,44 @@ app.put("/api/v1/videos/:id/chapters", async (c) => {
     .sort((a, b) => a.timecode - b.timecode)
     .slice(0, 100);
   await setVideoChapters(c.env.bindings.DB, found.post.id, chapters);
+  return c.body(null, 204);
+});
+
+/**
+ * PeerTube's studio: palm takes cuts (a new start and end), done by the
+ * remote runner, which replaces the upload with the cut file; its renditions
+ * are then made again. Intros, outros and watermarks need files palm doesn't
+ * take yet.
+ */
+app.post("/api/v1/videos/:id/studio/edit", async (c) => {
+  const account = me(c);
+  if (!account) return fail(c, 401, "Authentication is required.");
+  if (!runnersEnabled(c.env)) return fail(c, 400, "Video studio is not enabled on this instance.");
+  const found = await findVideo(c, c.req.param("id"));
+  if (!found) return fail(c, 404, "Video not found");
+  if (found.post.accountId !== account.id || found.post.apId !== null) return fail(c, 403, "Cannot edit another user's video");
+  const p = await params(c);
+  // JSON ({ tasks: [...] }) or a form (tasks[0][name]=cut, tasks[0][options][start]=5).
+  const raw: { name?: unknown; options?: Record<string, unknown> }[] = Array.isArray(p.tasks) ? (p.tasks as typeof raw) : [];
+  for (const [k, v] of Object.entries(p)) {
+    const m = /^tasks\[(\d+)\]\[(name|options)\](?:\[(start|end)\])?$/.exec(k);
+    if (!m) continue;
+    const task = (raw[Number(m[1])] ??= {});
+    if (m[2] === "name") task.name = v;
+    else task.options = { ...task.options, [m[3]!]: v };
+  }
+  const duration = found.video.duration;
+  const tasks: { name: "cut"; options: { start?: number; end?: number } }[] = [];
+  for (const t of raw.filter(Boolean)) {
+    if (t.name !== "cut") return fail(c, 400, `palm's studio does cuts only, not ${String(t.name)}.`);
+    const start = t.options?.start !== undefined ? Number(t.options.start) : undefined;
+    const end = t.options?.end !== undefined ? Number(t.options.end) : undefined;
+    const bad = (n: number | undefined) => n !== undefined && (!Number.isFinite(n) || n < 0 || (duration > 0 && n > duration));
+    if (bad(start) || bad(end) || (start !== undefined && end !== undefined && end <= start)) return fail(c, 400, "The cut's start and end don't fit the video.");
+    tasks.push({ name: "cut", options: { ...(start !== undefined ? { start } : {}), ...(end !== undefined ? { end } : {}) } });
+  }
+  if (!tasks.length) return fail(c, 400, "No studio tasks were given.");
+  await addStudioJob(c.env.bindings.DB, found.post.id, tasks);
   return c.body(null, 204);
 });
 

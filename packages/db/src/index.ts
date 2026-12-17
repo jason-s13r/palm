@@ -314,6 +314,7 @@ export type { ListedVideo, UploadPiece, Transcode, VideoChapter, VideoUpload, Vi
 export {
   acceptRunnerJob,
   addRunnerJobs,
+  addStudioJob,
   availableRunnerJobs,
   finishRunnerJob,
   hasAvailableRunnerJobs,

@@ -57,6 +57,8 @@ export interface RunnerJob {
   progress: number | null;
   failures: number;
   createdAt: number;
+  /** A studio edit's tasks; null for transcoding. */
+  tasks: unknown[] | null;
 }
 
 interface JobRow {
@@ -70,6 +72,7 @@ interface JobRow {
   progress: number | null;
   failures: number;
   created_at: number;
+  payload: string | null;
 }
 
 const toJob = (r: JobRow): RunnerJob => ({
@@ -83,9 +86,26 @@ const toJob = (r: JobRow): RunnerJob => ({
   progress: r.progress,
   failures: r.failures,
   createdAt: r.created_at,
+  tasks: r.payload ? ((JSON.parse(r.payload) as { tasks?: unknown[] }).tasks ?? null) : null,
 });
 
-export type RunnerJobType = "vod-web-video-transcoding" | "vod-hls-transcoding";
+export type RunnerJobType = "vod-web-video-transcoding" | "vod-hls-transcoding" | "video-studio-transcoding";
+
+/**
+ * A studio edit (PeerTube's cut, done by a runner). Transcoding still to do
+ * for the video is dropped: it starts again from the edited file.
+ */
+export async function addStudioJob(db: D1Database, postId: number, tasks: unknown[]): Promise<void> {
+  const at = now();
+  await db.batch([
+    db
+      .prepare("UPDATE runner_jobs SET state = 'errored', error = 'superseded by a studio edit', updated_at = ? WHERE post_id = ? AND state IN ('pending', 'processing')")
+      .bind(at, postId),
+    db
+      .prepare("INSERT INTO runner_jobs (uuid, post_id, type, resolution, fps, payload, created_at, updated_at) VALUES (?, ?, 'video-studio-transcoding', 0, 0, ?, ?, ?)")
+      .bind(crypto.randomUUID(), postId, JSON.stringify({ tasks }), at, at),
+  ]);
+}
 
 export async function addRunnerJobs(db: D1Database, postId: number, jobs: { type: RunnerJobType; resolution: number; fps: number }[]): Promise<void> {
   if (!jobs.length) return;

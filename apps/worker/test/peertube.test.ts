@@ -482,6 +482,41 @@ describe("PeerTube: hosting", () => {
     expect(rendition).toContain('#EXT-X-MAP:URI="https://palm.test/pictrs/image/');
   });
 
+  it("cuts a video with the studio, on a runner, then makes its renditions again", async () => {
+    const id = await createAccount("pt_studio", "pw-long-enough");
+    await giveKeys(id);
+    const { auth } = await signIn("pt_studio", "pw-long-enough");
+    const form = new FormData();
+    form.set("name", "To trim");
+    form.set("videofile", new File([mp4File(1000)], "clip.mp4", { type: "video/mp4" }));
+    const { video } = await (await worker.fetch(`${SITE}/api/v1/videos/upload`, { method: "POST", headers: auth, body: form })).json<{ video: { id: number } }>();
+
+    const edit = (tasks: unknown) =>
+      worker.fetch(`${SITE}/api/v1/videos/${video.id}/studio/edit`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ tasks }) });
+    expect((await edit([{ name: "add-intro", options: {} }])).status).toBe(400);
+    expect((await edit([{ name: "cut", options: { start: 3, end: 1 } }])).status).toBe(400);
+    expect((await edit([{ name: "cut", options: { start: 1 } }])).status).toBe(204);
+    // Transcoding not yet done is dropped: it starts again from the cut.
+    const left = await db.prepare("SELECT type FROM runner_jobs WHERE post_id = ? AND state = 'pending'").bind(video.id).all<{ type: string }>();
+    expect(left.results.map((r) => r.type)).toEqual(["video-studio-transcoding"]);
+
+    const call = (path: string, body: Record<string, unknown>) =>
+      worker.fetch(`${SITE}/api/v1/runners${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const { runnerToken } = await (await call("/register", { registrationToken: "test-runner-registration-token", name: "studio" })).json<{ runnerToken: string }>();
+    const studio = (await db.prepare("SELECT uuid FROM runner_jobs WHERE post_id = ? AND type = 'video-studio-transcoding'").bind(video.id).first<{ uuid: string }>())!;
+    const { job } = await (await call(`/jobs/${studio.uuid}/accept`, { runnerToken })).json<{ job: { jobToken: string; payload: { tasks: unknown[] } } }>();
+    expect(job.payload.tasks).toEqual([{ name: "cut", options: { start: 1 } }]);
+
+    const done = new FormData();
+    done.set("runnerToken", runnerToken);
+    done.set("jobToken", job.jobToken);
+    done.set("payload[videoFile]", new File([mp4File(500)], "cut.mp4", { type: "video/mp4" }));
+    expect((await worker.fetch(`${SITE}/api/v1/runners/jobs/${studio.uuid}/success`, { method: "POST", body: done })).status).toBe(204);
+    const again = await db.prepare("SELECT type FROM runner_jobs WHERE post_id = ? AND state = 'pending'").bind(video.id).all<{ type: string }>();
+    expect(again.results.length).toBeGreaterThan(0);
+    expect(again.results.every((r) => r.type !== "video-studio-transcoding")).toBe(true);
+  });
+
   it("has runners transcode a video posted from a Mastodon app, replacing a file that won't play everywhere", async () => {
     const id = await createAccount("pt_mkv", "pw-long-enough");
     await giveKeys(id);

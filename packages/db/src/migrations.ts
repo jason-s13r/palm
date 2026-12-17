@@ -1077,6 +1077,14 @@ CREATE TABLE IF NOT EXISTS human_docs (
 )
 `,
   },
+  {
+    version: 40,
+    name: "runner job payloads",
+    // What a job does beyond a resolution: a studio edit's tasks, as JSON.
+    sql: `
+ALTER TABLE runner_jobs ADD COLUMN payload TEXT
+`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

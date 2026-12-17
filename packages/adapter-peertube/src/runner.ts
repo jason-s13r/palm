@@ -90,9 +90,18 @@ export async function backfillRunnerJobs(ctx: RequestContext): Promise<void> {
   }
 }
 
+export const runnersEnabled = (ctx: RequestContext) => enabled(ctx);
+
 const enabled = (ctx: RequestContext) => typeof ctx.bindings.PEERTUBE_RUNNER_TOKEN === "string" && ctx.bindings.PEERTUBE_RUNNER_TOKEN.length >= 16;
 
 function payloadFor(ctx: RequestContext, job: RunnerJob) {
+  if (job.type === "video-studio-transcoding") {
+    return {
+      input: { videoFileUrl: `https://${ctx.domain.domain}/api/v1/runners/jobs/${job.uuid}/files/videos/${job.postId}/max-quality`, separatedAudioFileUrl: [] },
+      tasks: job.tasks ?? [],
+      output: {},
+    };
+  }
   return {
     input: { videoFileUrl: `https://${ctx.domain.domain}/api/v1/runners/jobs/${job.uuid}/files/videos/${job.postId}/max-quality`, separatedAudioFileUrl: [] },
     output: { resolution: job.resolution, fps: job.fps, ...(job.type === "vod-hls-transcoding" ? { separatedAudio: false } : {}) },
@@ -237,6 +246,7 @@ runnerRoutes.post("/api/v1/runners/jobs/:uuid/success", async (c) => {
   const db = c.env.bindings.DB;
   const post = await postById(db, found.job.postId);
   const video = await videoByPostId(db, found.job.postId);
+  if (found.job.type === "video-studio-transcoding") return studioDone(c, found.job, files.get("payload[videoFile]") ?? files.get("videoFile"));
   const hls = found.job.type === "vod-hls-transcoding";
   const playlist = hls ? (files.get("payload[resolutionPlaylistFile]") ?? files.get("resolutionPlaylistFile")) : undefined;
   if (!file || !c.env.bindings.MEDIA || !post || !video || (hls && !playlist)) {
@@ -280,6 +290,33 @@ runnerRoutes.post("/api/v1/runners/jobs/:uuid/success", async (c) => {
   await settle(c.env, post.id);
   return c.body(null, 204);
 });
+
+/**
+ * A finished studio edit: the cut file takes the upload's place, under the
+ * same ID, the video's length and files are read from it again, and its
+ * renditions are made afresh (the old ones show the uncut video).
+ */
+async function studioDone(c: C, job: RunnerJob, file: File | undefined): Promise<Response> {
+  const db = c.env.bindings.DB;
+  const media = c.env.bindings.MEDIA;
+  const { mediaId } = await videoMediaIds(db, job.postId);
+  if (!file || !media || !mediaId) {
+    await finishRunnerJob(db, job.uuid, "errored", "The edit came back without a file, or the video has no upload");
+    return fail(c, 400, "A video file is needed");
+  }
+  await replaceMediaFile(db, media, mediaId, file.stream(), "video/mp4", file.size);
+  const probe = await probeMp4(r2Reader(media, `media/${mediaId}`), file.size);
+  const fileUrl = urls.media(c.env.domain.domain, `${mediaId}.mp4`);
+  await updateVideo(db, job.postId, {
+    duration: Math.round(probe?.duration ?? 0),
+    files: [{ url: fileUrl, mediaType: "video/mp4", height: probe?.height ?? 0, width: probe?.width ?? null, size: file.size, fps: probe?.fps ?? -1 }],
+    hls: null,
+  });
+  await finishRunnerJob(db, job.uuid, "completed");
+  await queueRunnerJobs(db, job.postId, probe, PLAYS_EVERYWHERE.has(probe?.videoCodec ?? ""));
+  await settle(c.env, job.postId);
+  return c.body(null, 204);
+}
 
 /** Where a local video's master playlist is served: palm writes it from the renditions it has. */
 export const masterUrl = (ctx: RequestContext, uuid: string) => `https://${ctx.domain.domain}/static/streaming-playlists/hls/${uuid}/master.m3u8`;
