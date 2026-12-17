@@ -220,6 +220,8 @@ export interface LPost {
   body?: string;
   thumbnail_url?: string;
   alt_text?: string;
+  /** Set when the post is a video: the file to play. */
+  embed_video_url?: string;
   published: string;
   nsfw: boolean;
   ap_id: string;

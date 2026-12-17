@@ -77,7 +77,13 @@
   <h2><a href={href}>{p.name}</a></h2>
   {#if excerpt}<p class="excerpt">{excerpt}</p>{/if}
 
-  {#if isImage}
+  {#if p.embed_video_url}
+    <!-- A video (a PeerTube upload): its still, opening the watch page. -->
+    <a class="media video" href={href} aria-label="Watch {p.name}">
+      {#if p.thumbnail_url}<img src={p.thumbnail_url} alt="" loading="lazy" />{/if}
+      <span class="play" aria-hidden="true"><Icon name="play" size={28} /></span>
+    </a>
+  {:else if isImage}
     <button class="media" aria-label="View picture" onclick={() => lightbox.open([{ src: p.url!, alt: p.alt_text ?? p.name, original: p.url ?? null }])}>
       <img src={p.thumbnail_url ?? p.url} alt={p.alt_text ?? ""} loading="lazy" />
     </button>
@@ -114,6 +120,9 @@
   h2 a { color: var(--ink); }
   .excerpt { margin: 4px 0 0; color: var(--ink-2); font-size: 14px; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .media { display: block; width: calc(100% + var(--pad) * 2); padding: 0; margin: 10px calc(var(--pad) * -1) 0; cursor: zoom-in; }
+  .media.video { position: relative; aspect-ratio: 16 / 9; background: #26272a; overflow: hidden; }
+  .media.video img { width: 100%; height: 100%; max-height: none; }
+  .play { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; filter: drop-shadow(0 1px 4px rgb(0 0 0 / 0.5)); }
   .media img { display: block; width: 100%; max-height: 640px; object-fit: cover; background: var(--sunk); }
   :global(:root[data-density="compact"]) .media { margin: 8px 0 0; max-width: var(--media-max); }
   .link-card { display: flex; align-items: center; gap: 10px; margin-top: 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; color: var(--ink); }
