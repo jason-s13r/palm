@@ -200,7 +200,16 @@ app.get("/api/v3/site", async (c) => {
     site_view: siteView(c.env, { users, ...counts }),
     admins: adminAccounts.map((a) => personView(c.env, a)),
     version: LEMMY_VERSION,
-    ...(auth ? { my_user: myUserInfo(c.env, auth.account, follows, await blocksOf(c.env, auth.account.id)) } : {}),
+    ...(auth
+      ? {
+          my_user: myUserInfo(
+            c.env,
+            auth.account,
+            follows,
+            ...(await Promise.all([blocksOf(c.env, auth.account.id), threadCounts(db, auth.account.id)])),
+          ),
+        }
+      : {}),
     all_languages: [{ id: 0, code: "und", name: "Undetermined" }, { id: 37, code: "en", name: "English" }],
     discussion_languages: [],
     taglines: [],

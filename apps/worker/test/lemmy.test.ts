@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createAccount, json, LEMMY, worker } from "./helpers.ts";
+import { createAccount, json, LEMMY, mastodonToken, MASTODON, worker } from "./helpers.ts";
 
 async function login(username: string, password: string) {
   return worker.fetch(`${LEMMY}/api/v3/user/login`, json({ username_or_email: username, password }));
@@ -73,5 +73,15 @@ describe("Lemmy API", () => {
     const res = await worker.fetch(`${LEMMY}/api/v3/community/transfer`);
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: "unknown_endpoint" });
+  });
+
+  it("counts your own posts in the site's my_user, as Voyager's profile shows them", async () => {
+    const id = await createAccount("counter", "pw-pw-pw");
+    const token = await mastodonToken(id);
+    const headers = { authorization: `Bearer ${token}` };
+    const posted = await worker.fetch(`${MASTODON}/api/v1/statuses`, { ...json({ status: "one" }), headers: { ...json({}).headers, ...headers } });
+    expect(posted.status).toBe(200);
+    const site = await (await worker.fetch(`${LEMMY}/api/v3/site`, { headers })).json<{ my_user: { local_user_view: { counts: { post_count: number } } } }>();
+    expect(site.my_user.local_user_view.counts.post_count).toBe(1);
   });
 });

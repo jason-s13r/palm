@@ -158,7 +158,7 @@ export function siteView(ctx: RequestContext, counts: SiteCounts): SiteView {
   };
 }
 
-export function localUserView(ctx: RequestContext, account: Account): LocalUserView {
+export function localUserView(ctx: RequestContext, account: Account, counts?: PersonCounts): LocalUserView {
   return {
     local_user: {
       id: account.id,
@@ -194,7 +194,8 @@ export function localUserView(ctx: RequestContext, account: Account): LocalUserV
       upvote_percentage: false,
     },
     person: person(ctx, account),
-    counts: { person_id: account.id, post_count: 0, comment_count: 0 },
+    // Voyager's own-profile header shows these.
+    counts: { person_id: account.id, post_count: counts?.posts ?? 0, comment_count: counts?.comments ?? 0 },
   };
 }
 
@@ -209,10 +210,11 @@ export function myUserInfo(
   account: Account,
   follows: StoredCommunity[] = [],
   blocks: Blocks = { people: [], communities: [], domains: [] },
+  counts?: PersonCounts,
 ): MyUserInfo {
   const follower = person(ctx, account);
   return {
-    local_user_view: localUserView(ctx, account),
+    local_user_view: localUserView(ctx, account, counts),
     follows: follows.map((c) => ({ community: community(ctx, c), follower })),
     moderates: [],
     community_blocks: blocks.communities.map((c) => ({ person: follower, community: community(ctx, c) })),
