@@ -650,3 +650,29 @@ export async function videoChapters(db: D1Database, postId: number): Promise<Vid
 export async function setVideoChapters(db: D1Database, postId: number, chapters: VideoChapter[]): Promise<void> {
   await db.prepare("UPDATE videos SET chapters = ? WHERE post_id = ?").bind(chapters.length ? JSON.stringify(chapters) : null, postId).run();
 }
+
+/** The figures PeerTube's apps show on a server's About page, for this server's own videos. */
+export async function localVideoFigures(db: D1Database): Promise<{ views: number; comments: number; bytes: number; channels: number; admins: number }> {
+  const [v, c, m, a] = await db.batch([
+    db.prepare(
+      `SELECT COALESCE(SUM(v.views), 0) AS views, COUNT(DISTINCT v.channel_id) AS channels
+       FROM videos v JOIN posts p ON p.id = v.post_id WHERE p.ap_id IS NULL AND p.deleted_at IS NULL`,
+    ),
+    db.prepare(
+      `SELECT COUNT(*) AS n FROM posts r JOIN videos v ON v.post_id = r.root_id JOIN posts p ON p.id = v.post_id
+       WHERE p.ap_id IS NULL AND r.deleted_at IS NULL`,
+    ),
+    // Uploads and the renditions runners made, both kept as the person's media.
+    db.prepare(`SELECT COALESCE(SUM(m.size), 0) AS n FROM media m JOIN accounts a ON a.id = m.account_id WHERE a.ap_id IS NULL AND (m.content_type LIKE 'video/%' OR m.content_type = 'application/vnd.apple.mpegurl')`),
+    db.prepare(`SELECT COUNT(*) AS n FROM accounts WHERE ap_id IS NULL AND role = 'admin' AND banned_at IS NULL`),
+  ]);
+  const one = <T>(r: D1Result<unknown>) => (r.results[0] ?? {}) as T;
+  const views = one<{ views: number; channels: number }>(v!);
+  return {
+    views: views.views ?? 0,
+    channels: views.channels ?? 0,
+    comments: one<{ n: number }>(c!).n ?? 0,
+    bytes: one<{ n: number }>(m!).n ?? 0,
+    admins: one<{ n: number }>(a!).n ?? 0,
+  };
+}

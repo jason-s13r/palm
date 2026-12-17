@@ -482,6 +482,13 @@ describe("PeerTube: hosting", () => {
     expect(rendition).toContain('#EXT-X-MAP:URI="https://palm.test/pictrs/image/');
   });
 
+  it("gives PeerTube's About page this server's figures", async () => {
+    const stats = await (await worker.fetch(`${SITE}/api/v1/server/stats`)).json<Record<string, number>>();
+    for (const key of ["totalLocalVideoViews", "totalLocalVideoComments", "totalLocalVideoFilesSize", "totalModerators", "totalLocalVideoChannels"]) {
+      expect(typeof stats[key], key).toBe("number");
+    }
+  });
+
   it("cuts a video with the studio, on a runner, then makes its renditions again", async () => {
     const id = await createAccount("pt_studio", "pw-long-enough");
     await giveKeys(id);

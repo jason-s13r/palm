@@ -39,6 +39,7 @@ import {
   setPasswordHash,
   setVideoChapters,
   addStudioJob,
+  localVideoFigures,
   setVideoCounts,
   subscribe,
   subscription,
@@ -391,21 +392,22 @@ app.get("/api/v1/config/about", (c) => {
 app.get("/api/v1/server/stats", async (c) => {
   const db = c.env.bindings.DB;
   const [users, local] = await Promise.all([countAccounts(db, c.env.domain.domain), listVideos(db, { start: 0, count: 0, localOnly: true })]);
-  const all = await listVideos(db, { start: 0, count: 0 });
+  const [all, figures] = await Promise.all([listVideos(db, { start: 0, count: 0 }), localVideoFigures(db)]);
   return c.json({
     totalUsers: users,
     totalDailyActiveUsers: 0,
     totalWeeklyActiveUsers: 0,
     totalMonthlyActiveUsers: 0,
-    totalModerators: 0,
-    totalAdmins: 1,
+    // palm's admins moderate; it has no separate moderator role.
+    totalModerators: figures.admins,
+    totalAdmins: figures.admins,
     totalLocalVideos: local.total,
-    totalLocalVideoViews: 0,
-    totalLocalVideoComments: 0,
-    totalLocalVideoFilesSize: 0,
+    totalLocalVideoViews: figures.views,
+    totalLocalVideoComments: figures.comments,
+    totalLocalVideoFilesSize: figures.bytes,
     totalVideos: all.total,
-    totalVideoComments: 0,
-    totalLocalVideoChannels: 0,
+    totalVideoComments: figures.comments,
+    totalLocalVideoChannels: figures.channels,
     totalLocalDailyActiveVideoChannels: 0,
     totalLocalWeeklyActiveVideoChannels: 0,
     totalLocalMonthlyActiveVideoChannels: 0,
