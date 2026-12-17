@@ -269,8 +269,14 @@
     pending = pending.filter((i) => i.at < mark);
     // A community post or video also comes as a status; it shows once, as itself.
     const others = new Set([...ready, ...pending, ...items].filter((i) => i.type !== "status").map((i) => i.key.slice(1)));
-    const fresh = ready.filter((i) => i.at >= from && !placed.has(i.key) && !(i.type === "status" && others.has(i.key.slice(1))));
-    for (const i of fresh) placed.add(i.key);
+    // A post and a boost of it (or two boosts) share a key: the first one in shows, once.
+    // Svelte's keyed list throws on a repeated key, which would stop the whole feed.
+    const fresh: Item[] = [];
+    for (const i of ready) {
+      if (i.at < from || placed.has(i.key) || (i.type === "status" && others.has(i.key.slice(1)))) continue;
+      placed.add(i.key);
+      fresh.push(i);
+    }
     items = [...items, ...rank(fresh, sort)];
     readBack = mark === -Infinity ? null : Math.max(mark, from);
     return fresh.length;

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { appendUnique } from "../lib/unique.ts";
   import { untrack } from "svelte";
   import Avatar from "../components/Avatar.svelte";
   import StatusCard from "../components/StatusCard.svelte";
@@ -29,7 +30,7 @@
     loading = true;
     try {
       const page = await mastodon.notifications(reset ? undefined : list.at(-1)?.id);
-      list = reset ? page : [...list, ...page];
+      list = appendUnique(reset ? [] : list, page, (n) => n.id);
       if (reset && page[0]) alerts.markSeen(page[0].id);
       done = !page.length;
     } catch (e) {

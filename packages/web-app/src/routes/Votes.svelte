@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { appendUnique } from "../lib/unique.ts";
   import { untrack } from "svelte";
   import CommentRow from "../components/CommentRow.svelte";
   import CommunityPostCard from "../components/CommunityPostCard.svelte";
@@ -21,7 +22,7 @@
     try {
       if (tab === "hidden") {
         const { posts: got } = await lemmy.posts({ type_: "All", sort: "New", page: at, show_hidden: true });
-        posts = [...(reset ? [] : posts), ...got.filter((v) => v.hidden)];
+        posts = appendUnique(reset ? [] : posts, got.filter((v) => v.hidden), (v) => v.post.id);
         if (reset) comments = [];
         done = got.length < 20;
       } else {
@@ -30,8 +31,8 @@
           lemmy.posts({ type_: "All", sort: "New", page: at, ...(score > 0 ? { liked_only: true } : { disliked_only: true }) }),
           lemmy.votedComments(score, at),
         ]);
-        posts = [...(reset ? [] : posts), ...p.posts];
-        comments = [...(reset ? [] : comments), ...c.comments];
+        posts = appendUnique(reset ? [] : posts, p.posts, (v) => v.post.id);
+        comments = appendUnique(reset ? [] : comments, c.comments, (x) => x.comment.id);
         done = p.posts.length < 20 && c.comments.length < 20;
       }
       page = at;

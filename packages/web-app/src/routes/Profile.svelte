@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { appendUnique } from "../lib/unique.ts";
   import { untrack } from "svelte";
   import Avatar from "../components/Avatar.svelte";
   import HumanBadge from "../components/HumanBadge.svelte";
@@ -55,14 +56,14 @@
         // A Lemmy profile's comments, newest first.
         const at = reset ? 1 : commentPage + 1;
         const got = (await lemmy.personComments(account.acct, at).catch(() => ({ comments: [] }))).comments;
-        comments = reset ? got : [...comments, ...got];
+        comments = appendUnique(reset ? [] : comments, got, (c) => c.comment.id);
         commentPage = at;
         done = got.length < 20;
         return;
       }
       const max = reset ? undefined : statuses.at(-1)?.id;
       const page = await mastodon.accountStatuses(account.id, max, tab === "media");
-      statuses = reset ? page : [...statuses, ...page];
+      statuses = appendUnique(reset ? [] : statuses, page, (s) => s.id);
       done = page.length === 0;
     } finally {
       loading = false;

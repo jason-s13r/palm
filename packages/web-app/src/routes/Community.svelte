@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { appendUnique } from "../lib/unique.ts";
   import { untrack } from "svelte";
   import CommunityPostCard from "../components/CommunityPostCard.svelte";
   import { acctOf, count, lemmy, type LCommunityView, type LPerson, type LPostView } from "../lib/api.ts";
@@ -43,7 +44,7 @@
     try {
       const x = await lemmy.posts({ community_name: name, sort, page, type_: "All" });
       page++;
-      posts = [...posts, ...x.posts];
+      posts = appendUnique(posts, x.posts, (v) => v.post.id);
       done = !x.posts.length;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
