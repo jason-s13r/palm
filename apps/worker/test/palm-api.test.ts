@@ -31,3 +31,17 @@ describe("palm's own API: other servers", () => {
     expect((await ask("https://lemmy.example/api/v3/post/list", {})).status).toBe(401);
   });
 });
+
+describe("Mastodon's account search", () => {
+  it("finds people by name, and only those you follow when asked", async () => {
+    const me = await createAccount("searcher", "pw-pw-pw");
+    const friend = await createAccount("searchfriend", "pw-pw-pw");
+    await createAccount("searchstranger", "pw-pw-pw");
+    await db.prepare("INSERT INTO account_follows (account_id, target_id, created_at) VALUES (?, ?, ?)").bind(me, friend, Math.floor(Date.now() / 1000)).run();
+    const headers = auth(await mastodonToken(me));
+    const all = await (await worker.fetch(`${SITE}/api/v1/accounts/search?q=search`, { headers })).json<{ username: string }[]>();
+    expect(all.map((a) => a.username)).toEqual(expect.arrayContaining(["searchfriend", "searchstranger"]));
+    const followed = await (await worker.fetch(`${SITE}/api/v1/accounts/search?q=search&following=true`, { headers })).json<{ username: string }[]>();
+    expect(followed.map((a) => a.username)).toEqual(["searchfriend"]);
+  });
+});

@@ -554,6 +554,36 @@ peopleRoutes.get("/api/v2/search", async (c) => {
   return c.json(out);
 });
 
+/**
+ * Mastodon's account search, which apps use for mention autocomplete and
+ * adding people to lists: a handle is looked up (fetched with resolve),
+ * otherwise names that match; following=true keeps to people you follow.
+ */
+peopleRoutes.get("/api/v1/accounts/search", async (c) => {
+  const q = (c.req.query("q") ?? "").trim().replace(/^@/, "");
+  const me = c.get("account");
+  const following = c.req.query("following") === "true";
+  if (!q || (following && !me)) return c.json([]);
+  const limit = Math.min(Math.max(Number(c.req.query("limit")) || 40, 1), 80);
+  const db = c.env.bindings.DB;
+  if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(q)) {
+    const found = await accountNamed(c, q, c.req.query("resolve") === "true" && me !== null);
+    return c.json(found ? [await accountView(c, found)] : []);
+  }
+  const { results } = await db
+    .prepare(
+      `SELECT a.id FROM accounts a
+       WHERE (a.username LIKE ?1 OR a.display_name LIKE ?1) AND (a.ap_id IS NOT NULL OR a.domain = ?2) AND a.banned_at IS NULL
+         ${following ? "AND EXISTS (SELECT 1 FROM account_follows f WHERE f.account_id = ?4 AND f.target_id = a.id AND f.state = 'accepted')" : ""}
+       ORDER BY a.username LIKE ?3 DESC, a.ap_id IS NOT NULL, a.id LIMIT ${limit}`,
+    )
+    .bind(`%${q}%`, c.env.domain.domain, `${q}%`, ...(following ? [me!.id] : []))
+    .all<{ id: number }>();
+  const found = await accountsByIds(db, results.map((r) => r.id));
+  // In the order the search ranked them.
+  return c.json(await accountViews(c, results.map((r) => found.get(r.id)).filter((a): a is NonNullable<typeof a> => !!a)));
+});
+
 // --- notifications -----------------------------------------------------------------
 
 const KINDS: NotificationKind[] = ["mention", "reply", "follow", "follow_request", "favourite", "reblog"];
