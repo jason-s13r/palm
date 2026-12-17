@@ -741,7 +741,9 @@ threadRoutes.get("/api/v3/comment/list", async (c) => {
   const maxDepth = int(c.req.query("max_depth"));
   // A tree with a depth limit comes back whole, as Lemmy does; flat lists page.
   const { limit, offset } = maxDepth !== undefined ? { limit: 500, offset: 0 } : paging(c, 20, 50);
-  if (bool(c.req.query("liked_only")) || bool(c.req.query("disliked_only"))) return c.json({ comments: [] } satisfies GetCommentsResponse);
+  // Voyager's Upvoted and Downvoted lists: the comments you voted on.
+  const voted = bool(c.req.query("liked_only")) ? 1 : bool(c.req.query("disliked_only")) ? -1 : 0;
+  if (voted && !viewer) return c.json({ comments: [] } satisfies GetCommentsResponse);
   const savedOnly = bool(c.req.query("saved_only"));
   if (savedOnly && !viewer) return c.json({ comments: [] } satisfies GetCommentsResponse);
   const community = await communityFor(c, int(c.req.query("community_id")), c.req.query("community_name"));
@@ -770,6 +772,7 @@ threadRoutes.get("/api/v3/comment/list", async (c) => {
     domain: c.env.domain.domain,
     scope: scopeOf(c.req.query("type_")),
     savedBy: savedOnly ? viewer?.id : undefined,
+    votedBy: voted && viewer ? { accountId: viewer.id, score: voted } : undefined,
     postId: int(c.req.query("post_id")),
     parentId: int(c.req.query("parent_id")),
     communityId: community?.id,

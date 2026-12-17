@@ -151,6 +151,8 @@ export interface CommentListing {
   ids?: number[] | undefined;
   /** Only comments this account saved. */
   savedBy?: number | undefined;
+  /** Only comments this account voted on: 1 upvoted, -1 downvoted. */
+  votedBy?: { accountId: number; score: number } | undefined;
   /** How many levels below the post (or the parent) to include. */
   maxDepth?: number | undefined;
   sort: ThreadSort;
@@ -178,6 +180,7 @@ export async function listThreadComments(db: D1Database, listing: CommentListing
   if (listing.communityId !== undefined) bind("p.community_id = ?", listing.communityId);
   if (listing.creatorId !== undefined) bind("p.account_id = ? AND p.deleted_at IS NULL", listing.creatorId);
   if (listing.savedBy !== undefined) bind("EXISTS (SELECT 1 FROM bookmarks k WHERE k.post_id = p.id AND k.account_id = ?)", listing.savedBy);
+  if (listing.votedBy) bind("EXISTS (SELECT 1 FROM votes v WHERE v.post_id = p.id AND v.account_id = ? AND v.score = ?)", listing.votedBy.accountId, listing.votedBy.score);
   if (listing.parentId !== undefined) {
     const parent = await db.prepare("SELECT path FROM posts WHERE id = ?").bind(listing.parentId).first<{ path: string | null }>();
     if (!parent?.path) return [];

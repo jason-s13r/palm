@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createAccount, json, LEMMY, mastodonToken, MASTODON, worker } from "./helpers.ts";
+import { createAccount, createCommunity, json, LEMMY, mastodonToken, MASTODON, worker } from "./helpers.ts";
 
 async function login(username: string, password: string) {
   return worker.fetch(`${LEMMY}/api/v3/user/login`, json({ username_or_email: username, password }));
@@ -83,5 +83,19 @@ describe("Lemmy API", () => {
     expect(posted.status).toBe(200);
     const site = await (await worker.fetch(`${LEMMY}/api/v3/site`, { headers })).json<{ my_user: { local_user_view: { counts: { post_count: number } } } }>();
     expect(site.my_user.local_user_view.counts.post_count).toBe(1);
+  });
+
+  it("lists the comments you voted on, for Voyager's Upvoted and Downvoted", async () => {
+    const id = await createAccount("voter", "pw-pw-pw");
+    const headers = { authorization: `Bearer ${await mastodonToken(id)}` };
+    const send = (path: string, body: unknown) => worker.fetch(`${LEMMY}${path}`, { ...json(body), headers: { ...json({}).headers, ...headers } });
+    const community_id = await createCommunity("votes");
+    const { post_view } = await (await send("/api/v3/post", { community_id, name: "A post" })).json<{ post_view: { post: { id: number } } }>();
+    const { comment_view } = await (await send("/api/v3/comment", { post_id: post_view.post.id, content: "A comment" })).json<{ comment_view: { comment: { id: number } } }>();
+    await send("/api/v3/comment/like", { comment_id: comment_view.comment.id, score: 1 });
+    const liked = await (await worker.fetch(`${LEMMY}/api/v3/comment/list?liked_only=true&type_=All`, { headers })).json<{ comments: { comment: { id: number } }[] }>();
+    expect(liked.comments.map((c) => c.comment.id)).toEqual([comment_view.comment.id]);
+    const disliked = await (await worker.fetch(`${LEMMY}/api/v3/comment/list?disliked_only=true&type_=All`, { headers })).json<{ comments: unknown[] }>();
+    expect(disliked.comments).toEqual([]);
   });
 });
