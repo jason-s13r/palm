@@ -1,5 +1,12 @@
 # Changelog
 
+## worker@0.18.0 (2026-12-17)
+
+### Features
+
+- feed filters, Explore, Videos, stories and one card style
+
+
 ## worker@0.17.0 (2026-12-17)
 
 ### Features
