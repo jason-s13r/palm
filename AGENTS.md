@@ -72,6 +72,17 @@ the actor behind every signing key to check it owns the key.
   servers' people and communities redirect to their own pages, and so do their
   posts unless someone here posted or commented in the thread (or it's in a
   local community).
+- `packages/web-app`: palm's web app, in Svelte 5, built by Vite into
+  `dist/` (`scripts/embed.mjs` turns the build into a module the worker
+  imports, plus `about.json`: every package's changelog and the libraries
+  palm ships). It talks to palm's own Mastodon, Lemmy and PeerTube APIs like
+  any app; one Mastodon OAuth token (PKCE) works for all three. The worker
+  serves its files from memory at `/_palm/app/`, and the app on palm's URLs:
+  its own pages (`/local`, `/settings/...`, `/login/callback`) always, and the
+  public pages (`/`, `/@name`, `/post/1`, `/c/name`) once a browser carries
+  the `palm_web` cookie; signed-out browsers get the plain pages with the
+  app's tags added (`apps/worker/src/app-shell.ts`). `pnpm install` builds it
+  (its `prepare` script), so typecheck, tests and deploys find `dist/`.
 - `packages/cli`: admin commands run locally (`pnpm palm user create ...`,
   `pnpm palm user keys|alias|move|delete|export|import ...`, `pnpm palm community create ...`,
   `pnpm palm invite create ...`). Signing keys are generated here, not in the
