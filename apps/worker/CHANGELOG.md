@@ -1,5 +1,18 @@
 # Changelog
 
+## worker@0.17.0 (2026-12-17)
+
+### Features
+
+- palm's web app, on palm's own pages
+
+- accept palm OAuth tokens on the Lemmy API
+
+### Dependencies
+
+- adapter-lemmy: 0.8.0 -> 0.9.0
+
+
 ## worker@0.16.0 (2026-12-15)
 
 ### Features

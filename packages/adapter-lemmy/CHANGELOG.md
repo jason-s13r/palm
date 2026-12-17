@@ -1,5 +1,12 @@
 # Changelog
 
+## adapter-lemmy@0.9.0 (2026-12-17)
+
+### Features
+
+- accept palm OAuth tokens on the Lemmy API
+
+
 ## adapter-lemmy@0.8.0 (2026-11-20)
 
 ### Features
