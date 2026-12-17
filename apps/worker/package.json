@@ -47,6 +47,7 @@
     "@palm/db": "workspace:*",
     "@palm/federation": "workspace:*",
     "@palm/web": "workspace:*",
+    "@palm/web-app": "workspace:*",
     "hono": "^4.13.18",
     "tsup": "^9.0.0",
     "typescript": "~6.0.3",

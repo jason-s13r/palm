@@ -1,0 +1,182 @@
+<script lang="ts">
+  import { acctOf, lemmy, mastodon, type LCommunityView } from "../lib/api.ts";
+  import { auth, beginSignIn } from "../lib/auth.svelte.ts";
+  import { router } from "../lib/router.svelte.ts";
+
+  type Kind = "note" | "photo" | "forum" | "video";
+  let kind = $state<Kind>("note");
+  let text = $state("");
+  let cw = $state("");
+  let showCw = $state(false);
+  let visibility = $state("public");
+  let files = $state<File[]>([]);
+  let alt = $state<string[]>([]);
+  let title = $state("");
+  let link = $state("");
+  let communityId = $state<number | null>(null);
+  let communities = $state<LCommunityView[]>([]);
+  let busy = $state(false);
+  let progress = $state(0);
+  let error = $state("");
+
+  const SINGLE_UPLOAD_MAX = 95 * 1024 * 1024;
+
+  $effect(() => {
+    if (!auth.current) return;
+    lemmy.communities("Subscribed").then(async (x) => {
+      // The person's own communities first, then everything they've joined.
+      const local = (await lemmy.communities("Local").catch(() => ({ communities: [] }))).communities;
+      const seen = new Set<number>();
+      communities = [...local, ...x.communities].filter((c) => !seen.has(c.community.id) && seen.add(c.community.id));
+      communityId ??= communities[0]?.community.id ?? null;
+    }, () => undefined);
+  });
+
+  const previews = $derived(files.map((f) => URL.createObjectURL(f)));
+
+  function pick(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const picked = Array.from(input.files ?? []);
+    if (kind === "video") files = picked.slice(0, 1);
+    else files = [...files, ...picked].slice(0, 4);
+    alt = files.map((_, i) => alt[i] ?? "");
+    input.value = "";
+  }
+
+  function uploadVideo(form: FormData): Promise<{ video: { id: number } }> {
+    // XHR rather than fetch, for upload progress.
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/v1/videos/upload");
+      xhr.setRequestHeader("authorization", `Bearer ${auth.current!.token}`);
+      xhr.upload.onprogress = (e) => (progress = e.lengthComputable ? e.loaded / e.total : 0);
+      xhr.onload = () => (xhr.status < 300 ? resolve(JSON.parse(xhr.responseText)) : reject(new Error(JSON.parse(xhr.responseText || "{}").error ?? `Upload failed (${xhr.status})`)));
+      xhr.onerror = () => reject(new Error("The upload was interrupted."));
+      xhr.send(form);
+    });
+  }
+
+  async function submit(e: SubmitEvent) {
+    e.preventDefault();
+    if (!auth.current) return beginSignIn();
+    busy = true;
+    error = "";
+    progress = 0;
+    try {
+      if (kind === "forum") {
+        if (!communityId || !title.trim()) throw new Error("A forum post needs a community and a title.");
+        const { post_view } = await lemmy.createPost({ community_id: communityId, name: title.trim(), ...(link.trim() ? { url: link.trim() } : {}), ...(text.trim() ? { body: text.trim() } : {}) });
+        router.go(`/post/${post_view.post.id}`);
+      } else if (kind === "video") {
+        const file = files[0];
+        if (!file || !title.trim()) throw new Error("A video needs a file and a title.");
+        if (file.size > SINGLE_UPLOAD_MAX) throw new Error("Videos over 95 MB upload from the PeerTube app for now.");
+        const form = new FormData();
+        form.set("videofile", file);
+        form.set("name", title.trim());
+        if (text.trim()) form.set("description", text.trim());
+        form.set("privacy", visibility === "unlisted" ? "2" : "1");
+        const { video } = await uploadVideo(form);
+        router.go(`/post/${video.id}`);
+      } else {
+        if (kind === "photo" && !files.length) throw new Error("Add a photo.");
+        const media_ids: string[] = [];
+        for (const [i, f] of files.entries()) media_ids.push((await mastodon.upload(f, alt[i] || undefined)).id);
+        const posted = await mastodon.publish({ status: text, visibility, ...(showCw && cw.trim() ? { spoiler_text: cw.trim() } : {}), ...(media_ids.length ? { media_ids } : {}) });
+        router.go(`/@${posted.account.acct}/${posted.id}`);
+      }
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    } finally {
+      busy = false;
+    }
+  }
+
+  const KINDS: [Kind, string][] = [
+    ["note", "Note"],
+    ["photo", "Photo"],
+    ["forum", "Forum"],
+    ["video", "Video"],
+  ];
+</script>
+
+<svelte:head><title>New post</title></svelte:head>
+
+{#if !auth.current}
+  <div class="card pad"><p>Sign in to post.</p><button class="btn primary" onclick={() => beginSignIn()}>Sign in</button></div>
+{:else}
+  <form class="card pad compose" onsubmit={submit}>
+    <div class="seg" role="group" aria-label="Kind of post">
+      {#each KINDS as [k, label] (k)}
+        <button type="button" aria-pressed={kind === k} onclick={() => ((kind = k), (files = []))}>{label}</button>
+      {/each}
+    </div>
+
+    {#if kind === "forum"}
+      <label class="field">Community
+        <select bind:value={communityId}>
+          {#each communities as c (c.community.id)}<option value={c.community.id}>!{acctOf(c.community)}</option>{/each}
+        </select>
+      </label>
+    {/if}
+    {#if kind === "forum" || kind === "video"}
+      <label class="field">Title<input bind:value={title} required maxlength="200" /></label>
+    {/if}
+    {#if kind === "forum"}
+      <label class="field">Link <span class="muted">Optional</span><input type="url" bind:value={link} placeholder="https://" /></label>
+    {/if}
+    {#if showCw && (kind === "note" || kind === "photo")}
+      <label class="field">Content warning<input bind:value={cw} /></label>
+    {/if}
+    <label class="field">{kind === "forum" ? "Body" : kind === "video" ? "Description" : "What's on your mind?"}
+      <textarea rows={kind === "note" ? 6 : 4} bind:value={text}></textarea>
+    </label>
+
+    {#if kind === "photo" || kind === "video"}
+      <div class="files">
+        {#each files as f, i (f.name + i)}
+          <div class="file">
+            {#if f.type.startsWith("image/")}<img src={previews[i]} alt="" />{:else}<span class="meta">{f.name} · {(f.size / 1048576).toFixed(1)} MB</span>{/if}
+            {#if kind === "photo"}<input aria-label="Description of photo {i + 1}" placeholder="Describe it for people who can't see it" bind:value={alt[i]} />{/if}
+            <button type="button" class="btn quiet" onclick={() => ((files = files.filter((_, j) => j !== i)), (alt = alt.filter((_, j) => j !== i)))}>Remove</button>
+          </div>
+        {/each}
+        {#if kind === "video" ? !files.length : files.length < 4}
+          <label class="btn quiet">{kind === "video" ? "Choose a video" : "Add photos"}<input class="sr" type="file" accept={kind === "video" ? "video/*" : "image/*"} multiple={kind === "photo"} onchange={pick} /></label>
+        {/if}
+      </div>
+    {/if}
+
+    <div class="foot">
+      {#if kind === "note" || kind === "photo"}
+        <button type="button" class="btn quiet" aria-pressed={showCw} onclick={() => (showCw = !showCw)}>CW</button>
+      {/if}
+      <span class="grow"></span>
+      {#if kind !== "forum"}
+        <label class="vis meta">Visible to
+          <select bind:value={visibility}>
+            <option value="public">Public</option>
+            <option value="unlisted">Unlisted</option>
+            {#if kind !== "video"}<option value="private">Followers</option><option value="direct">Mentioned only</option>{/if}
+          </select>
+        </label>
+      {/if}
+      <button class="btn primary" disabled={busy}>{busy ? (progress ? `Uploading ${Math.round(progress * 100)}%` : "Posting…") : "Post"}</button>
+    </div>
+    {#if kind === "forum"}<p class="meta">Mastodon followers see a forum post as a status with the title as its first line.</p>{/if}
+    {#if error}<div class="error">{error}</div>{/if}
+  </form>
+{/if}
+
+<style>
+  .pad { padding: var(--pad) calc(var(--pad) + 4px); }
+  .compose { display: flex; flex-direction: column; gap: 14px; }
+  .files { display: flex; flex-direction: column; gap: 8px; }
+  .file { display: flex; gap: 8px; align-items: center; }
+  .file img { width: 64px; height: 64px; object-fit: cover; border-radius: var(--radius-sm); }
+  .file input { flex: 1; min-height: 36px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0 8px; }
+  .foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .grow { flex: 1; }
+  .vis { display: flex; align-items: center; gap: 6px; }
+  .vis select { min-height: 34px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+</style>

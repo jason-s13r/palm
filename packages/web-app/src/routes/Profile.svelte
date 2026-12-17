@@ -1,0 +1,122 @@
+<script lang="ts">
+  import { untrack } from "svelte";
+  import Avatar from "../components/Avatar.svelte";
+  import StatusCard from "../components/StatusCard.svelte";
+  import { count, mastodon, type MAccount, type MRelationship, type MStatus } from "../lib/api.ts";
+  import { auth, beginSignIn } from "../lib/auth.svelte.ts";
+  import { sanitize } from "../lib/sanitize.ts";
+  import { site } from "../lib/site.svelte.ts";
+
+  let { acct }: { acct: string } = $props();
+
+  let account = $state<MAccount | null>(null);
+  let rel = $state<MRelationship | null>(null);
+  let statuses = $state<MStatus[]>([]);
+  let tab = $state<"posts" | "media">("posts");
+  let error = $state("");
+  let loading = $state(false);
+  let done = $state(false);
+
+  // "jason@1j.nz" is this server's own jason.
+  const normal = $derived(acct.endsWith(`@${site.domain}`) ? acct.slice(0, -site.domain.length - 1) : acct);
+  const isMe = $derived(!!auth.current && account?.id === auth.current.id);
+
+  $effect(() => {
+    const want = normal;
+    account = null;
+    rel = null;
+    statuses = [];
+    error = "";
+    mastodon.lookup(want).then(
+      (a) => {
+        account = a;
+        if (auth.current && auth.current.id !== a.id) mastodon.relationships(a.id).then((r) => (rel = r[0] ?? null), () => undefined);
+      },
+      (e: unknown) => (error = e instanceof Error && /not found|404/i.test(e.message) ? "There's no one by that name here." : String(e)),
+    );
+  });
+
+  async function load(reset = false) {
+    if (!account || loading) return;
+    loading = true;
+    try {
+      const max = reset ? undefined : statuses.at(-1)?.id;
+      const page = await mastodon.accountStatuses(account.id, max, tab === "media");
+      statuses = reset ? page : [...statuses, ...page];
+      done = page.length === 0;
+    } finally {
+      loading = false;
+    }
+  }
+
+  $effect(() => {
+    void tab;
+    if (account) untrack(() => load(true));
+  });
+
+  async function follow() {
+    if (!auth.current) return beginSignIn();
+    if (!account) return;
+    rel = rel?.following || rel?.requested ? await mastodon.unfollow(account.id) : await mastodon.follow(account.id);
+  }
+</script>
+
+<svelte:head><title>{account ? `${account.display_name || account.username} (@${account.acct})` : "Profile"}</title></svelte:head>
+
+{#if error}<div class="error">{error}</div>{/if}
+{#if account}
+  <section class="card profile">
+    <div class="banner" style:background-image={account.header && !account.header.endsWith("/header.png") ? `url(${account.header})` : undefined}></div>
+    <div class="info">
+      <div class="pic"><Avatar src={account.avatar} name={account.display_name || account.username} size={84} /></div>
+      <div class="buttons">
+        {#if isMe}
+          <a class="btn quiet" href="/settings/profile">Edit profile</a>
+        {:else}
+          <button class="btn {rel?.following || rel?.requested ? 'quiet' : 'primary'}" onclick={follow}>{rel?.following ? "Following" : rel?.requested ? "Requested" : rel?.followed_by ? "Follow back" : "Follow"}</button>
+        {/if}
+      </div>
+      <h1>{account.display_name || account.username}</h1>
+      <div class="meta">@{account.acct.includes("@") ? account.acct : `${account.acct}@${site.domain}`}{#if rel?.followed_by} · follows you{/if}</div>
+      {#if account.note}<div class="content note">{@html sanitize(account.note)}</div>{/if}
+      {#if account.fields.length}
+        <dl>
+          {#each account.fields as f (f.name)}
+            <div><dt>{f.name}</dt><dd class="content">{@html sanitize(f.value)}{#if f.verified_at}<span class="ok" title="Verified link"> ✓</span>{/if}</dd></div>
+          {/each}
+        </dl>
+      {/if}
+      <div class="stats meta"><span><strong>{count(account.statuses_count)}</strong> posts</span><span><strong>{count(account.following_count)}</strong> following</span><span><strong>{count(account.followers_count)}</strong> followers</span></div>
+    </div>
+    <nav class="tabs" aria-label="Profile sections">
+      <button aria-pressed={tab === "posts"} onclick={() => (tab = "posts")}>Posts</button>
+      <button aria-pressed={tab === "media"} onclick={() => (tab = "media")}>Media</button>
+    </nav>
+  </section>
+  {#each statuses as s (s.id)}<StatusCard status={s} />{/each}
+  {#if !loading && !statuses.length}<div class="empty">No posts yet.</div>{/if}
+  {#if statuses.length && !done}<button class="btn quiet more" disabled={loading} onclick={() => load()}>{loading ? "Loading…" : "Load more"}</button>{/if}
+{:else if !error}
+  <div class="empty">Loading…</div>
+{/if}
+
+<style>
+  .banner { height: 120px; background: var(--chip) center / cover; }
+  .info { padding: 0 var(--pad) var(--pad); }
+  .pic { margin-top: -42px; width: 92px; padding: 4px; background: var(--surface); border-radius: 24%; position: relative; }
+  .buttons { float: right; margin-top: -36px; }
+  h1 { margin: 8px 0 0; font-size: 22px; }
+  .note { margin-top: 10px; }
+  dl { margin: 12px 0 0; border: 1px solid var(--line); border-radius: var(--radius-sm); font-size: 14px; }
+  dl div { display: flex; gap: 12px; padding: 8px 12px; border-top: 1px solid var(--line-soft); }
+  dl div:first-child { border-top: 0; }
+  dt { width: 96px; flex-shrink: 0; color: var(--muted); }
+  dd { margin: 0; min-width: 0; }
+  .ok { color: var(--accent); }
+  .stats { display: flex; gap: 16px; margin-top: 12px; }
+  .stats strong { color: var(--ink); }
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); }
+  .tabs button { min-height: 44px; font-size: 14px; color: var(--muted); }
+  .tabs button[aria-pressed="true"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
+  .more { align-self: center; }
+</style>

@@ -69,7 +69,7 @@ describe("Web pages", () => {
     expect(page).toContain("via a Lemmy app");
   });
 
-  it("shows a profile and a status with its replies, with link-preview tags and no scripts", async () => {
+  it("shows a profile and a status with its replies, with link-preview tags and no scripts from posts", async () => {
     const wren = await mastodonUser("wren");
     const status = await (await wren.post("/api/v1/statuses", { status: "Hello from <script>alert(1)</script> the web" })).json<{ id: string }>();
     const reply = await lemmyLogin("wren");
@@ -78,13 +78,14 @@ describe("Web pages", () => {
 
     const profile = await worker.fetch(`${SITE}/@wren`, BROWSER);
     expect(profile.status).toBe(200);
-    expect(profile.headers.get("content-security-policy")).toContain("default-src 'none'");
+    // Browsers get the web app on top of the plain page; its scripts are palm's own.
+    expect(profile.headers.get("content-security-policy")).toContain("script-src 'self'");
     const profileHtml = await profile.text();
     expect(meta(profileHtml, "og:type")).toBe("profile");
     expect(profileHtml).toContain("@wren@palm.test");
     expect(profileHtml).toContain(`/@wren/${status.id}`);
     expect(profileHtml).not.toContain("secret");
-    expect(profileHtml).not.toContain("<script");
+    expect(profileHtml).not.toContain("<script>");
     expect(profileHtml).toMatch(/palm<\/a> \d+\.\d+\.\d+/);
 
     const page = await (await worker.fetch(`${SITE}/@wren/${status.id}`, BROWSER)).text();
@@ -172,8 +173,8 @@ describe("Web pages", () => {
     expect(actor.status).toBe(301);
     expect(actor.headers.get("location")).toBe("/@lark");
     // Anything else still goes to the configured site.
-    const other = await worker.fetch(`${SITE}/about`, BROWSER);
-    expect(other.headers.get("location")).toBe("https://site.example/about");
+    const other = await worker.fetch(`${SITE}/elsewhere`, BROWSER);
+    expect(other.headers.get("location")).toBe("https://site.example/elsewhere");
     expect((await worker.fetch(`${SITE}/@nobody`, BROWSER)).status).toBe(404);
   });
 });

@@ -1,0 +1,106 @@
+/**
+ * A small router over the History API. Links are ordinary <a href>s; clicks on
+ * palm's own app routes are caught and handled here, so the page (and any
+ * playing video) stays put. Anything else (APIs, uploads, other sites) loads
+ * as normal.
+ */
+
+export type Route =
+  | { name: "home"; tab: "following" | "local" | "forums" | "videos" }
+  | { name: "status"; acct: string; id: string }
+  | { name: "post"; id: string }
+  | { name: "comment"; id: string }
+  | { name: "profile"; acct: string }
+  | { name: "community"; name_: string }
+  | { name: "compose" }
+  | { name: "notifications" }
+  | { name: "search"; q: string }
+  | { name: "saved" }
+  | { name: "you" }
+  | { name: "about" }
+  | { name: "settings"; section: string }
+  | { name: "login" }
+  | { name: "callback" }
+  | { name: "notfound" };
+
+/** Paths the Mastodon apps open in a browser, and the settings section each means. */
+const SETTINGS_ALIASES: Record<string, string> = {
+  "/settings/profile": "profile",
+  "/settings/preferences": "appearance",
+  "/settings/preferences/appearance": "appearance",
+  "/settings/preferences/other": "appearance",
+  "/auth/edit": "account",
+  "/filters": "account",
+  "/settings": "appearance",
+};
+
+export function match(path: string, search = ""): Route {
+  const p = decodeURIComponent(path.replace(/\/+$/, "") || "/");
+  if (p === "/" || p === "/home") return { name: "home", tab: "following" };
+  if (p === "/local") return { name: "home", tab: "local" };
+  if (p === "/forums") return { name: "home", tab: "forums" };
+  if (p === "/videos") return { name: "home", tab: "videos" };
+  if (p === "/compose") return { name: "compose" };
+  if (p === "/notifications") return { name: "notifications" };
+  if (p === "/saved") return { name: "saved" };
+  if (p === "/you") return { name: "you" };
+  if (p === "/about") return { name: "about" };
+  if (p === "/search") return { name: "search", q: new URLSearchParams(search).get("q") ?? "" };
+  if (p === "/login") return { name: "login" };
+  if (p === "/login/callback") return { name: "callback" };
+  if (SETTINGS_ALIASES[p]) return { name: "settings", section: SETTINGS_ALIASES[p]! };
+  let m = /^\/settings\/([a-z-]+)$/.exec(p);
+  if (m) return { name: "settings", section: m[1]! };
+  m = /^\/@([^/]+)\/(\d+)$/.exec(p);
+  if (m) return { name: "status", acct: m[1]!, id: m[2]! };
+  m = /^\/@([^/]+)$/.exec(p);
+  if (m) return { name: "profile", acct: m[1]! };
+  m = /^\/post\/(\d+)$/.exec(p);
+  if (m) return { name: "post", id: m[1]! };
+  m = /^\/comment\/(\d+)$/.exec(p);
+  if (m) return { name: "comment", id: m[1]! };
+  m = /^\/c\/([^/]+)$/.exec(p);
+  if (m) return { name: "community", name_: m[1]! };
+  return { name: "notfound" };
+}
+
+class Router {
+  path = $state(location.pathname);
+  search = $state(location.search);
+  route = $derived(match(this.path, this.search));
+
+  go(href: string, replace = false) {
+    const url = new URL(href, location.href);
+    if (url.origin !== location.origin) {
+      location.href = url.href;
+      return;
+    }
+    if (replace) history.replaceState(null, "", url.pathname + url.search);
+    else history.pushState(null, "", url.pathname + url.search);
+    this.path = url.pathname;
+    this.search = url.search;
+    if (!replace) window.scrollTo(0, 0);
+  }
+}
+
+export const router = new Router();
+
+/** Paths that aren't app pages, even on palm's own origin. */
+const NOT_APP = /^\/(api|oauth|pictrs|proxy|_palm|palm|static|lazy-static|users|objects|inbox|nodeinfo|\.well-known|videos\/(watch|embed)|w\/)/;
+
+export function startRouter() {
+  addEventListener("popstate", () => {
+    router.path = location.pathname;
+    router.search = location.search;
+  });
+  document.addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = (event.target as Element | null)?.closest?.("a");
+    if (!link || link.target || link.hasAttribute("download") || link.dataset.external !== undefined) return;
+    const url = new URL(link.href, location.href);
+    if (url.origin !== location.origin || NOT_APP.test(url.pathname)) return;
+    if (match(url.pathname).name === "notfound") return;
+    event.preventDefault();
+    router.go(url.pathname + url.search);
+  });
+}

@@ -1,0 +1,29 @@
+{
+  "name": "@palm/web-app",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "palm's web app: Svelte, built to static files the worker embeds and serves on palm's own URLs.",
+  "exports": {
+    ".": {
+      "types": "./dist/embedded.d.ts",
+      "default": "./dist/embedded.js"
+    }
+  },
+  "scripts": {
+    "prepare": "pnpm build",
+    "build": "vite build && node scripts/embed.mjs",
+    "dev": "vite",
+    "typecheck": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && pnpm build",
+    "test": "vitest run --passWithNoTests"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "hls.js": "^1.7.5",
+    "svelte": "^5.61.1",
+    "svelte-check": "^4.8.1",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.0"
+  }
+}

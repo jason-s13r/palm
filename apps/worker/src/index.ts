@@ -12,6 +12,7 @@ import {
 import { contextScope, defineConfig, enterContext, LOCAL_POST_PATH, normaliseHost, presentationFor, resolveSurface, type DomainConfig, type PalmBindings, type PalmConfig, type RequestContext } from "@palm/core";
 import { claimFollowImports, deleteMedia, domainOf, mediaById, migrate, pendingDeletes, pendingMoves, prune, removeEndedStories } from "@palm/db";
 import { handleWeb } from "@palm/web";
+import { hasAppCookie, isAppOnlyPath, isPublicPagePath, serveAppFile, shellResponse, withApp } from "./app-shell.ts";
 import { avatarResponse, headerResponse, identiconResponse } from "./assets.ts";
 import { servePublic, serveUpload } from "./public-cache.ts";
 import { retryDelay } from "./retry.ts";
@@ -217,6 +218,8 @@ async function handleRequest(
   if (url.pathname === "/palm/header.png") return headerResponse();
   if (url.pathname === "/favicon.ico") return avatarResponse();
   if (url.pathname === "/robots.txt") return robotsResponse();
+  // The web app's built files, from memory.
+  if (url.pathname.startsWith("/_palm/app/")) return serveAppFile(url.pathname) ?? json({ error: "not_found" }, 404);
 
   if (!surface) {
     return json({ error: "unknown_host" }, 421);
@@ -268,6 +271,12 @@ async function handleRequest(
         if (isMastodonPath(url.pathname)) return handleMastodon(request, ctx);
         // PeerTube's remote runners hear about new jobs over socket.io.
         if (url.pathname === "/socket.io/") return runnerSocket(request, ctx);
+        // The web app, for its own pages, and for the public ones once the
+        // browser is signed in to it (it keeps its token itself; the cookie only
+        // says to send the app).
+        if (wantsHtml(request) && (isAppOnlyPath(url.pathname) || (isPublicPagePath(url.pathname) && hasAppCookie(request)))) {
+          return shellResponse(ctx);
+        }
         // A local PeerTube video, fetched by another server: PeerTube's shape.
         if (LOCAL_POST_PATH.test(url.pathname)) {
           const video = await serveVideoObject(request, ctx);
@@ -308,7 +317,8 @@ async function federationFallback(config: PalmConfig, request: Request, url: URL
   // communities (and the URLs other servers link to them by)...
   if (wantsHtml(request) || /^\/(@|post\/|comment\/)/.test(url.pathname)) {
     const page = await handleWeb(request, ctx);
-    if (page) return page;
+    // Browsers get the web app on top of the plain page.
+    if (page) return wantsHtml(request) ? withApp(page) : page;
   }
   // ...then browsers go where the old redirect rule sent them, keeping the
   // path; everything else gets a 404.

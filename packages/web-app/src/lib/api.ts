@@ -1,0 +1,289 @@
+/**
+ * palm's own client APIs, as any app uses them: Mastodon's for people,
+ * statuses, timelines and notifications; Lemmy's for communities, forum posts,
+ * comments and votes; PeerTube's for videos. One OAuth token works for all three.
+ */
+import { auth } from "./auth.svelte.ts";
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+type Query = Record<string, string | number | boolean | undefined | null>;
+
+async function call<T>(method: string, path: string, opts: { query?: Query; json?: unknown; form?: FormData } = {}): Promise<T> {
+  const url = new URL(path, location.origin);
+  for (const [k, v] of Object.entries(opts.query ?? {})) if (v !== undefined && v !== null && v !== "") url.searchParams.set(k, String(v));
+  const headers: Record<string, string> = {};
+  const token = auth.current?.token;
+  if (token) headers.authorization = `Bearer ${token}`;
+  let body: BodyInit | null = null;
+  if (opts.json !== undefined) {
+    headers["content-type"] = "application/json";
+    body = JSON.stringify(opts.json);
+  } else if (opts.form) body = opts.form;
+  const res = await fetch(url, { method, headers, body });
+  const text = await res.text();
+  const data = text ? (JSON.parse(text) as unknown) : null;
+  if (!res.ok) {
+    const err = data as { error?: string; message?: string; detail?: string } | null;
+    throw new ApiError(res.status, err?.error ?? err?.detail ?? err?.message ?? `palm answered ${res.status}`);
+  }
+  return data as T;
+}
+
+const get = <T>(path: string, query?: Query) => call<T>("GET", path, query ? { query } : {});
+const post = <T>(path: string, json?: unknown) => call<T>("POST", path, json === undefined ? {} : { json });
+const put = <T>(path: string, json?: unknown) => call<T>("PUT", path, json === undefined ? {} : { json });
+
+// --- Mastodon ------------------------------------------------------------------
+
+export interface MAccount {
+  id: string;
+  username: string;
+  acct: string;
+  display_name: string;
+  note: string;
+  avatar: string;
+  header: string;
+  url: string;
+  locked: boolean;
+  bot: boolean;
+  followers_count: number;
+  following_count: number;
+  statuses_count: number;
+  fields: { name: string; value: string; verified_at: string | null }[];
+  source?: { note: string; fields: { name: string; value: string }[] };
+}
+
+export interface MMedia {
+  id: string;
+  type: "image" | "video" | "gifv" | "audio" | "unknown";
+  url: string;
+  preview_url: string | null;
+  description: string | null;
+  meta?: { original?: { width?: number; height?: number; aspect?: number } };
+}
+
+export interface MCard {
+  url: string;
+  title: string;
+  description: string;
+  image: string | null;
+  provider_name: string;
+}
+
+export interface MStatus {
+  id: string;
+  created_at: string;
+  in_reply_to_id: string | null;
+  sensitive: boolean;
+  spoiler_text: string;
+  visibility: string;
+  url: string | null;
+  uri: string;
+  replies_count: number;
+  reblogs_count: number;
+  favourites_count: number;
+  favourited?: boolean;
+  reblogged?: boolean;
+  bookmarked?: boolean;
+  content: string;
+  reblog: MStatus | null;
+  account: MAccount;
+  media_attachments: MMedia[];
+  card: MCard | null;
+}
+
+export interface MNotification {
+  id: string;
+  type: string;
+  created_at: string;
+  account: MAccount;
+  status?: MStatus;
+}
+
+export interface MRelationship {
+  id: string;
+  following: boolean;
+  followed_by: boolean;
+  requested: boolean;
+  blocking: boolean;
+  muting: boolean;
+}
+
+export const mastodon = {
+  instance: () => get<{ title: string; description: string; version: string; domain?: string; uri?: string }>("/api/v1/instance"),
+  home: (max_id?: string) => get<MStatus[]>("/api/v1/timelines/home", { max_id, limit: 20 }),
+  local: (max_id?: string) => get<MStatus[]>("/api/v1/timelines/public", { local: true, max_id, limit: 20 }),
+  status: (id: string) => get<MStatus>(`/api/v1/statuses/${id}`),
+  context: (id: string) => get<{ ancestors: MStatus[]; descendants: MStatus[] }>(`/api/v1/statuses/${id}/context`),
+  lookup: (acct: string) => get<MAccount>("/api/v1/accounts/lookup", { acct }),
+  accountStatuses: (id: string, max_id?: string, only_media = false) =>
+    get<MStatus[]>(`/api/v1/accounts/${id}/statuses`, { max_id, limit: 20, exclude_replies: true, only_media: only_media || undefined }),
+  relationships: (id: string) => get<MRelationship[]>("/api/v1/accounts/relationships", { "id[]": id }),
+  follow: (id: string) => post<MRelationship>(`/api/v1/accounts/${id}/follow`),
+  unfollow: (id: string) => post<MRelationship>(`/api/v1/accounts/${id}/unfollow`),
+  notifications: (max_id?: string) => get<MNotification[]>("/api/v1/notifications", { max_id, limit: 30 }),
+  bookmarks: () => get<MStatus[]>("/api/v1/bookmarks", { limit: 40 }),
+  search: (q: string) =>
+    get<{ accounts: MAccount[]; statuses: MStatus[]; hashtags: { name: string }[] }>("/api/v2/search", { q, resolve: true, limit: 20 }),
+  favourite: (id: string, on: boolean) => post<MStatus>(`/api/v1/statuses/${id}/${on ? "favourite" : "unfavourite"}`),
+  reblog: (id: string, on: boolean) => post<MStatus>(`/api/v1/statuses/${id}/${on ? "reblog" : "unreblog"}`),
+  bookmark: (id: string, on: boolean) => post<MStatus>(`/api/v1/statuses/${id}/${on ? "bookmark" : "unbookmark"}`),
+  publish: (s: { status: string; visibility: string; spoiler_text?: string; media_ids?: string[]; in_reply_to_id?: string }) =>
+    post<MStatus>("/api/v1/statuses", s),
+  upload: (file: File, description?: string) => {
+    const form = new FormData();
+    form.set("file", file);
+    if (description) form.set("description", description);
+    return call<MMedia>("POST", "/api/v2/media", { form });
+  },
+  verify: () => get<MAccount & { role?: { name: string } }>("/api/v1/accounts/verify_credentials"),
+  updateProfile: (fields: { display_name?: string; note?: string; avatar?: File; header?: File }) => {
+    const form = new FormData();
+    for (const [k, v] of Object.entries(fields)) if (v !== undefined) form.set(k, v);
+    return call<MAccount>("PATCH", "/api/v1/accounts/update_credentials", { form });
+  },
+};
+
+// --- Lemmy ----------------------------------------------------------------------
+
+export interface LPerson {
+  id: number;
+  name: string;
+  display_name?: string;
+  avatar?: string;
+  actor_id: string;
+  local: boolean;
+}
+
+export interface LCommunity {
+  id: number;
+  name: string;
+  title: string;
+  description?: string;
+  icon?: string;
+  banner?: string;
+  actor_id: string;
+  local: boolean;
+}
+
+export interface LPost {
+  id: number;
+  name: string;
+  url?: string;
+  body?: string;
+  thumbnail_url?: string;
+  published: string;
+  nsfw: boolean;
+  ap_id: string;
+  local: boolean;
+}
+
+export interface LPostView {
+  post: LPost;
+  creator: LPerson;
+  community: LCommunity;
+  counts: { comments: number; score: number; upvotes: number; downvotes: number };
+  my_vote?: number;
+  saved: boolean;
+  subscribed?: string;
+}
+
+export interface LCommentView {
+  comment: { id: number; content: string; published: string; path: string; deleted: boolean; removed: boolean; post_id: number };
+  creator: LPerson;
+  post: LPost;
+  counts: { score: number; child_count: number };
+  my_vote?: number;
+}
+
+export interface LCommunityView {
+  community: LCommunity;
+  subscribed: string;
+  counts: { subscribers: number; posts: number; comments: number; users_active_month?: number };
+}
+
+export const lemmy = {
+  posts: (q: { type_?: "All" | "Local" | "Subscribed"; sort?: string; page?: number; community_name?: string }) =>
+    get<{ posts: LPostView[] }>("/api/v3/post/list", { limit: 20, sort: "New", ...q }),
+  post: (id: string | number) => get<{ post_view: LPostView; community_view: LCommunityView; moderators: { moderator: LPerson }[] }>("/api/v3/post", { id }),
+  comments: (post_id: string | number, sort = "Top") =>
+    get<{ comments: LCommentView[] }>("/api/v3/comment/list", { post_id, sort, max_depth: 8, limit: 200, type_: "All" }),
+  comment: (id: string | number) => get<{ comment_view: LCommentView }>("/api/v3/comment", { id }),
+  community: (name: string) => get<{ community_view: LCommunityView; moderators: { moderator: LPerson }[] }>("/api/v3/community", { name }),
+  communities: (type_: "Subscribed" | "Local" | "All" = "Subscribed") =>
+    get<{ communities: LCommunityView[] }>("/api/v3/community/list", { type_, sort: "Active", limit: 50 }),
+  follow: (community_id: number, follow: boolean) => post<{ community_view: LCommunityView }>("/api/v3/community/follow", { community_id, follow }),
+  votePost: (post_id: number, score: number) => post<{ post_view: LPostView }>("/api/v3/post/like", { post_id, score }),
+  voteComment: (comment_id: number, score: number) => post<{ comment_view: LCommentView }>("/api/v3/comment/like", { comment_id, score }),
+  savePost: (post_id: number, save: boolean) => put<{ post_view: LPostView }>("/api/v3/post/save", { post_id, save }),
+  reply: (post_id: number, content: string, parent_id?: number) =>
+    post<{ comment_view: LCommentView }>("/api/v3/comment", { post_id, content, ...(parent_id ? { parent_id } : {}) }),
+  createPost: (p: { community_id: number; name: string; url?: string; body?: string }) => post<{ post_view: LPostView }>("/api/v3/post", p),
+};
+
+// --- PeerTube -------------------------------------------------------------------
+
+export interface PTVideo {
+  id: number;
+  uuid: string;
+  shortUUID: string;
+  name: string;
+  description?: string | null;
+  duration: number;
+  views: number;
+  likes: number;
+  dislikes: number;
+  publishedAt: string;
+  isLocal: boolean;
+  thumbnailPath: string | null;
+  previewPath?: string | null;
+  url?: string;
+  channel: { id: number; name: string; displayName: string; host: string; url: string; avatars?: { path: string; fileUrl?: string }[] };
+  account: { id: number; name: string; displayName: string; host: string; url: string };
+  files?: { fileUrl: string; resolution: { id: number; label: string } }[];
+  streamingPlaylists?: { playlistUrl: string; files: { fileUrl: string; resolution: { id: number; label: string } }[] }[];
+  userRating?: string;
+}
+
+export const peertube = {
+  videos: (start = 0) => get<{ total: number; data: PTVideo[] }>("/api/v1/videos", { start, count: 20, sort: "-publishedAt" }),
+  subscriptions: (start = 0) => get<{ total: number; data: PTVideo[] }>("/api/v1/users/me/subscriptions/videos", { start, count: 20, sort: "-publishedAt" }),
+  video: (id: string | number) => get<PTVideo>(`/api/v1/videos/${id}`),
+  channelVideos: (handle: string) => get<{ total: number; data: PTVideo[] }>(`/api/v1/video-channels/${handle}/videos`, { count: 10, sort: "-publishedAt" }),
+  rate: (id: number, rating: "like" | "dislike" | "none") => put<void>(`/api/v1/videos/${id}/rate`, { rating }),
+};
+
+// --- helpers ----------------------------------------------------------------------
+
+/** A Lemmy person or community as an acct: "name" here, "name@host" elsewhere. */
+export const acctOf = (x: { name: string; actor_id: string; local: boolean }) => (x.local ? x.name : `${x.name}@${new URL(x.actor_id).host}`);
+
+/** Where a Mastodon status opens in the app. */
+export const statusHref = (s: MStatus) => `/@${s.account.acct}/${s.id}`;
+
+export function ago(iso: string): string {
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 60) return "now";
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  if (s < 86400 * 7) return `${Math.floor(s / 86400)}d`;
+  if (s < 86400 * 365) return `${Math.floor(s / (86400 * 7))}w`;
+  return `${Math.floor(s / (86400 * 365))}y`;
+}
+
+export function duration(seconds: number): string {
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = Math.floor(seconds % 60);
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
+}
+
+export const count = (n: number) => (n >= 10000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
