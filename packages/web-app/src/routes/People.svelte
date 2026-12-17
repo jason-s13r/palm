@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import Avatar from "../components/Avatar.svelte";
   import HumanBadge from "../components/HumanBadge.svelte";
-  import { mastodon, type MAccount } from "../lib/api.ts";
+  import { count, mastodon, type MAccount } from "../lib/api.ts";
   import { site } from "../lib/site.svelte.ts";
 
   let { acct, list }: { acct: string; list: "followers" | "following" } = $props();
@@ -47,11 +47,22 @@
 <svelte:head><title>{list === "followers" ? "Followers" : "Following"} · @{normal}</title></svelte:head>
 
 <section class="card">
+  {#if owner}
+    <!-- Whose lists these are: the profile's header, shortened. -->
+    <a class="banner" href="/@{acct}" aria-hidden="true" tabindex="-1" style:background-image={owner.header && !owner.header.endsWith("/header.png") ? `url(${owner.header})` : undefined}></a>
+    <div class="head">
+      <a class="pic" href="/@{acct}"><Avatar src={owner.avatar} name={owner.display_name || owner.username} size={56} /></a>
+      <a class="owner" href="/@{acct}">
+        <strong>{owner.display_name || owner.username}<HumanBadge url={owner.url} size={18} /></strong>
+        <span class="meta">@{owner.acct.includes("@") ? owner.acct : `${owner.acct}@${site.domain}`}</span>
+      </a>
+      <div class="stats meta"><a href="/@{acct}"><strong>{count(owner.statuses_count)}</strong> posts</a><a href="/@{acct}/following"><strong>{count(owner.following_count)}</strong> following</a><a href="/@{acct}/followers"><strong>{count(owner.followers_count)}</strong> followers</a></div>
+    </div>
+  {/if}
   <nav class="tabs" aria-label="People">
     <a href="/@{acct}/followers" aria-current={list === "followers" ? "page" : undefined}>Followers</a>
     <a href="/@{acct}/following" aria-current={list === "following" ? "page" : undefined}>Following</a>
   </nav>
-  {#if owner}<p class="meta who-of"><a href="/@{acct}">{owner.display_name || owner.username}</a></p>{/if}
   <ul>
     {#each people as p (p.id)}
       <li>
@@ -69,10 +80,17 @@
 </section>
 
 <style>
-  .tabs { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--line); }
+  .banner { display: block; height: 72px; background: var(--chip) center / cover; }
+  .head { padding: 0 calc(var(--pad) + 4px) var(--pad); }
+  .pic { display: block; margin-top: -30px; width: 64px; padding: 4px; background: var(--surface); border-radius: 24%; position: relative; }
+  .owner { display: flex; flex-direction: column; margin-top: 6px; color: var(--ink); line-height: 1.3; }
+  .owner strong { font-size: 18px; }
+  .stats { display: flex; gap: 16px; margin-top: 10px; }
+  .stats a { color: inherit; }
+  .stats strong { color: var(--ink); }
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
   .tabs a { min-height: 44px; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 14px; }
   .tabs a[aria-current="page"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
-  .who-of { margin: 0; padding: 10px calc(var(--pad) + 4px) 4px; }
   ul { list-style: none; margin: 0; padding: 0; }
   li { border-top: 1px solid var(--line-soft); }
   li:first-child { border-top: 0; }
