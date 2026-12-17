@@ -9,6 +9,7 @@ import {
   listThreadComments,
   listThreadPosts,
   mediaForPosts,
+  vouchesOf,
   postByIdAny,
   statusRootOf,
   type Account,
@@ -65,6 +66,13 @@ const personLink = (a: Account) => html`<a href="${profileHref(a)}"${hasDisplayN
 /** A post's byline: "Jason Test @jason@1j.nz", or the handle alone when there's no display name to go with it. */
 const authorLine = (a: Account) =>
   hasDisplayName(a) ? html`<a href="${profileHref(a)}">${a.displayName}</a> ${handleOf(a)}` : html`<a href="${profileHref(a)}">${shortHandle(a)}</a>`;
+
+/**
+ * A person's human.json (codeberg.org/robida/human.json): their pages here,
+ * under /@name, are theirs, and the sites they vouch for. Bots have none.
+ */
+const humanJsonPath = (a: Account) => `/@${encodeURIComponent(a.username)}/human.json`;
+const hasHumanJson = (a: Account) => !a.apId && !a.banned && a.actorType !== "Service";
 
 /** Where palm shows a person: their own page here, or their server's. */
 const profileHref = (a: Account) => (a.apId ? (a.profileUrl ?? a.apId) : `/@${encodeURIComponent(a.username)}`);
@@ -284,6 +292,7 @@ async function profile(c: C, name: string): Promise<Response> {
       image: avatarOf(c, account),
       url,
       activityPub: urls.user(account.domain, account.username),
+      humanJson: hasHumanJson(account) ? humanJsonPath(account) : null,
     },
     html`<h1>${account.avatarUrl ? html`<img class="avatar" src="${account.avatarUrl}" alt="">` : ""}${nameOf(account)}</h1>
 <p class="meta">${handleOf(account)} · follow from any Lemmy or Mastodon app</p>
@@ -298,6 +307,17 @@ ${results.length ? "" : html`<p>Nothing public yet.</p>`}
 ${results.length === 20 ? html`<p><a href="?before=${results.at(-1)!.id}">Older</a></p>` : ""}`,
   );
 }
+
+app.get("/:handle{@[^/@]+}/human.json", async (c) => {
+  const account = await accountByHandle(c.env.bindings.DB, c.req.param("handle").slice(1), c.env.domain.domain);
+  if (!account || !hasHumanJson(account)) return c.json({ error: "not_found" }, 404, { "access-control-allow-origin": "*" });
+  const vouches = await vouchesOf(c.env.bindings.DB, account.id);
+  return c.json(
+    { version: "0.1.1", url: `${origin(c)}/@${account.username}`, vouches: vouches.map((v) => ({ url: v.url, vouched_at: v.vouchedAt })) },
+    200,
+    { "access-control-allow-origin": "*", "cache-control": "public, max-age=300" },
+  );
+});
 
 app.get("/:handle{@[^/]+}", (c) => profile(c, c.req.param("handle").slice(1)));
 app.get("/u/:name", (c) => c.redirect(`/@${c.req.param("name")}`, 301));
@@ -386,6 +406,8 @@ async function postPage(c: C, id: number): Promise<Response> {
       author: nameOf(author),
       published: post.createdAt,
       noindex: remote,
+      // Only pages under the author's /@name are covered by their claim.
+      humanJson: hasHumanJson(author) && postHref(post, author).startsWith(`/@${author.username}/`) ? humanJsonPath(author) : null,
     },
     html`<article>
 ${context}
@@ -467,6 +489,8 @@ const hostOf = (url: string) => {
  * Serves a browser's request for one of palm's pages, or returns null when
  * the path isn't one, so the caller can redirect or answer 404.
  */
+export { handlePalmApi, isPalmApiPath } from "./api.ts";
+
 export async function handleWeb(request: Request, ctx: RequestContext): Promise<Response | null> {
   if (request.method !== "GET" && request.method !== "HEAD") return null;
   let matched = true;

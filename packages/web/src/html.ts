@@ -46,6 +46,8 @@ export interface Meta {
   activityPub?: string | null | undefined;
   author?: string | undefined;
   published?: number | undefined;
+  /** The author's human.json, for pages under their URL. */
+  humanJson?: string | null | undefined;
   /** Kept out of search: other servers' content, shown here because someone follows it. */
   noindex?: boolean;
 }
@@ -89,6 +91,7 @@ ${meta.author ? html`<meta property="article:author" content="${meta.author}">` 
 <meta name="twitter:card" content="${meta.image && meta.largeImage ? "summary_large_image" : "summary"}">
 <link rel="canonical" href="${meta.canonical ?? meta.url}">
 ${meta.activityPub ? html`<link rel="alternate" type="application/activity+json" href="${meta.activityPub}">` : ""}
+${meta.humanJson ? html`<link rel="human-json" href="${meta.humanJson}">` : ""}
 ${meta.noindex ? html`<meta name="robots" content="noindex">` : ""}
 <style>${raw(STYLE)}</style>
 </head>

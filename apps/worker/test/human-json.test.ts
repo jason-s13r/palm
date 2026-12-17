@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import { createAccount, db, json, mastodonToken, worker } from "./helpers.ts";
+
+const SITE = "https://palm.test";
+const auth = (token: string) => ({ authorization: `Bearer ${token}` });
+
+describe("human.json", () => {
+  it("publishes a person's vouches, which they keep through palm's API", async () => {
+    const id = await createAccount("ada", "pw-pw-pw");
+    const token = await mastodonToken(id);
+
+    const empty = await worker.fetch(`${SITE}/@ada/human.json`);
+    expect(empty.status).toBe(200);
+    expect(empty.headers.get("content-type")).toContain("application/json");
+    expect(empty.headers.get("access-control-allow-origin")).toBe("*");
+    expect(await empty.json()).toEqual({ version: "0.1.1", url: "https://palm.test/@ada", vouches: [] });
+
+    // The profile page says where it is.
+    const page = await (await worker.fetch(`${SITE}/@ada`, { headers: { accept: "text/html" } })).text();
+    expect(page).toContain('<link rel="human-json" href="/@ada/human.json">');
+
+    // URLs are kept as the protocol compares them.
+    const added = await worker.fetch(`${SITE}/api/palm/v1/vouches`, { ...json({ url: "HTTPS://Example.COM:443/~bob/?x=1#y" }), headers: { ...json({}).headers, ...auth(token) } });
+    expect(added.status).toBe(200);
+    const vouch = await added.json<{ url: string; vouched_at: string }>();
+    expect(vouch.url).toBe("https://example.com/~bob");
+    expect(vouch.vouched_at).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+
+    const listed = await (await worker.fetch(`${SITE}/api/palm/v1/vouches`, { headers: auth(token) })).json<{ human_json: string; vouches: unknown[] }>();
+    expect(listed.human_json).toBe("https://palm.test/@ada/human.json");
+    expect(listed.vouches).toEqual([vouch]);
+    expect((await (await worker.fetch(`${SITE}/@ada/human.json`)).json<{ vouches: unknown[] }>()).vouches).toEqual([vouch]);
+
+    // Removing a vouch is how it's revoked.
+    const removed = await worker.fetch(`${SITE}/api/palm/v1/vouches?url=${encodeURIComponent("https://example.com/~bob/")}`, { method: "DELETE", headers: auth(token) });
+    expect(removed.status).toBe(204);
+    expect((await (await worker.fetch(`${SITE}/@ada/human.json`)).json<{ vouches: unknown[] }>()).vouches).toEqual([]);
+  });
+
+  it("refuses bad addresses, the person themselves, and requests without a token", async () => {
+    const id = await createAccount("bea", "pw-pw-pw");
+    const token = await mastodonToken(id);
+    const post = (url: unknown, headers: Record<string, string> = auth(token)) =>
+      worker.fetch(`${SITE}/api/palm/v1/vouches`, { ...json({ url }), headers: { ...json({}).headers, ...headers } });
+    expect((await post("javascript:alert(1)")).status).toBe(422);
+    expect((await post("not a url")).status).toBe(422);
+    expect((await post("https://palm.test/@bea/")).status).toBe(422);
+    expect((await post("https://example.org", {})).status).toBe(401);
+    expect((await worker.fetch(`${SITE}/api/palm/v1/vouches`)).status).toBe(401);
+  });
+
+  it("has none for bots, banned people or people elsewhere", async () => {
+    const id = await createAccount("robo", "pw-pw-pw");
+    await db.prepare("UPDATE accounts SET actor_type = 'Service' WHERE id = ?").bind(id).run();
+    expect((await worker.fetch(`${SITE}/@robo/human.json`)).status).toBe(404);
+    expect((await worker.fetch(`${SITE}/@nobody/human.json`)).status).toBe(404);
+  });
+});

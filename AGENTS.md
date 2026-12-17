@@ -72,6 +72,10 @@ the actor behind every signing key to check it owns the key.
   servers' people and communities redirect to their own pages, and so do their
   posts unless someone here posted or commented in the thread (or it's in a
   local community).
+  Each person's human.json (codeberg.org/robida/human.json) is here too, at
+  `/@name/human.json`, linked from their pages under `/@name`; bots have none.
+  So is palm's own API, `/api/palm/v1` (`api.ts`), for what no app's API
+  covers: vouches for now, signed in with palm's Mastodon OAuth tokens.
 - `packages/web-app`: palm's web app, in Svelte 5, built by Vite into
   `dist/` (`scripts/embed.mjs` turns the build into a module the worker
   imports, plus `about.json`: every package's changelog and the libraries

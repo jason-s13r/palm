@@ -1048,6 +1048,21 @@ ALTER TABLE media ADD COLUMN width INTEGER
 ALTER TABLE media ADD COLUMN height INTEGER
 `,
   },
+  {
+    version: 38,
+    name: "human vouches",
+    // The sites a person vouches for as written by a human, published in
+    // their human.json (codeberg.org/robida/human.json). url is normalised as
+    // the protocol compares it; vouched_at is a YYYY-MM-DD date.
+    sql: `
+CREATE TABLE IF NOT EXISTS human_vouches (
+  account_id INTEGER NOT NULL,
+  url TEXT NOT NULL,
+  vouched_at TEXT NOT NULL,
+  PRIMARY KEY (account_id, url)
+)
+`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

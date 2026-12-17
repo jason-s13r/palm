@@ -11,7 +11,7 @@ import {
 } from "@palm/federation";
 import { contextScope, defineConfig, enterContext, LOCAL_POST_PATH, normaliseHost, presentationFor, resolveSurface, type DomainConfig, type PalmBindings, type PalmConfig, type RequestContext } from "@palm/core";
 import { claimFollowImports, deleteMedia, domainOf, mediaById, migrate, pendingDeletes, pendingMoves, prune, removeEndedStories } from "@palm/db";
-import { handleWeb } from "@palm/web";
+import { handlePalmApi, handleWeb, isPalmApiPath } from "@palm/web";
 import { hasAppCookie, isAppOnlyPath, isPublicPagePath, serveAppFile, shellResponse, withApp } from "./app-shell.ts";
 import { avatarResponse, headerResponse, identiconResponse } from "./assets.ts";
 import { servePublic, serveUpload } from "./public-cache.ts";
@@ -265,6 +265,8 @@ async function handleRequest(
         // with federation.
         // Uploaded images live where Lemmy keeps them, for both kinds of app.
         if (url.pathname.startsWith("/api/v3/") || url.pathname.startsWith("/pictrs/")) return handleLemmy(request, ctx);
+        // palm's own API, for what no app's API covers (vouches).
+        if (isPalmApiPath(url.pathname)) return handlePalmApi(request, ctx);
         // PeerTube's API shares /api/v1 with Mastodon's without overlapping
         // (its sections, and accounts by name rather than number).
         if (isPeerTubePath(url.pathname) || isPeerTubeLink(url.pathname)) return handlePeerTube(request, ctx);
