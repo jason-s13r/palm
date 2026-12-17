@@ -370,7 +370,17 @@ export function bytes(n: number): string {
 // --- helpers ----------------------------------------------------------------------
 
 /** A Lemmy person or community as an acct: "name" here, "name@host" elsewhere. */
-export const acctOf = (x: { name: string; actor_id: string; local: boolean }) => (x.local ? x.name : `${x.name}@${new URL(x.actor_id).host}`);
+/** An address's host, or the text itself when it isn't one: never throws, since other servers send all sorts. */
+export function hostOf(url: string | null | undefined): string {
+  if (!url) return "";
+  try {
+    return new URL(url).host;
+  } catch {
+    return url.replace(/^[a-z]+:\/\//i, "").split("/")[0] ?? "";
+  }
+}
+
+export const acctOf = (x: { name: string; actor_id: string; local: boolean }) => (x.local ? x.name : `${x.name}@${hostOf(x.actor_id)}`);
 
 /** Where a Mastodon status opens in the app. */
 export const statusHref = (s: MStatus) => `/@${s.account.acct}/${s.id}`;

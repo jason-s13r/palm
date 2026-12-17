@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { acctOf, ago, count, lemmy, type LPostView } from "../lib/api.ts";
+  import { acctOf, ago, count, hostOf, lemmy, type LPostView } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { lightbox } from "../lib/lightbox.svelte.ts";
   import { localPost, resolveHref } from "../lib/remote.ts";
@@ -31,7 +31,7 @@
     if (found) local = found;
     return !!found;
   }
-  const host = $derived(p.url ? new URL(p.url).host : null);
+  const host = $derived(p.url ? hostOf(p.url) : null);
   // An image post shows its picture like a photo; a link shows a preview.
   const isImage = $derived(!!p.url && /\.(jpe?g|png|gif|webp|avif)(\?|$)/i.test(p.url));
   const excerpt = $derived(p.body ? textOf(markdown(p.body).replace(/<\/(p|li|h4|pre|blockquote)>/g, " </$1>")).replace(/\s+/g, " ").slice(0, 280) : "");

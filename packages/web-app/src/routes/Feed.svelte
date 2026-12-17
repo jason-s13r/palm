@@ -235,13 +235,19 @@
   };
 
   /** Reads the next page from the sources holding the feed back. */
-  async function round() {
+  async function round(mine: number) {
     const mark = watermark();
     const behind = sources.filter((s) => s.active() && !s.done && s.floor === mark);
     await Promise.all(
       behind.map(async (source) => {
         try {
-          const { items: page, oldest } = await source.page();
+          // A service that hangs is left out rather than holding the feed back.
+          const { items: page, oldest } = await Promise.race([
+            source.page(),
+            new Promise<never>((_, reject) => setTimeout(() => reject(new Error("A service took too long to answer.")), 15000)),
+          ]);
+          // A load replaced while this page was on its way keeps out of the new one.
+          if (mine !== generation) return;
           if (oldest === null) source.done = true;
           else source.floor = Math.min(source.floor, oldest);
           pending.push(...page);
@@ -270,8 +276,13 @@
     return fresh.length;
   }
 
+  /** Each reset starts a new load; an older one still running stops touching the feed. */
+  let generation = 0;
+
   async function more(reset = false) {
-    if (loading) return;
+    if (loading && !reset) return;
+    const mine = reset ? ++generation : generation;
+    const stale = () => mine !== generation;
     loading = true;
     if (reset) {
       items = [];
@@ -283,6 +294,7 @@
       reading = [];
       if (only) {
         const srv = await lookupServer(only).catch(() => null);
+        if (stale()) return;
         reading = srv ? [srv] : [];
         sources = srv ? remoteSources(srv) : [];
         if (!srv?.apis.length) error = !srv || srv.checked === false ? `palm couldn't reach ${only} just now; try again shortly.` : `palm can't read ${only}'s posts: it doesn't answer a Mastodon, Lemmy or PeerTube API.`;
@@ -292,6 +304,7 @@
         sources = [statusSource(), communitySource(), videoSource()];
         if (scope === "servers" || scope === "seen") {
           const list = await serverList(scope === "servers" ? "following" : "seen").catch(() => [] as Server[]);
+          if (stale()) return;
           reading = list.filter((srv) => srv.apis.length);
           for (const srv of reading) for (const src of remoteSources(srv)) sources.push(Object.assign(src, { remote: true }));
         }
@@ -303,13 +316,16 @@
       const from = windowStart(sort);
       let added = 0;
       for (let rounds = 0; rounds < 12 && added < want; rounds++) {
-        await round();
+        await round(mine);
+        if (stale()) return;
         added += place();
         if (watermark() < from || watermark() === -Infinity) break;
       }
       done = watermark() === -Infinity || watermark() < from;
+    } catch (e) {
+      if (!stale()) error = e instanceof Error ? e.message : String(e);
     } finally {
-      loading = false;
+      if (!stale()) loading = false;
     }
   }
 
@@ -357,12 +373,14 @@
     </select>
     <Icon name="chevron" size={14} />
   </label>
-  {#each KINDS as k (k)}
-    <button class="chip" aria-pressed={kinds.includes(k)} onclick={() => prefs.toggleKind(k)} ondblclick={() => prefs.onlyKind(k)}>{LABELS[k]}</button>
-  {/each}
-  {#if kinds.includes("posts") || kinds.includes("photos")}
-    <button class="chip" aria-pressed={prefs.replies} onclick={() => prefs.setReplies(!prefs.replies)}>Replies</button>
-  {/if}
+  <div class="chips-row">
+    {#each KINDS as k (k)}
+      <button class="chip" aria-pressed={kinds.includes(k)} onclick={() => prefs.toggleKind(k)} ondblclick={() => prefs.onlyKind(k)}>{LABELS[k]}</button>
+    {/each}
+    {#if kinds.includes("posts") || kinds.includes("photos")}
+      <button class="chip" aria-pressed={prefs.replies} onclick={() => prefs.setReplies(!prefs.replies)}>Replies</button>
+    {/if}
+  </div>
 </div>
 
 {/if}
@@ -380,7 +398,10 @@
   </div>
 {/if}
 
+{#snippet broken()}<div class="card broken meta">This post couldn't be shown.</div>{/snippet}
+
 {#each items as item (item.key)}
+  <svelte:boundary failed={broken}>
   {#if item.type === "status"}
     <StatusCard status={item.s} origin={item.origin} />
   {:else if item.type === "community"}
@@ -388,6 +409,7 @@
   {:else}
     <VideoCard video={item.video} origin={item.origin} />
   {/if}
+  </svelte:boundary>
 {/each}
 
 {#if error}<div class="error">{error}</div>{/if}
@@ -410,7 +432,12 @@
 {/if}
 
 <style>
-  .filters { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+  /* The two menus on one line, the kind chips on the next. */
+  .filters { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 2px; }
+  .filters .scope { flex: 1 1 140px; }
+  .filters .scope select { width: 100%; }
+  .filters .chips-row { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; flex-basis: 100%; }
+  .broken { padding: 10px var(--pad); }
   .filters .chip { flex-shrink: 0; }
   /* A kind that's on is tinted; one that's off is just an outline. */
   .filters .chip { border: 1px solid transparent; }

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { ago, count, lemmy, mastodon, statusHref, type LPostView, type MStatus } from "../lib/api.ts";
+  import { ago, count, hostOf, lemmy, mastodon, statusHref, type LPostView, type MStatus } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { lightbox } from "../lib/lightbox.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
@@ -138,7 +138,7 @@
   {#if s.card && !images.length && !videos.length}
     <a class="link-card" href={s.card.url} target="_blank" rel="noopener">
       {#if s.card.image}<img src={s.card.image} alt="" loading="lazy" />{/if}
-      <span><strong>{s.card.title}</strong><span class="meta">{s.card.provider_name || new URL(s.card.url).host}</span></span>
+      <span><strong>{s.card.title}</strong><span class="meta">{s.card.provider_name || hostOf(s.card.url)}</span></span>
     </a>
   {/if}
 
