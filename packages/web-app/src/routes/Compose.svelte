@@ -91,6 +91,54 @@
     originals = o;
   }
 
+  /**
+   * PeerTube's resumable upload, as its app sends big videos: announce it,
+   * then send 8 MiB pieces with a Content-Range until palm has them all. A
+   * piece that fails is retried from where palm says it got to.
+   */
+  async function uploadResumable(file: File, meta: Record<string, string>): Promise<{ video: { id: number } }> {
+    const token = auth.current!.token;
+    const start = await fetch("/api/v1/videos/upload-resumable", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        "x-upload-content-length": String(file.size),
+        "x-upload-content-type": file.type || "video/mp4",
+      },
+      body: JSON.stringify({ ...meta, filename: file.name }),
+    });
+    if (start.status !== 201) throw new Error(((await start.json().catch(() => ({}))) as { error?: string }).error ?? `Upload refused (${start.status})`);
+    const url = new URL(start.headers.get("location") ?? "", location.href).toString();
+    const PIECE = 8 * 1024 * 1024;
+    let offset = 0;
+    let failures = 0;
+    while (true) {
+      const end = Math.min(offset + PIECE, file.size);
+      let res: Response;
+      try {
+        res = await fetch(url, {
+          method: "PUT",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/octet-stream", "content-range": `bytes ${offset}-${end - 1}/${file.size}` },
+          body: file.slice(offset, end),
+        });
+      } catch (err) {
+        // A dropped connection: ask palm how far it got, and go on from there.
+        if (++failures > 5) throw err instanceof Error ? err : new Error(String(err));
+        await new Promise((r) => setTimeout(r, 1000 * failures));
+        res = await fetch(url, { method: "PUT", headers: { authorization: `Bearer ${token}`, "content-range": `bytes */${file.size}` } }).catch(() => new Response(null, { status: 599 }));
+        if (res.status !== 308) continue;
+      }
+      if (res.ok) return (await res.json()) as { video: { id: number } };
+      if (res.status !== 308) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `Upload failed (${res.status})`);
+      // 308: palm's Range says what it has.
+      const have = /bytes=0-(\d+)/.exec(res.headers.get("range") ?? "");
+      offset = have ? Number(have[1]) + 1 : 0;
+      progress = offset / file.size;
+      failures = 0;
+    }
+  }
+
   async function submit(e: SubmitEvent) {
     e.preventDefault();
     if (!auth.current) return beginSignIn();
@@ -105,13 +153,16 @@
       } else if (kind === "video") {
         const file = files[0];
         if (!file || !title.trim()) throw new Error("A video needs a file and a title.");
-        if (file.size > SINGLE_UPLOAD_MAX) throw new Error("Videos over 95 MB upload from the PeerTube app for now.");
-        const form = new FormData();
-        form.set("videofile", file);
-        form.set("name", title.trim());
-        if (text.trim()) form.set("description", text.trim());
-        form.set("privacy", visibility === "unlisted" ? "2" : "1");
-        const { video } = await uploadVideo(form);
+        const meta = { name: title.trim(), privacy: visibility === "unlisted" ? "2" : "1", ...(text.trim() ? { description: text.trim() } : {}) };
+        let video: { id: number };
+        // Over a request's limit, it goes in pieces, as the PeerTube app sends big videos.
+        if (file.size > SINGLE_UPLOAD_MAX) video = (await uploadResumable(file, meta)).video;
+        else {
+          const form = new FormData();
+          form.set("videofile", file);
+          for (const [k, v] of Object.entries(meta)) form.set(k, v);
+          video = (await uploadVideo(form)).video;
+        }
         // The cut runs after upload: the whole file goes up, the runner trims it.
         const cutsEnd = cutEnd > 0 && cutEnd < cutLength;
         if (trim && studio && (cutStart > 0 || cutsEnd)) {
