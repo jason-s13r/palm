@@ -79,6 +79,10 @@ import {
   type Page,
   type Post,
   type Visibility,
+  videosByPostIds,
+  largestStill,
+  playableUrl,
+  type Video,
 } from "@palm/db";
 import { Hono, type Context } from "hono";
 import { clientOf } from "./client.ts";
@@ -193,6 +197,38 @@ export function sizeMeta(width: number | null | undefined, height: number | null
   if (!width || !height) return {};
   const size = { width, height, size: `${width}x${height}`, aspect: width / height };
   return { original: size, small: size };
+}
+
+/** A video's biggest still, through palm's media cache when it's another server's. */
+function videoStill(ctx: RequestContext, video: Video): string | null {
+  const still = largestStill(video);
+  if (!still) return null;
+  return still.startsWith(`https://${ctx.domain.domain}/`) ? still : urls.proxy(ctx.domain.domain, still);
+}
+
+/**
+ * A PeerTube upload as Mastodon's video attachment, so Mastodon and Pixelfed
+ * apps show it as a video with its thumbnail, not a link card.
+ */
+function videoAttachment(ctx: RequestContext, post: Post, video: Video) {
+  const url = playableUrl(video);
+  if (!url) return null;
+  const top = video.files[0];
+  const width = top?.width ?? (top && video.aspectRatio ? Math.round(top.height * video.aspectRatio) : null);
+  const height = top?.height ?? null;
+  const size = sizeMeta(width, height) as { original?: Record<string, unknown>; small?: Record<string, unknown> };
+  return {
+    id: String(post.id),
+    type: "video" as const,
+    url: url.startsWith(`https://${ctx.domain.domain}/`) ? url : urls.proxy(ctx.domain.domain, url),
+    preview_url: videoStill(ctx, video),
+    remote_url: post.apId ? url : null,
+    preview_remote_url: null,
+    text_url: null,
+    meta: size.original ? { ...size, original: { ...size.original, duration: video.duration } } : { original: { duration: video.duration } },
+    description: post.title,
+    blurhash: null,
+  };
 }
 
 /** A remote post's attachment, through palm's media cache. */
@@ -316,7 +352,7 @@ async function renderStatuses(ctx: RequestContext, posts: Post[], viewer: Accoun
   const links = new Map(posts.map((p) => [p.id, previewLink(p)]));
   const authorIds = [...new Set(posts.map((p) => p.accountId))];
   // Everything that depends only on the posts, in one round.
-  const [media, mentioned, counts, parents, tags, pins, polls, choices, cards, followed, quotedPosts] = await Promise.all([
+  const [media, mentioned, counts, parents, tags, pins, polls, choices, cards, followed, quotedPosts, videos] = await Promise.all([
     mediaForPosts(db, ids),
     mentionedIds(db, ids),
     interactions(db, ids, viewer?.id ?? null),
@@ -328,6 +364,7 @@ async function renderStatuses(ctx: RequestContext, posts: Post[], viewer: Accoun
     cardsFor(db, [...links.values()].filter((l): l is string => l !== null)),
     followedAmong(db, viewer, authorIds),
     nested ? Promise.resolve(new Map<string, Post>()) : quotedPostsFor(ctx, posts),
+    videosByPostIds(db, ids),
   ]);
   const people = await accountsByIds(db, [
     ...authorIds,
@@ -351,10 +388,21 @@ async function renderStatuses(ctx: RequestContext, posts: Post[], viewer: Accoun
     const parent = post.parentId ? parents.get(post.parentId) : undefined;
     const n = counts.get(post.id);
     const uri = postUriOf(post, author, ctx);
-    const attachments = [
-      ...(media.get(post.id) ?? []).map((m) => mediaAttachment(ctx, m, author.domain)),
+    const video = videos.get(post.id);
+    const still = video ? videoStill(ctx, video) : null;
+    const attachments: (Record<string, unknown> & { type: string; preview_url: string | null })[] = [
+      // A video attachment's still, when a runner or Stream made one.
+      ...(media.get(post.id) ?? []).map((m) => {
+        const view = mediaAttachment(ctx, m, author.domain);
+        return view.type === "video" && !view.preview_url && still ? { ...view, preview_url: still } : view;
+      }),
       ...post.attachments.map((a, i) => remoteAttachment(ctx, post.id, i, a)),
     ];
+    // A PeerTube upload (palm's or another server's) has no attachment of its own: its video is one.
+    if (video && !attachments.length) {
+      const view = videoAttachment(ctx, post, video);
+      if (view) attachments.push(view);
+    }
     return [
       {
         id: String(post.id),

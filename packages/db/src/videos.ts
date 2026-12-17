@@ -676,3 +676,14 @@ export async function localVideoFigures(db: D1Database): Promise<{ views: number
     admins: one<{ n: number }>(a!).n ?? 0,
   };
 }
+
+/** The file apps play: an MP4 up to 1080p (the largest that fits), else the HLS playlist. */
+export function playableUrl(video: Video): string | null {
+  const mp4 = video.files.filter((f) => f.mediaType === "video/mp4" && !f.playlistUrl && f.height <= 1080).sort((a, b) => b.height - a.height)[0];
+  return mp4?.url ?? video.files[0]?.url ?? video.hls?.url ?? null;
+}
+
+/** A video's biggest still, as stored (another server's address for remote videos). */
+export function largestStill(video: Video): string | null {
+  return [...video.thumbnails].sort((a, b) => (b.width ?? 0) - (a.width ?? 0))[0]?.url ?? null;
+}

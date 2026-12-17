@@ -52,6 +52,9 @@ import {
   setPostMarks,
   isCommunityBanned,
   moderatorIds,
+  videosByPostIds,
+  largestStill,
+  playableUrl,
 } from "@palm/db";
 import { Hono, type Context } from "hono";
 import type {
@@ -238,12 +241,14 @@ export async function postViews(c: C, posts: ThreadPost[]) {
   const viewer = c.get("auth")?.account ?? null;
   const media = await pictureMedia(c, posts);
   const shown = posts.map((p) => asLemmyPost(p, c.env.domain.domain, media.get(p.id)));
-  const [ctxOf, hidden, cards, marks] = await Promise.all([
+  const [ctxOf, hidden, cards, marks, videos] = await Promise.all([
     contextFor(c, posts),
     hiddenFor(c.env.bindings.DB, viewer?.id),
     cardsFor(c.env.bindings.DB, shown.flatMap((p) => (p.linkUrl ? [p.linkUrl] : []))),
     postMarks(c.env.bindings.DB, viewer?.id, posts.map((p) => p.id)),
+    videosByPostIds(c.env.bindings.DB, posts.map((p) => p.id)),
   ]);
+  const viaCache = (url: string) => (url.startsWith(`https://${c.env.domain.domain}/`) ? url : urls.proxy(c.env.domain.domain, url));
   return shown.flatMap((p) => {
     const t = ctxOf(p);
     // Blocked people, communities and instances drop out; your own posts stay.
@@ -257,6 +262,16 @@ export async function postViews(c: C, posts: ThreadPost[]) {
       if (card.title) view.post.embed_title = card.title;
       if (card.description) view.post.embed_description = card.description;
       if (card.image && !view.post.thumbnail_url) view.post.thumbnail_url = urls.proxy(c.env.domain.domain, card.image);
+    }
+    // A video (a PeerTube upload, or one posted from another app): its still
+    // as the thumbnail and its file to play, as Lemmy gives a video link.
+    const video = videos.get(p.id);
+    if (video) {
+      const still = largestStill(video);
+      const file = playableUrl(video);
+      if (still) view.post.thumbnail_url = viaCache(still);
+      if (file) view.post.embed_video_url = viaCache(file);
+      if (!view.post.embed_title && view.post.name) view.post.embed_title = view.post.name;
     }
     return [view];
   });

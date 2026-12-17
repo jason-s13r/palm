@@ -482,6 +482,31 @@ describe("PeerTube: hosting", () => {
     expect(rendition).toContain('#EXT-X-MAP:URI="https://palm.test/pictrs/image/');
   });
 
+  it("shows a PeerTube upload as a video to Mastodon, Pixelfed and Lemmy apps", async () => {
+    const id = await createAccount("pt_everywhere", "pw-long-enough");
+    await giveKeys(id);
+    const { auth } = await signIn("pt_everywhere", "pw-long-enough");
+    const form = new FormData();
+    form.set("name", "A train");
+    form.set("videofile", new File([mp4File(1000)], "clip.mp4", { type: "video/mp4" }));
+    const { video } = await (await worker.fetch(`${SITE}/api/v1/videos/upload`, { method: "POST", headers: auth, body: form })).json<{ video: { id: number } }>();
+    await db.prepare("UPDATE videos SET thumbnails = ? WHERE post_id = ?").bind(JSON.stringify([{ url: "https://palm.test/pictrs/image/still.jpg", width: 640, height: 360 }]), video.id).run();
+
+    const token = await mastodonToken(id);
+    const status = await (await worker.fetch(`${MASTODON}/api/v1/statuses/${video.id}`, { headers: { authorization: `Bearer ${token}` } })).json<{
+      media_attachments: { type: string; url: string; preview_url: string | null; meta: { original?: { duration?: number } } }[];
+      card: unknown;
+    }>();
+    expect(status.media_attachments).toHaveLength(1);
+    expect(status.media_attachments[0]!.type).toBe("video");
+    expect(status.media_attachments[0]!.preview_url).toBe("https://palm.test/pictrs/image/still.jpg");
+    expect(status.card).toBeNull();
+
+    const lemmy = await (await worker.fetch(`${SITE}/api/v3/post?id=${video.id}`, { headers: { authorization: `Bearer ${token}` } })).json<{ post_view: { post: { thumbnail_url?: string; embed_video_url?: string } } }>();
+    expect(lemmy.post_view.post.thumbnail_url).toBe("https://palm.test/pictrs/image/still.jpg");
+    expect(lemmy.post_view.post.embed_video_url).toMatch(/^https:\/\/palm\.test\//);
+  });
+
   it("gives PeerTube's About page this server's figures", async () => {
     const stats = await (await worker.fetch(`${SITE}/api/v1/server/stats`)).json<Record<string, number>>();
     for (const key of ["totalLocalVideoViews", "totalLocalVideoComments", "totalLocalVideoFilesSize", "totalModerators", "totalLocalVideoChannels"]) {

@@ -10,6 +10,8 @@ import {
   listThreadPosts,
   mediaForPosts,
   vouchesOf,
+  largestStill,
+  videosByPostIds,
   postByIdAny,
   statusRootOf,
   type Account,
@@ -374,16 +376,23 @@ async function postPage(c: C, id: number): Promise<Response> {
   }
   const parent = post.parentId !== null && post.parentId !== root?.id ? await postByIdAny(db, post.parentId) : null;
 
-  const [authors, media, community, votes] = await Promise.all([
+  const [authors, media, community, votes, videos] = await Promise.all([
     accountsByIds(db, [post.accountId, ...comments.map((x) => x.accountId), ...(root ? [root.accountId] : []), ...(parent ? [parent.accountId] : [])]),
     mediaForPosts(db, [post.id, ...comments.map((x) => x.id)]),
     post.communityId !== null ? communityById(db, post.communityId) : Promise.resolve(null),
     score(db, post.id),
+    videosByPostIds(db, [post.id]),
   ]);
+  // A video's still is its picture, for link previews.
+  const still = (() => {
+    const video = videos.get(post.id);
+    const url = video ? largestStill(video) : null;
+    return url ? (url.startsWith("http") ? url : `${origin(c)}${url}`) : null;
+  })();
   const author = authors.get(post.accountId);
   if (!author || author.banned) return notFound(site(c), here(c));
   const attachments = attachmentsOf(c, post, media);
-  const picture = attachments.find((a) => isImage(a.type, a.url))?.url ?? (post.linkUrl && isImage(null, post.linkUrl) ? post.linkUrl : null);
+  const picture = still ?? attachments.find((a) => isImage(a.type, a.url))?.url ?? (post.linkUrl && isImage(null, post.linkUrl) ? post.linkUrl : null);
   const text = excerpt(post.contentHtml);
   const title = post.title ?? (post.rootId !== null && root?.title ? `Comment on “${root.title}”` : `${nameOf(author)}: ${excerpt(post.contentHtml, 80) || "a post"}`);
   const remote = post.apId !== null;
