@@ -26,6 +26,7 @@ import {
   setPasswordHash,
   revokeSession,
   sessionAccount,
+  tokenGrant,
   siteCounts,
   subscriptions,
   threadCounts,
@@ -90,12 +91,26 @@ function tokenOf(c: C, body?: Record<string, unknown>): string | null {
 async function authenticate(c: C, token: string | null): Promise<Auth | null> {
   if (!token) return null;
   const db = c.env.bindings.DB;
+  // A palm OAuth token (palm's web app, or any Mastodon or PeerTube sign-in)
+  // works here too, so one sign-in reaches all three APIs. It isn't a JWT, so
+  // it's told apart by shape before any signature check.
+  if (token.split(".").length !== 3) return oauthAuth(c, token);
   const claims = await verifyJwt(token, await instanceSecret(db, "lemmy-jwt"));
   if (!claims) return null;
   const accountId = await sessionAccount(db, claims.sid);
   if (accountId === null || String(accountId) !== claims.sub) return null;
   const account = await accountById(db, accountId);
   return account && account.domain === c.env.domain.domain && !account.banned ? { account, sessionId: claims.sid } : null;
+}
+
+/** The account behind a palm OAuth token; refresh tokens and app-only tokens don't count. */
+async function oauthAuth(c: C, token: string): Promise<Auth | null> {
+  const db = c.env.bindings.DB;
+  const grant = await tokenGrant(db, token);
+  if (!grant || grant.accountId === null || grant.scopes === "peertube-refresh") return null;
+  const account = await accountById(db, grant.accountId);
+  // No Lemmy session: logging out from a Lemmy endpoint leaves the token alone.
+  return account && account.domain === c.env.domain.domain && account.apId === null && !account.banned ? { account, sessionId: "" } : null;
 }
 
 const app = new Hono<Env>();
@@ -285,7 +300,7 @@ app.put("/api/v3/site", async (c) => {
 
 app.post("/api/v3/user/logout", async (c) => {
   const auth = c.get("auth");
-  if (auth) await revokeSession(c.env.bindings.DB, auth.sessionId);
+  if (auth?.sessionId) await revokeSession(c.env.bindings.DB, auth.sessionId);
   return c.json({ success: true } satisfies SuccessResponse);
 });
 
