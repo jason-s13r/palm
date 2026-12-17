@@ -1,5 +1,28 @@
 # Changelog
 
+## db@0.13.0 (2026-12-17)
+
+### Features
+
+- PeerTube uploads show as videos everywhere: an attachment with its still for Mastodon and Pixelfed apps, a thumbnail and video file for Lemmy apps, the still on its share page
+
+- PeerTube's server figures from palm's own videos, and JoinPeerTube's index through palm's read-only fetch
+
+- PeerTube's studio cuts, done by the remote runner, with renditions made again from the cut
+
+- palm's API lists the servers behind someone's follows or the busiest palm has seen, and reads their public timelines for browsers
+
+- hops along human.json vouches, following other sites' files
+
+- each person's human.json, with vouches kept through palm's own API
+
+### Fixes
+
+- the comments you voted on, for Lemmy apps' Upvoted and Downvoted lists
+
+- PeerTube's hot and trending sorts weigh a video's age
+
+
 ## db@0.12.0 (2026-12-15)
 
 ### Features

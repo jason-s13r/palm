@@ -1,5 +1,61 @@
 # Changelog
 
+## worker@0.19.0 (2026-12-17)
+
+### Features
+
+- PeerTube uploads show as videos everywhere: an attachment with its still for Mastodon and Pixelfed apps, a thumbnail and video file for Lemmy apps, the still on its share page
+
+- an admin page for reports, bans and blocked servers
+
+- lists, blocked and muted, your votes and hidden posts, comments on profiles, trending and random communities, and plainer names for how far a feed reaches
+
+- your videos and storage, trimming videos with the studio, a PeerTube server directory, and any server's figures
+
+- PeerTube's server figures from palm's own videos, and JoinPeerTube's index through palm's read-only fetch
+
+- PeerTube's studio cuts, done by the remote runner, with renditions made again from the cut
+
+- filters and cropping for photos before posting, baked into the picture
+
+- feeds reaching the servers you follow and the servers palm has seen, browsing any server, and posts from them fetched in before acting
+
+- palm's API lists the servers behind someone's follows or the busiest palm has seen, and reads their public timelines for browsers
+
+- photo grid, sensitive pictures and ALT labels, reordering photos, a communities page, followers and following, video sorts
+
+- one feed order across kinds with sort options; human badges by hops
+
+- hops along human.json vouches, following other sites' files
+
+- vouch as human from profiles and settings; taps open what was tapped
+
+- each person's human.json, with vouches kept through palm's own API
+
+### Fixes
+
+- video posts look like videos, and an upload shows once in a feed
+
+- a post and a boost of it in the same feed no longer stop the feed loading
+
+- a feed that changes mid-load starts over, one card that can't show doesn't stop the rest, and the kind chips get a line of their own
+
+- Mastodon's account search, for mention autocomplete and adding people to lists
+
+- the comments you voted on, for Lemmy apps' Upvoted and Downvoted lists
+
+- PeerTube's hot and trending sorts weigh a video's age
+
+- your own post and comment counts in the site's my_user, for Voyager's profile
+
+### Dependencies
+
+- db: 0.12.0 -> 0.13.0
+- adapter-lemmy: 0.9.0 -> 0.10.0
+- adapter-mastodon: 0.12.0 -> 0.13.0
+- web: 0.5.0 -> 0.6.0
+
+
 ## worker@0.18.0 (2026-12-17)
 
 ### Features

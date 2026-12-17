@@ -1,5 +1,20 @@
 # Changelog
 
+## adapter-mastodon@0.13.0 (2026-12-17)
+
+### Features
+
+- PeerTube uploads show as videos everywhere: an attachment with its still for Mastodon and Pixelfed apps, a thumbnail and video file for Lemmy apps, the still on its share page
+
+### Fixes
+
+- Mastodon's account search, for mention autocomplete and adding people to lists
+
+### Dependencies
+
+- db: 0.12.0 -> 0.13.0
+
+
 ## adapter-mastodon@0.12.0 (2026-12-15)
 
 ### Features

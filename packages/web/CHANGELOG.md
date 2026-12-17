@@ -1,5 +1,24 @@
 # Changelog
 
+## web@0.6.0 (2026-12-17)
+
+### Features
+
+- PeerTube uploads show as videos everywhere: an attachment with its still for Mastodon and Pixelfed apps, a thumbnail and video file for Lemmy apps, the still on its share page
+
+- PeerTube's server figures from palm's own videos, and JoinPeerTube's index through palm's read-only fetch
+
+- palm's API lists the servers behind someone's follows or the busiest palm has seen, and reads their public timelines for browsers
+
+- hops along human.json vouches, following other sites' files
+
+- each person's human.json, with vouches kept through palm's own API
+
+### Dependencies
+
+- db: 0.12.0 -> 0.13.0
+
+
 ## web@0.5.0 (2026-11-21)
 
 ### Features

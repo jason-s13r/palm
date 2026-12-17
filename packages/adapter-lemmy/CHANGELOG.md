@@ -1,5 +1,22 @@
 # Changelog
 
+## adapter-lemmy@0.10.0 (2026-12-17)
+
+### Features
+
+- PeerTube uploads show as videos everywhere: an attachment with its still for Mastodon and Pixelfed apps, a thumbnail and video file for Lemmy apps, the still on its share page
+
+### Fixes
+
+- the comments you voted on, for Lemmy apps' Upvoted and Downvoted lists
+
+- your own post and comment counts in the site's my_user, for Voyager's profile
+
+### Dependencies
+
+- db: 0.12.0 -> 0.13.0
+
+
 ## adapter-lemmy@0.9.0 (2026-12-17)
 
 ### Features

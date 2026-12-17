@@ -1,5 +1,14 @@
 # Changelog
 
+## adapter-peertube@0.5.0 (2026-12-17)
+
+### Features
+
+- PeerTube's server figures from palm's own videos, and JoinPeerTube's index through palm's read-only fetch
+
+- PeerTube's studio cuts, done by the remote runner, with renditions made again from the cut
+
+
 ## adapter-peertube@0.4.1 (2026-11-27)
 
 ### Fixes
