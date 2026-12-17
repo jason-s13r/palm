@@ -2,6 +2,7 @@
   import { acctOf, lemmy, mastodon, type LCommunityView } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
+  import PhotoEditor from "../components/PhotoEditor.svelte";
 
   type Kind = "note" | "photo" | "community" | "video";
   let kind = $state<Kind>("note");
@@ -12,6 +13,9 @@
   let files = $state<File[]>([]);
   let alt = $state<string[]>([]);
   let sensitive = $state(false);
+  /** The photo open in the editor; edits start from the picture as picked. */
+  let editing = $state<number | null>(null);
+  let originals = $state<File[]>([]);
   let title = $state("");
   let link = $state("");
   let communityId = $state<number | null>(null);
@@ -40,6 +44,7 @@
     const picked = Array.from(input.files ?? []);
     if (kind === "video") files = picked.slice(0, 1);
     else files = [...files, ...picked].slice(0, 4);
+    originals = files.map((f, i) => originals[i] ?? f);
     alt = files.map((_, i) => alt[i] ?? "");
     input.value = "";
   }
@@ -63,10 +68,13 @@
     if (j < 0 || j >= files.length) return;
     const f = [...files];
     const a = [...alt];
+    const o = [...originals];
     [f[i], f[j]] = [f[j]!, f[i]!];
     [a[i], a[j]] = [a[j] ?? "", a[i] ?? ""];
+    [o[i], o[j]] = [o[j]!, o[i]!];
     files = f;
     alt = a;
+    originals = o;
   }
 
   async function submit(e: SubmitEvent) {
@@ -115,13 +123,24 @@
 
 <svelte:head><title>New post</title></svelte:head>
 
+{#if editing !== null && originals[editing]}
+  <PhotoEditor
+    file={originals[editing]!}
+    onapply={(edited) => {
+      files = files.map((f, j) => (j === editing ? edited : f));
+      editing = null;
+    }}
+    oncancel={() => (editing = null)}
+  />
+{/if}
+
 {#if !auth.current}
   <div class="card pad"><p>Sign in to post.</p><button class="btn primary" onclick={() => beginSignIn()}>Sign in</button></div>
 {:else}
   <form class="card pad compose" onsubmit={submit}>
     <div class="seg" role="group" aria-label="Kind of post">
       {#each KINDS as [k, label] (k)}
-        <button type="button" aria-pressed={kind === k} onclick={() => ((kind = k), (files = []))}>{label}</button>
+        <button type="button" aria-pressed={kind === k} onclick={() => ((kind = k), (files = []), (originals = []), (alt = []))}>{label}</button>
       {/each}
     </div>
 
@@ -151,13 +170,14 @@
           <div class="file">
             {#if f.type.startsWith("image/")}<img src={previews[i]} alt="" />{:else}<span class="meta">{f.name} · {(f.size / 1048576).toFixed(1)} MB</span>{/if}
             {#if kind === "photo"}<input aria-label="Description of photo {i + 1}" placeholder="Describe it for people who can't see it" bind:value={alt[i]} />{/if}
+            {#if kind === "photo" && f.type.startsWith("image/")}<button type="button" class="btn quiet" onclick={() => (editing = i)}>Edit</button>{/if}
             {#if kind === "photo" && files.length > 1}
               <span class="order">
                 <button type="button" class="btn quiet" aria-label="Move photo {i + 1} earlier" disabled={i === 0} onclick={() => move(i, -1)}>‹</button>
                 <button type="button" class="btn quiet" aria-label="Move photo {i + 1} later" disabled={i === files.length - 1} onclick={() => move(i, 1)}>›</button>
               </span>
             {/if}
-            <button type="button" class="btn quiet" onclick={() => ((files = files.filter((_, j) => j !== i)), (alt = alt.filter((_, j) => j !== i)))}>Remove</button>
+            <button type="button" class="btn quiet" onclick={() => ((files = files.filter((_, j) => j !== i)), (alt = alt.filter((_, j) => j !== i)), (originals = originals.filter((_, j) => j !== i)))}>Remove</button>
           </div>
         {/each}
         {#if kind === "video" ? !files.length : files.length < 4}
@@ -198,7 +218,7 @@
   .pad { padding: var(--pad) calc(var(--pad) + 4px); }
   .compose { display: flex; flex-direction: column; gap: 14px; }
   .files { display: flex; flex-direction: column; gap: 8px; }
-  .file { display: flex; gap: 8px; align-items: center; }
+  .file { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .file img { width: 64px; height: 64px; object-fit: cover; border-radius: var(--radius-sm); }
   .file input { flex: 1; min-height: 36px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0 8px; }
   .order { display: inline-flex; }
