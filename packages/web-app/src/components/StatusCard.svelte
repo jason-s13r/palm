@@ -164,7 +164,7 @@
     <a href="/@{s.account.acct}" class="who">
       <Avatar src={s.account.avatar} name={s.account.display_name || s.account.username} size={36} />
       <span class="names">
-        <strong>{s.account.display_name || s.account.username}<HumanBadge url={s.account.url} /></strong>
+        <strong>{s.account.display_name || s.account.username}<HumanBadge url={s.account.url} />{#each s.account.roles ?? [] as role (role.id)}<span class="role" class:admin={/admin|owner/i.test(role.name)}>{role.name.toLowerCase()}</span>{/each}</strong>
         <span class="meta">@{s.account.acct}</span>
       </span>
     </a>
@@ -313,4 +313,6 @@
   .pending .line { height: 14px; border-radius: 7px; background: var(--sunk); width: 70%; }
   .pending .line.wide { width: 90%; height: 18px; }
   .pending .line.short { width: 40%; }
+  .role { margin-left: 5px; font-size: 11px; font-weight: 600; font-family: var(--mono, monospace); color: var(--accent); }
+  .role.admin { color: var(--danger, #b3261e); }
 </style>

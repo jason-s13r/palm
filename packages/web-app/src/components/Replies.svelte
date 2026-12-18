@@ -83,7 +83,7 @@
     <div class="head meta">
       <button class="fold" aria-label={isFolded(s.id) ? "Expand thread" : "Collapse thread"} onclick={() => (folded[s.id] = !isFolded(s.id))}>[{isFolded(s.id) ? "+" : "−"}]</button>
       <Avatar src={s.account.avatar} name={s.account.display_name || s.account.username} size={20} />
-      <a class="who" href="/@{s.account.acct}">{s.account.display_name || s.account.username}</a><HumanBadge url={s.account.url} />
+      <a class="who" href="/@{s.account.acct}">{s.account.display_name || s.account.username}</a><HumanBadge url={s.account.url} />{#each s.account.roles ?? [] as role (role.id)}<span class="role" class:admin={/admin|owner/i.test(role.name)}>{role.name.toLowerCase()}</span>{/each}
       {#if s.account.id === opId}<span class="op">op</span>{/if}
       <span>@{s.account.acct} · {ago(s.created_at)}</span>{#if s.edited_at}<Edited id={s.id} at={s.edited_at} />{/if}
       {#if s.visibility !== "public" && VISIBILITY[s.visibility]}<span class="vis" title={VISIBILITY[s.visibility]!.label} role="img" aria-label={VISIBILITY[s.visibility]!.label}><Icon name={VISIBILITY[s.visibility]!.icon} size={12} /></span>{/if}
@@ -130,4 +130,6 @@
   .on { color: var(--accent) !important; }
   .children { margin-left: 4px; padding-left: 12px; border-left: 2px solid var(--line); }
   .vis { display: inline-flex; align-self: center; }
+  .role { margin-left: 5px; font-size: 11px; font-weight: 600; font-family: var(--mono, monospace); color: var(--accent); }
+  .role.admin { color: var(--danger, #b3261e); }
 </style>
