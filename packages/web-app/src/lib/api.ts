@@ -353,6 +353,8 @@ export const peertube = {
   unsubscribe: (handle: string) => call<void>("DELETE", `/api/v1/users/me/subscriptions/${encodeURIComponent(handle)}`),
   subscriptions: (start = 0, sort = "-publishedAt") => get<{ total: number; data: PTVideo[] }>("/api/v1/users/me/subscriptions/videos", { start, count: 20, sort }),
   video: (id: string | number) => get<PTVideo>(`/api/v1/videos/${id}`),
+  channel: (handle: string) => get<PTChannel & { videosCount?: number }>(`/api/v1/video-channels/${handle}`),
+  channelVideosPage: (handle: string, start = 0) => get<{ total: number; data: PTVideo[] }>(`/api/v1/video-channels/${handle}/videos`, { start, count: 24, sort: "-publishedAt" }),
   channelVideos: (handle: string) => get<{ total: number; data: PTVideo[] }>(`/api/v1/video-channels/${handle}/videos`, { count: 10, sort: "-publishedAt" }),
   rate: (id: number, rating: "like" | "dislike" | "none") => put<void>(`/api/v1/videos/${id}/rate`, { rating }),
   me: () => get<{ username: string; videoQuota: number; account: { name: string } }>("/api/v1/users/me"),

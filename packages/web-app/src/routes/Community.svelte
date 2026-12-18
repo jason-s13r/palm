@@ -1,10 +1,11 @@
 <script lang="ts">
+  import VideoCard from "../components/VideoCard.svelte";
   import Avatar from "../components/Avatar.svelte";
   import Editor from "../components/Editor.svelte";
   import { appendUnique } from "../lib/unique.ts";
   import { untrack } from "svelte";
   import CommunityPostCard from "../components/CommunityPostCard.svelte";
-  import { acctOf, count, lemmy, type LCommunityView, type LPerson, type LPostView } from "../lib/api.ts";
+  import { acctOf, count, lemmy, peertube, type LCommunityView, type LPerson, type LPostView, type PTChannel, type PTVideo } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { markdown } from "../lib/sanitize.ts";
   import { site } from "../lib/site.svelte.ts";
@@ -14,6 +15,28 @@
   let community = $state<LCommunityView | null>(null);
   let mods = $state<LPerson[]>([]);
   let posts = $state<LPostView[]>([]);
+  /** Set when this community is a PeerTube channel: its videos get a tab of their own. */
+  let channel = $state<(PTChannel & { videosCount?: number }) | null>(null);
+  let tab = $state<"videos" | "posts">("posts");
+  let videos = $state<PTVideo[]>([]);
+  let videosTotal = $state(0);
+  let videosLoading = $state(false);
+  async function loadVideos(reset = false) {
+    if (!community || videosLoading) return;
+    videosLoading = true;
+    try {
+      const r = await peertube.channelVideosPage(acctOf(community.community), reset ? 0 : videos.length);
+      videos = reset ? r.data : [...videos, ...r.data.filter((v) => !videos.some((x) => x.id === v.id))];
+      videosTotal = r.total;
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      videosLoading = false;
+    }
+  }
+  $effect(() => {
+    if (channel && tab === "videos") untrack(() => loadVideos(true));
+  });
   let sort = $state("Hot");
   let page = 1;
   let loading = $state(false);
@@ -25,12 +48,27 @@
   $effect(() => {
     const want = name;
     community = null;
+    channel = null;
+    tab = "posts";
+    videos = [];
     if (!auth.current && remote) return;
     error = "";
     lemmy.community(want).then(
       (x) => {
         community = x.community_view;
         mods = x.moderators.map((m) => m.moderator);
+        // A PeerTube channel is a community here too: palm's PeerTube API says whether this one has videos.
+        const c = x.community_view.community;
+        peertube.channel(acctOf(c)).then(
+          (ch) => {
+            if (want !== name) return;
+            if (c.actor_id.includes("/video-channels/") || (ch.videosCount ?? 0) > 0) {
+              channel = ch;
+              tab = "videos";
+            }
+          },
+          () => {},
+        );
       },
       (e: unknown) => (error = e instanceof Error ? e.message : String(e)),
     );
@@ -121,10 +159,11 @@
         <div class="names">
           <h1>{community.community.title || community.community.name}</h1>
           <div class="meta">!{acctOf(community.community)}</div>
+          {#if channel}<div class="kind">PeerTube channel{#if channel.ownerAccount}{" · by "}<a href="/@{channel.ownerAccount.host === location.host ? channel.ownerAccount.name : `${channel.ownerAccount.name}@${channel.ownerAccount.host}`}">{channel.ownerAccount.name}</a>{/if}</div>{/if}
         </div>
         {#if canEdit && !editing}<button class="btn quiet" onclick={startEdit}>Edit</button>{/if}
         <button class="btn {community.subscribed === 'Subscribed' ? 'quiet' : 'primary'}" onclick={join}>
-          {community.subscribed === "Subscribed" ? "Joined" : community.subscribed === "Pending" ? "Pending" : "Join"}
+          {community.subscribed === "Subscribed" ? (channel ? "Subscribed" : "Joined") : community.subscribed === "Pending" ? "Pending" : channel ? "Subscribe" : "Join"}
         </button>
       </div>
       {#if editing}
@@ -148,26 +187,45 @@
         </form>
       {:else if community.community.description}<div class="content desc">{@html markdown(community.community.description)}</div>{/if}
       <div class="meta stats">
-        <span>{count(community.counts.subscribers)} subscribers</span><span>{count(community.counts.posts)} posts</span>
+        <span>{count(channel ? Math.max(channel.followersCount, community.counts.subscribers) : community.counts.subscribers)} subscribers</span>{#if channel?.videosCount !== undefined}<span>{count(channel.videosCount)} videos</span>{/if}<span>{count(community.counts.posts)} posts</span>
         {#if mods.length}<span>mods: {#each mods as m, i (m.id)}{i ? ", " : ""}<a href="/@{acctOf(m)}">{m.name}</a>{/each}</span>{/if}
       </div>
     </div>
+    {#if channel}
+      <nav class="tabs" aria-label="Channel">
+        <button aria-pressed={tab === "videos"} onclick={() => (tab = "videos")}>Videos</button>
+        <button aria-pressed={tab === "posts"} onclick={() => (tab = "posts")}>Posts and comments</button>
+      </nav>
+    {/if}
   </section>
+  {#if tab === "videos"}
+    <div class="grid">{#each videos as v (v.id)}<VideoCard video={v} />{/each}</div>
+    {#if videosLoading}<div class="empty">Loading…</div>{:else if !videos.length}<div class="empty">No videos palm knows of yet.{#if !community.community.local} Older ones show once palm has heard of them.{/if}</div>{/if}
+    {#if videos.length < videosTotal && !videosLoading}<button class="btn quiet more" onclick={() => loadVideos()}>Load more</button>{/if}
+  {:else}
   <div class="chips">
     {#each [["Hot", "Hot"], ["New", "New"], ["TopWeek", "Top week"], ["Active", "Active"]] as const as [value, label] (value)}
       <button class="chip" aria-pressed={sort === value} onclick={() => (sort = value)}>{label}</button>
     {/each}
   </div>
+  {/if}
 {/if}
+{#if tab === "posts"}
 {#each posts as v (v.post.id)}<CommunityPostCard view={v} showCommunity={false} />{/each}
 {#if !loading && !posts.length && community}<div class="empty">No posts here yet.</div>{/if}
 {#if posts.length && !done}<button class="btn quiet more" disabled={loading} onclick={() => load()}>{loading ? "Loading…" : "Load more"}</button>{/if}
+{/if}
 
 <style>
   .pad { padding: var(--pad) calc(var(--pad) + 4px); }
   .band { height: 40px; background: var(--community) center / cover; }
   .band[style] { height: 110px; }
   .icon { flex-shrink: 0; }
+  .kind { margin-top: 4px; font-size: 13px; color: var(--ink-2); }
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); }
+  .tabs button { min-height: 44px; font-size: 14px; color: var(--muted); }
+  .tabs button[aria-pressed="true"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--gap); }
   .edit { margin-top: 12px; display: flex; flex-direction: column; gap: 12px; }
   .pics { display: grid; grid-template-columns: 1fr 2fr; gap: 12px; }
   .pic { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
