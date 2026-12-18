@@ -71,9 +71,38 @@ class Player {
   time = $state(0);
   showQueue = $state(false);
   current = $derived(this.queue[this.index] ?? null);
+  /**
+   * Where the current video plays in the page: the card it was started from.
+   * While that card is on screen the video plays there; scrolled away or
+   * left, it carries on in the floating player.
+   */
+  anchor = $state<HTMLElement | null>(null);
+  anchorFor = $state<number | null>(null);
+  /** The page it was started on, for "keep playing" being off. */
+  from = $state(location.pathname);
+  /** Set by the player: takes the video back out of a card that's going away. */
+  dock: (() => void) | null = null;
+
+  /** Plays a video in the card it was tapped in. */
+  playHere(video: Playable, spot: HTMLElement) {
+    this.play(video);
+    this.anchor = spot;
+    this.anchorFor = video.id;
+  }
+
+  /** A card that's going away gives its video back to the floating player first, so it keeps playing. */
+  release(spot: HTMLElement) {
+    if (this.anchor !== spot) return;
+    this.dock?.();
+    this.anchor = null;
+    this.anchorFor = null;
+  }
 
   /** Plays a video now, keeping the queue; it goes in after the current one if it isn't there yet. */
   play(video: Playable) {
+    this.anchor = null;
+    this.anchorFor = null;
+    this.from = location.pathname;
     const at = this.queue.findIndex((v) => v.id === video.id);
     if (at >= 0) {
       this.queue[at] = video;
@@ -180,4 +209,9 @@ export function lengthOf(url: string): Promise<number> {
     lengths.set(url, found);
   }
   return found;
+}
+
+/** On a card's video area: lets the player play there, and takes the video back out when the card goes. */
+export function videoSpot(node: HTMLElement) {
+  return { destroy: () => player.release(node) };
 }

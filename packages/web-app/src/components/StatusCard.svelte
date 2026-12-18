@@ -11,7 +11,7 @@
   import CommunityPostCard from "./CommunityPostCard.svelte";
   import HumanBadge from "./HumanBadge.svelte";
   import Icon from "./Icon.svelte";
-  import { fromAttachment, lengthOf, player } from "../lib/player.svelte.ts";
+  import { fromAttachment, lengthOf, player, videoSpot } from "../lib/player.svelte.ts";
   import { duration as clock } from "../lib/api.ts";
 
   /** origin: the other server this came from, read from its own public timeline. */
@@ -149,8 +149,8 @@
     {:else}
       <!-- Videos play in palm's player, so they keep going while you browse and can be queued. -->
       {@const item = { ...fromAttachment(m, s, href), duration: Math.round(lengthFor(m)) }}
-      <div class="media video">
-        <button class="still" aria-label="Play video{m.description ? `: ${m.description}` : ""}" onclick={() => player.play(item)}>
+      <div class="media video" use:videoSpot>
+        <button class="still" aria-label="Play video{m.description ? `: ${m.description}` : ""}" onclick={(e) => player.playHere(item, (e.currentTarget as HTMLElement).parentElement!)}>
           {#if m.preview_url}<img src={m.preview_url} alt={m.description ?? ""} loading="lazy" />{/if}
           <span class="play" aria-hidden="true"><Icon name="play" size={28} /></span>
           {#if lengthFor(m)}<span class="dur mono">{clock(lengthFor(m))}</span>{/if}

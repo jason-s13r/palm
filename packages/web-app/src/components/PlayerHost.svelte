@@ -72,9 +72,37 @@
     }
   });
 
-  // Leaving the video's page with "keep playing" off stops it.
+  // Inline: the video plays in the card it was tapped in while that card is
+  // mostly on screen, by moving this one <video> into it (moving an element
+  // within the page doesn't stop it playing). Otherwise it floats.
+  let frameEl = $state<HTMLDivElement>();
+  let sectionEl = $state<HTMLElement>();
+  let anchorSeen = $state(false);
   $effect(() => {
-    if (v && !full && !prefs.keepPlaying) player.close();
+    const spot = player.anchor;
+    anchorSeen = false;
+    if (!spot) return;
+    const io = new IntersectionObserver(([e]) => (anchorSeen = !!e && e.intersectionRatio >= 0.35), { threshold: [0, 0.35, 0.7, 1] });
+    io.observe(spot);
+    return () => io.disconnect();
+  });
+  const inline = $derived(!!v && !full && !!player.anchor && player.anchorFor === v.id && anchorSeen);
+  $effect(() => {
+    if (!frameEl || !sectionEl) return;
+    if (inline && player.anchor) {
+      if (frameEl.parentElement !== player.anchor) player.anchor.appendChild(frameEl);
+    } else if (frameEl.parentElement !== sectionEl) sectionEl.prepend(frameEl);
+  });
+  $effect(() => {
+    player.dock = () => {
+      if (frameEl && sectionEl && frameEl.parentElement !== sectionEl) sectionEl.prepend(frameEl);
+    };
+    return () => (player.dock = null);
+  });
+
+  // With "keep playing" off, leaving the page it was started on (other than for its own page) stops it.
+  $effect(() => {
+    if (v && !full && !prefs.keepPlaying && router.path !== player.from) player.close();
   });
 
   function poke() {
@@ -89,13 +117,13 @@
   const progress = $derived(total ? Math.min(100, (player.time / total) * 100) : 0);
 </script>
 
-<section class="player" class:full class:mini={!full} class:nobar={!auth.current} hidden={!v} aria-label={full ? "Video player" : "Now playing"}>
+<section bind:this={sectionEl} class="player" class:full class:mini={!full} class:nobar={!auth.current} hidden={!v || inline} aria-label={full ? "Video player" : "Now playing"}>
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="frame" onclick={() => !full && poke()}>
+  <div bind:this={frameEl} class="frame" class:inline onclick={() => !full && !inline && poke()}>
     <!-- svelte-ignore a11y_media_has_caption -->
     <video
       bind:this={el}
-      controls={full}
+      controls={full || inline}
       playsinline
       onplay={() => (player.playing = true)}
       onpause={() => (player.playing = false)}
@@ -104,7 +132,7 @@
       ontimeupdate={(e) => (player.time = e.currentTarget.currentTime)}
       poster={v?.previewPath ?? v?.thumbnailPath ?? undefined}
     ></video>
-    {#if !full && v}
+    {#if !full && !inline && v}
       <div class="overlay" class:shown={controls || !player.playing}>
         <a class="corner tl" href={pageOf(v)} aria-label="Open {v.name}"><Icon name="expand" size={16} /></a>
         <button class="corner tr" aria-label="Close player" onclick={(e) => (e.stopPropagation(), player.close())}><Icon name="close" size={16} /></button>
@@ -152,6 +180,9 @@
 
 <style>
   .player[hidden] { display: none; }
+  /* Playing in a card: over its still, the size of it. */
+  .frame.inline { position: absolute; inset: 0; z-index: 3; background: #000; }
+  .frame.inline video { display: block; width: 100%; height: 100%; object-fit: contain; background: #000; }
   .full { width: 100%; margin-bottom: var(--gap); }
   .full .frame { background: #000; border-radius: var(--radius); overflow: hidden; }
   .full video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; }

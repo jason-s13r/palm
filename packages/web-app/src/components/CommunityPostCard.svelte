@@ -11,7 +11,7 @@
   import Avatar from "./Avatar.svelte";
   import HumanBadge from "./HumanBadge.svelte";
   import Icon from "./Icon.svelte";
-  import { fromLemmyPost, lengthOf, player } from "../lib/player.svelte.ts";
+  import { fromLemmyPost, lengthOf, player, videoSpot } from "../lib/player.svelte.ts";
   import { duration as clock } from "../lib/api.ts";
 
   /** origin: the other server this came from, read from its own public timeline. */
@@ -98,8 +98,8 @@
   {#if p.embed_video_url}
     <!-- A video (a PeerTube upload): its still, opening the watch page. -->
     {#if playable}
-      <div class="media video">
-        <button class="still" aria-label="Play {p.name}" onclick={() => player.play(playable)}>
+      <div class="media video" use:videoSpot>
+        <button class="still" aria-label="Play {p.name}" onclick={(e) => player.playHere(playable, (e.currentTarget as HTMLElement).parentElement!)}>
           {#if p.thumbnail_url}<img src={p.thumbnail_url} alt="" loading="lazy" />{/if}
           <span class="play" aria-hidden="true"><Icon name="play" size={28} /></span>
           {#if length}<span class="dur mono">{clock(length)}</span>{/if}
