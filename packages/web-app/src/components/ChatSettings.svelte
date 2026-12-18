@@ -200,7 +200,11 @@
     position: fixed; z-index: 41; top: 0; right: 0; bottom: 0; width: min(460px, 100vw); overflow-y: auto;
     background: var(--bg); padding: calc(12px + env(safe-area-inset-top, 0px)) 14px calc(24px + env(safe-area-inset-bottom, 0px));
     box-shadow: 0 0 40px rgb(0 0 0 / 0.25); display: flex; flex-direction: column; gap: 10px;
+    overscroll-behavior: contain;
   }
+  /* The sheet scrolls; its sections keep their full height rather than shrinking to fit. */
+  .sheet > * { flex-shrink: 0; }
+  .card { overflow: visible; }
   header { display: flex; align-items: center; gap: 8px; }
   h2 { flex: 1; margin: 0; font-size: 20px; }
   h3 { margin: 0 0 8px; font-size: 15px; }
@@ -219,7 +223,8 @@
   code.grow { display: block; white-space: nowrap; font-size: 12px; }
   .role { font-size: 11px; text-transform: uppercase; color: var(--muted); font-weight: 700; }
   .inline { display: flex; gap: 8px; }
-  .inline input { flex: 1; }
+  .inline input { flex: 1; min-width: 0; }
+  .inline .btn { flex-shrink: 0; white-space: nowrap; }
   .handle, .muted { color: var(--muted); font-size: 13px; margin: 0; }
   .danger, .list li .danger { color: var(--danger); }
   .btn.danger { border-color: var(--danger); }
