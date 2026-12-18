@@ -1,6 +1,6 @@
 {
   "name": "@palm/web-app",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "description": "palm's web app: Svelte, built to static files the worker embeds and serves on palm's own URLs.",

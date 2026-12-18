@@ -1,5 +1,12 @@
 # Changelog
 
+## web@0.8.0 (2026-12-18)
+
+### Features
+
+- anyone may read someone's vouches both ways, from what palm already knows; signed in, palm reads a site's human.json afresh
+
+
 ## web@0.7.1 (2026-12-18)
 
 ### Fixes

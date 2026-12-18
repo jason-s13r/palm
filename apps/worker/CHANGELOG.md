@@ -1,5 +1,33 @@
 # Changelog
 
+## worker@0.23.0 (2026-12-18)
+
+### Features
+
+- a post's own page shows its link's preview card, or plays its video, as the feed does
+
+- anyone may read someone's vouches both ways, from what palm already knows; signed in, palm reads a site's human.json afresh
+
+- cross-post a post into another community, written as lemmy-ui writes one
+
+- cross-posts show where they came from, as a line above the post and a card for the original
+
+- Mastodon replies in a thread have reply, boost, favourite and save, as posts do
+
+- comments, a post's own page and the video page use the cards' icon action bar
+
+### Fixes
+
+- a post whose link is a picture shows as a picture post, with Lemmy's url_content_type for apps, body or not
+
+- action rows line their icons and counts up
+
+### Dependencies
+
+- adapter-lemmy: 0.11.0 -> 0.11.1
+- web: 0.7.1 -> 0.8.0
+
+
 ## worker@0.22.0 (2026-12-18)
 
 ### Features

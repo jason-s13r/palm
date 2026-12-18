@@ -1,5 +1,12 @@
 # Changelog
 
+## adapter-lemmy@0.11.1 (2026-12-18)
+
+### Fixes
+
+- a post whose link is a picture shows as a picture post, with Lemmy's url_content_type for apps, body or not
+
+
 ## adapter-lemmy@0.11.0 (2026-12-18)
 
 ### Features
