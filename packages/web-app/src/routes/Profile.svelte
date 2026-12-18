@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ProfileStats from "../components/ProfileStats.svelte";
   import { homeAccount } from "../lib/remote.ts";
   import { appendUnique } from "../lib/unique.ts";
   import { untrack } from "svelte";
@@ -30,12 +31,6 @@
   // "jason@1j.nz" is this server's own jason.
   const normal = $derived(acct.endsWith(`@${site.domain}`) ? acct.slice(0, -site.domain.length - 1) : acct);
   const isMe = $derived(!!auth.current && account?.id === auth.current.id);
-  /** Your own communities count: only you see it, as the apps only tell you yours. */
-  let joined = $state<number | null>(null);
-  $effect(() => {
-    joined = null;
-    if (isMe) lemmy.site().then((s) => (joined = s.my_user?.follows.length ?? null), () => {});
-  });
 
   const remote = $derived(normal.includes("@"));
 
@@ -191,7 +186,7 @@
           {/each}
         </dl>
       {/if}
-      <div class="stats meta"><span><strong>{count(account.statuses_count)}</strong> posts</span><a href="/@{account.acct}/following"><strong>{count(account.following_count)}</strong> following</a><a href="/@{account.acct}/followers"><strong>{count(account.followers_count)}</strong> followers</a>{#if isMe && joined !== null}<a href="/communities" title="Only you see this"><strong>{count(joined)}</strong> communities</a>{/if}</div>
+      <ProfileStats {account} acct={account.acct} />
     </div>
     <nav class="tabs" aria-label="Profile sections">
       <button aria-pressed={tab === "posts"} onclick={() => (tab = "posts")}>Posts</button>
@@ -245,9 +240,6 @@
   dt { width: 96px; flex-shrink: 0; color: var(--muted); }
   dd { margin: 0; min-width: 0; }
   .ok { color: var(--accent); }
-  .stats { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 12px; }
-  .stats strong { color: var(--ink); }
-  .stats a { color: inherit; }
   .tabs { display: grid; grid-template-columns: 1fr 1fr 1fr; border-top: 1px solid var(--line); }
   .tabs button { min-height: 44px; font-size: 14px; color: var(--muted); }
   .tabs button[aria-pressed="true"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }

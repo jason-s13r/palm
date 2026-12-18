@@ -1,8 +1,9 @@
 <script lang="ts">
+  import ProfileStats from "../components/ProfileStats.svelte";
   import { untrack } from "svelte";
   import Avatar from "../components/Avatar.svelte";
   import HumanBadge from "../components/HumanBadge.svelte";
-  import { count, mastodon, type MAccount } from "../lib/api.ts";
+  import { mastodon, type MAccount } from "../lib/api.ts";
   import { site } from "../lib/site.svelte.ts";
   import { homeAccount, homePeople } from "../lib/remote.ts";
 
@@ -78,7 +79,7 @@
         <strong>{owner.display_name || owner.username}<HumanBadge url={owner.url} size={18} /></strong>
         <span class="meta">@{owner.acct.includes("@") ? owner.acct : `${owner.acct}@${site.domain}`}</span>
       </a>
-      <div class="stats meta"><a href="/@{acct}"><strong>{count(owner.statuses_count)}</strong> posts</a><a href="/@{acct}/following"><strong>{count(owner.following_count)}</strong> following</a><a href="/@{acct}/followers"><strong>{count(owner.followers_count)}</strong> followers</a></div>
+      <ProfileStats account={owner} {acct} current={list} />
     </div>
   {/if}
   <nav class="tabs" aria-label="People">
@@ -108,9 +109,6 @@
   .pic { display: block; margin-top: -30px; width: 64px; padding: 4px; background: var(--surface); border-radius: 24%; position: relative; }
   .owner { display: flex; flex-direction: column; margin-top: 6px; color: var(--ink); line-height: 1.3; }
   .owner strong { font-size: 18px; }
-  .stats { display: flex; gap: 16px; margin-top: 10px; }
-  .stats a { color: inherit; }
-  .stats strong { color: var(--ink); }
   .tabs { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
   .tabs a { min-height: 44px; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 14px; }
   .tabs a[aria-current="page"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }

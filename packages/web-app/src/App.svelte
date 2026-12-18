@@ -121,21 +121,25 @@
       <h2><a href="/communities">Communities</a></h2>
       <!-- Favourites first, then the rest. -->
       {#each [...communities].sort((a, b) => Number(favourites.has(acctOf(b.community))) - Number(favourites.has(acctOf(a.community)))) as c, i (c.community.id)}
-        <a class="community" class:extra={i >= 12} href="/c/{acctOf(c.community)}">{favourites.has(acctOf(c.community)) ? "★ " : ""}{c.community.title || c.community.name}</a>
+        <a class="community" class:extra={i >= 12} href="/c/{acctOf(c.community)}" aria-current={r.name === "community" && r.name_ === acctOf(c.community) ? "page" : undefined}>
+          <Avatar src={c.community.icon} name={c.community.title || c.community.name} size={22} />
+          <span class="cname">{c.community.title || c.community.name}</span>
+          {#if favourites.has(acctOf(c.community))}<span class="fav" aria-label="Favourite">★</span>{/if}
+        </a>
       {/each}
       {#if communities.length > 12}<a class="community more-link" href="/communities">All communities…</a>{/if}
     {/if}
     {#if auth.current}
       <h2><a href="/lists">Lists</a></h2>
       {#each lists as l (l.id)}
-        <button class="list" aria-current={r.name === "home" && prefs.list === l.id ? "page" : undefined} onclick={() => openList(l.id)}>{l.title}</button>
+        <button class="list" aria-current={r.name === "home" && prefs.list === l.id ? "page" : undefined} onclick={() => openList(l.id)}><Icon name="queue" size={18} /><span class="cname">{l.title}</span></button>
       {/each}
       {#if !lists.length}<a class="community muted" href="/lists">Make a list…</a>{/if}
       <h2>You</h2>
-      <a href="/creator" aria-current={r.name === "creator" ? "page" : undefined}>Your videos</a>
-      <a href="/votes" aria-current={r.name === "votes" ? "page" : undefined}>Your votes</a>
-      <a href="/blocks" aria-current={r.name === "blocks" ? "page" : undefined}>Blocked and muted</a>
-      {#if auth.current.admin}<a href="/admin" aria-current={r.name === "admin" ? "page" : undefined}>Admin</a>{/if}
+      <a href="/creator" aria-current={r.name === "creator" ? "page" : undefined}><Icon name="video" size={18} />Your videos</a>
+      <a href="/votes" aria-current={r.name === "votes" ? "page" : undefined}><Icon name="up" size={18} />Your votes</a>
+      <a href="/blocks" aria-current={r.name === "blocks" ? "page" : undefined}><Icon name="shield" size={18} />Blocked and muted</a>
+      {#if auth.current.admin}<a href="/admin" aria-current={r.name === "admin" ? "page" : undefined}><Icon name="gear" size={18} />Admin</a>{/if}
     {/if}
   </nav>
 
@@ -238,12 +242,16 @@
   .side a[aria-current="page"] { background: var(--chip); color: var(--ink); font-weight: 600; }
   .side h2 { margin: 14px 0 2px; padding: 0 10px; font-size: 11px; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; color: var(--muted); }
   .side h2 a { color: inherit; padding: 0; min-height: 0; display: inline; }
-  .side .list { min-height: 30px; padding: 0 10px; border-radius: var(--radius-sm); color: var(--ink-2); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side .list { min-height: 36px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border-radius: var(--radius-sm); color: var(--ink-2); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .side .list:hover, .side .list[aria-current="page"] { background: var(--chip); }
   .side .list[aria-current="page"] { color: var(--ink); font-weight: 600; }
   .side .muted { color: var(--muted) !important; }
   .side .extra { display: none !important; }
-  .side .community { min-height: 30px; color: var(--community); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; line-height: 30px; }
+  .side .community { min-height: 36px; color: var(--ink-2); display: flex; align-items: center; gap: 10px; }
+  .side .community > :global(:first-child) { flex-shrink: 0; }
+  .side .cname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side .fav { color: var(--warn, #c9a227); font-size: 12px; }
+  .side .more-link, .side .muted { display: block; line-height: 36px; }
   .column { flex: 1; min-width: 0; max-width: 720px; }
   main { display: flex; flex-direction: column; gap: var(--gap); }
 
@@ -260,7 +268,7 @@
       padding: calc(12px + env(safe-area-inset-top)) 10px calc(24px + env(safe-area-inset-bottom)); background: var(--surface);
       box-shadow: 0 0 40px rgb(0 0 0 / 0.25); font-size: 15px;
     }
-    .side.open .extra { display: block !important; }
+    .side.open .extra { display: flex !important; }
     .side.open .more-link { display: none; }
     .scrim { display: block; position: fixed; inset: 0; z-index: 29; background: rgb(0 0 0 / 0.35); }
     .layout { padding: 8px 8px calc(140px + env(safe-area-inset-bottom)); }
