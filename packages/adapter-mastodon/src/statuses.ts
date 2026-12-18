@@ -682,6 +682,10 @@ statusRoutes.post("/api/v1/statuses", async (c) => {
       if (account) mentions.accounts.push(account);
     }
   }
+  // Any reply is addressed to the author it answers, as Mastodon apps do by
+  // starting it with their @mention; apps that leave it out (the Pixelfed
+  // app's comments) would otherwise not reach or notify them.
+  if (parentAuthor && parentAuthor.id !== me.id && !mentions.accounts.some((a) => a.id === parentAuthor.id)) mentions.accounts.push(parentAuthor);
   if (visibility === "direct" && !mentions.accounts.length) {
     return fail(c, "Validation failed: Direct messages need someone to mention");
   }

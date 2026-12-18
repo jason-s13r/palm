@@ -142,6 +142,10 @@ describe("Replies with no visibility", () => {
     expect(toLoud.visibility).toBe("public");
     const toQuiet = await (await amy.post({ status: "still followers only", in_reply_to_id: quiet.id })).json<Status>();
     expect(toQuiet.visibility).toBe("private");
+    // Each reply is addressed to the author it answers, mention or not.
+    const ben = await signedIn("visben");
+    const answer = await (await ben.post({ status: "no mention here", in_reply_to_id: loud.id })).json<Status & { mentions: { acct: string }[] }>();
+    expect(answer.mentions.map((m) => m.acct)).toEqual(["visamy"]);
     // Asking for a visibility is still respected.
     const asked = await (await amy.post({ status: "unlisted on purpose", in_reply_to_id: loud.id, visibility: "unlisted" })).json<Status>();
     expect(asked.visibility).toBe("unlisted");
