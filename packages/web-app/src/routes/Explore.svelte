@@ -30,6 +30,8 @@
   let searching = $state(false);
   let found = $state<{ people: MAccount[]; communities: LCommunityView[]; channels: PTChannel[]; statuses: MStatus[] } | null>(null);
   let searchError = $state("");
+  /** Browsing below the search: one list at a time. */
+  let browse = $state<"communities" | "channels" | "people">("communities");
 
   const signedIn = $derived(!!auth.current);
   /** What's typed, if it looks like a server's address rather than a handle. */
@@ -71,21 +73,32 @@
     peertube.mySubscriptions().then((x) => (subscribed = new Set(x.data.map(channelHandle))), () => undefined);
   });
 
+  function clearSearch() {
+    q = "";
+    found = null;
+    searchError = "";
+  }
+
   async function search(e: SubmitEvent) {
     e.preventDefault();
     const query = q.trim();
-    if (!query) return;
+    if (!query) return clearSearch();
+    if (/^#[\p{L}\p{N}_]+$/u.test(query)) return router.go(`/tags/${encodeURIComponent(query.slice(1))}`);
     if (!auth.current) return beginSignIn();
     searching = true;
     searchError = "";
     found = null;
     const [m, resolved, ch] = await Promise.all([
       mastodon.search(query).catch(() => ({ accounts: [], statuses: [], hashtags: [] })),
-      lemmy.resolve(query.startsWith("!") ? query.slice(1) : query).catch(() => ({}) as Awaited<ReturnType<typeof lemmy.resolve>>),
+      // !name alone means this server's community.
+      lemmy.resolve(query.startsWith("!") ? (query.includes("@") ? query.slice(1) : `${query.slice(1)}@${site.domain}`) : query).catch(() => ({}) as Awaited<ReturnType<typeof lemmy.resolve>>),
       peertube.searchChannels(query).catch(() => ({ total: 0, data: [] })),
     ]);
-    found = { people: m.accounts, statuses: m.statuses, communities: resolved.community ? [resolved.community] : [], channels: ch.data };
-    if (!m.accounts.length && !m.statuses.length && !resolved.community && !ch.data.length) {
+    // A community found both ways shows once, as a community.
+    const asCommunity = resolved.community ? acctOf(resolved.community.community) : null;
+    const channelsFound = ch.data.filter((c) => channelHandle(c) !== asCommunity && `${c.name}@${c.host}` !== asCommunity);
+    found = { people: m.accounts, statuses: m.statuses, communities: resolved.community ? [resolved.community] : [], channels: channelsFound };
+    if (!m.accounts.length && !m.statuses.length && !resolved.community && !channelsFound.length) {
       searchError = "Nothing found. A full handle (name@server), a community (!name@server) or a link to a profile, post, community or channel works best.";
     }
     searching = false;
@@ -137,96 +150,103 @@
   {/if}
 </section>
 
-{#if searchError}<div class="error">{searchError}</div>{/if}
-
-{#if trending.length}
-  <section class="card list">
-    <h2>Trending communities</h2>
-    {#each trending as c (c.community.id)}
-      <a class="row" href="/c/{acctOf(c.community)}">
-        <span class="glyph trend" aria-hidden="true">↗</span>
-        <span class="grow"><strong>{c.community.title || c.community.name}</strong><span class="meta">!{acctOf(c.community)}</span></span>
-      </a>
-    {/each}
-    <button class="row random" disabled={picking} onclick={random}>
-      <span class="glyph" aria-hidden="true">⤨</span>
-      <span class="grow"><strong>{picking ? "Picking…" : "Random community"}</strong></span>
-    </button>
-  </section>
-{/if}
-{#if found}
-  {#if found.people.length || found.communities.length || found.channels.length}
-    <section class="card list">
-      <h2>Found</h2>
+{#if searching || found || searchError}
+  <!-- Results come first, right under the search. -->
+  <section class="card list results">
+    <div class="results-head"><h2>Results</h2><button class="btn quiet" onclick={clearSearch}>Clear</button></div>
+    {#if searching}<p class="muted empty-row">Looking…</p>{/if}
+    {#if searchError}<p class="muted empty-row">{searchError}</p>{/if}
+    {#if found}
       {#each found.communities as c (c.community.id)}
         <div class="row">
-          <Avatar src={c.community.icon} name={c.community.name} size={36} />
-          <a class="grow" href="/c/{acctOf(c.community)}"><strong>{c.community.title || c.community.name}</strong><span class="meta">!{acctOf(c.community)} · {count(c.counts.subscribers)} subscribers</span></a>
-          <button class="btn {c.subscribed === 'Subscribed' ? 'quiet' : 'primary'}" onclick={() => join(c, "found")}>{c.subscribed === "Subscribed" ? "Joined" : c.subscribed === "Pending" ? "Pending" : "Join"}</button>
+          <a class="grow link" href="/c/{acctOf(c.community)}">
+            <Avatar src={c.community.icon} name={c.community.name} size={36} />
+            <span class="names"><strong>{c.community.title || c.community.name}</strong><span class="meta">!{acctOf(c.community)} · community · {count(c.counts.subscribers)} subscribers</span></span>
+          </a>
+          <button class="btn {c.subscribed === 'NotSubscribed' ? 'primary' : 'quiet'}" onclick={() => join(c, "found")}>{c.subscribed === "Subscribed" ? "Joined" : c.subscribed === "Pending" ? "Pending" : "Join"}</button>
         </div>
       {/each}
       {#each found.channels as ch (ch.id)}
         <div class="row">
-          <Avatar src={ch.avatars?.[0]?.fileUrl ?? ch.avatars?.[0]?.path} name={ch.displayName} size={36} />
-          <span class="grow"><strong>{ch.displayName}</strong><span class="meta">{channelHandle(ch)} · channel · {count(ch.followersCount)} subscribers</span></span>
+          <a class="grow link" href="/c/{channelHandle(ch)}">
+            <Avatar src={ch.avatars?.[0]?.fileUrl ?? ch.avatars?.[0]?.path} name={ch.displayName} size={36} />
+            <span class="names"><strong>{ch.displayName}</strong><span class="meta">{channelHandle(ch)} · channel · {count(ch.followersCount)} subscribers</span></span>
+          </a>
           <button class="btn {subscribed.has(channelHandle(ch)) ? 'quiet' : 'primary'}" onclick={() => subscribe(ch)}>{subscribed.has(channelHandle(ch)) ? "Subscribed" : "Subscribe"}</button>
         </div>
       {/each}
       {#each found.people as a (a.id)}
-        <a class="row person" href="/@{a.acct}">
+        <a class="row link" href="/@{a.acct}">
           <Avatar src={a.avatar} name={a.display_name || a.username} size={36} />
-          <span class="grow"><strong>{a.display_name || a.username}</strong><span class="meta">@{a.acct}</span></span>
+          <span class="names"><strong>{a.display_name || a.username}</strong><span class="meta">@{a.acct} · person</span></span>
         </a>
       {/each}
+    {/if}
+  </section>
+  {#if found}{#each found.statuses as s (s.id)}<StatusCard status={s} />{/each}{/if}
+{:else}
+  {#if trending.length}
+    <section class="card list">
+      <h2>Trending communities</h2>
+      {#each trending as c (c.community.id)}
+        <a class="row link" href="/c/{acctOf(c.community)}">
+          <Avatar src={c.community.icon} name={c.community.title || c.community.name} size={36} />
+          <span class="names"><strong>{c.community.title || c.community.name}</strong><span class="meta">!{acctOf(c.community)}</span></span>
+        </a>
+      {/each}
+      <button class="row link random" disabled={picking} onclick={random}>
+        <span class="glyph" aria-hidden="true">⤨</span>
+        <span class="names"><strong>{picking ? "Picking…" : "Random community"}</strong></span>
+      </button>
     </section>
   {/if}
-  {#each found.statuses as s (s.id)}<StatusCard status={s} />{/each}
-{/if}
 
-<section class="card list">
-  <h2>Communities</h2>
-  {#each communities.slice(0, 12) as c (c.community.id)}
-    <div class="row">
-      <Avatar src={c.community.icon} name={c.community.name} size={36} />
-      <a class="grow" href="/c/{acctOf(c.community)}"><strong>{c.community.title || c.community.name}</strong><span class="meta">!{acctOf(c.community)} · {count(c.counts.subscribers)} subscribers</span></a>
-      <button class="btn {c.subscribed === 'Subscribed' ? 'quiet' : 'primary'}" onclick={() => join(c, "communities")}>{c.subscribed === "Subscribed" ? "Joined" : c.subscribed === "Pending" ? "Pending" : "Join"}</button>
-    </div>
-  {:else}
-    <p class="muted empty-row">No communities yet.</p>
-  {/each}
-</section>
-
-<section class="card list">
-  <h2>Video channels</h2>
-  {#each channels as ch (ch.id)}
-    <div class="row">
-      <Avatar src={ch.avatars?.[0]?.fileUrl ?? ch.avatars?.[0]?.path} name={ch.displayName} size={36} />
-      <span class="grow"><strong>{ch.displayName}</strong><span class="meta">{channelHandle(ch)} · {count(ch.followersCount)} subscribers</span></span>
-      <button class="btn {subscribed.has(channelHandle(ch)) ? 'quiet' : 'primary'}" onclick={() => subscribe(ch)}>{subscribed.has(channelHandle(ch)) ? "Subscribed" : "Subscribe"}</button>
-    </div>
-  {:else}
-    <p class="muted empty-row">No channels here yet. Find PeerTube channels below and paste a link above.</p>
-  {/each}
-</section>
-
-<section class="card list">
-  <h2>People</h2>
-  {#each people.slice(0, 12) as a (a.id)}
-    <a class="row person" href="/@{a.acct}">
-      <Avatar src={a.avatar} name={a.display_name || a.username} size={36} />
-      <span class="grow"><strong>{a.display_name || a.username}</strong><span class="meta">@{a.acct}</span></span>
-    </a>
-  {:else}
-    <p class="muted empty-row">No one listed yet.</p>
-  {/each}
-</section>
+  <section class="card list">
+    <nav class="tabs" aria-label="Browse">
+      <button aria-pressed={browse === "communities"} onclick={() => (browse = "communities")}>Communities</button>
+      <button aria-pressed={browse === "channels"} onclick={() => (browse = "channels")}>Channels</button>
+      <button aria-pressed={browse === "people"} onclick={() => (browse = "people")}>People</button>
+    </nav>
+    {#if browse === "communities"}
+      {#each communities.slice(0, 20) as c (c.community.id)}
+        <div class="row">
+          <a class="grow link" href="/c/{acctOf(c.community)}">
+            <Avatar src={c.community.icon} name={c.community.name} size={36} />
+            <span class="names"><strong>{c.community.title || c.community.name}</strong><span class="meta">!{acctOf(c.community)} · {count(c.counts.subscribers)} subscribers</span></span>
+          </a>
+          <button class="btn {c.subscribed === 'NotSubscribed' ? 'primary' : 'quiet'}" onclick={() => join(c, "communities")}>{c.subscribed === "Subscribed" ? "Joined" : c.subscribed === "Pending" ? "Pending" : "Join"}</button>
+        </div>
+      {:else}
+        <p class="muted empty-row">No communities yet.</p>
+      {/each}
+      <a class="row link more-row" href="/communities"><span class="names"><strong>Your communities</strong></span></a>
+    {:else if browse === "channels"}
+      {#each channels as ch (ch.id)}
+        <div class="row">
+          <a class="grow link" href="/c/{channelHandle(ch)}">
+            <Avatar src={ch.avatars?.[0]?.fileUrl ?? ch.avatars?.[0]?.path} name={ch.displayName} size={36} />
+            <span class="names"><strong>{ch.displayName}</strong><span class="meta">{channelHandle(ch)} · {count(ch.followersCount)} subscribers</span></span>
+          </a>
+          <button class="btn {subscribed.has(channelHandle(ch)) ? 'quiet' : 'primary'}" onclick={() => subscribe(ch)}>{subscribed.has(channelHandle(ch)) ? "Subscribed" : "Subscribe"}</button>
+        </div>
+      {:else}
+        <p class="muted empty-row">No channels here yet. Paste a channel's link above, or find some on a PeerTube server.</p>
+      {/each}
+      <a class="row link more-row" href="/peertube-servers"><span class="names"><strong>PeerTube servers</strong><span class="meta">Find servers, browse their videos and channels</span></span></a>
+    {:else}
+      {#each people.slice(0, 20) as a (a.id)}
+        <a class="row link" href="/@{a.acct}">
+          <Avatar src={a.avatar} name={a.display_name || a.username} size={36} />
+          <span class="names"><strong>{a.display_name || a.username}</strong><span class="meta">@{a.acct}</span></span>
+        </a>
+      {:else}
+        <p class="muted empty-row">No one listed yet.</p>
+      {/each}
+    {/if}
+  </section>
 
 <section class="card list">
   <h2>Elsewhere on the fediverse</h2>
-  <a class="row person" href="/peertube-servers">
-    <span class="glyph"><Icon name="video" size={18} /></span>
-    <span class="grow"><strong>PeerTube servers</strong><span class="meta">Find servers by people and videos, browse their videos, see their figures</span></span>
-  </a>
   {#each ELSEWHERE as [title, href, note] (href)}
     <a class="row person" {href} target="_blank" rel="noopener">
       <span class="glyph"><Icon name="link" size={18} /></span>
@@ -234,14 +254,24 @@
     </a>
   {/each}
 </section>
+{/if}
 
 <style>
+  .results-head { display: flex; align-items: center; justify-content: space-between; padding-right: 10px; }
+  .row .link, .row.link { display: flex !important; flex-direction: row !important; align-items: center; justify-content: flex-start; gap: 10px; color: var(--ink); min-width: 0; text-align: left; text-decoration: none; }
+  .row .link { flex: 1; }
+  a.row.link:hover, .row a.link:hover strong { text-decoration: underline; }
+  .names { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+  .names strong, .names .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
+  .tabs button { min-height: 44px; font-size: 14px; color: var(--muted); }
+  .tabs button[aria-pressed="true"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
+  .more-row { color: var(--accent) !important; }
   .pad { padding: var(--pad) calc(var(--pad) + 4px); display: flex; flex-direction: column; gap: 10px; }
   h1 { margin: 0; font-size: 21px; }
   .search { display: flex; gap: 8px; }
   .search input { flex: 1; min-width: 0; min-height: 40px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0 12px; font-size: 15px; }
   .hint { margin: 0; }
-  .trend { color: var(--accent); font-weight: 700; }
   .random { width: 100%; text-align: left; }
   .browse { font-weight: 600; }
   .list { display: flex; flex-direction: column; }
