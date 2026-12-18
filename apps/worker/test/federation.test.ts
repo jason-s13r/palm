@@ -39,6 +39,15 @@ describe("federation", () => {
     expect(await res.json()).toMatchObject({ type: "OrderedCollection", totalItems: 0 });
   });
 
+  it("names actors and keys with https:// IDs even when a proxy passes the request as http://", async () => {
+    const community = await createCommunity("plainhttp");
+    const res = await worker.fetch("http://palm.test/c/plainhttp", AP);
+    const group = await res.json<{ id: string; publicKey?: { id: string; owner: string } }>();
+    expect(group.id).toBe("https://palm.test/c/plainhttp");
+    if (group.publicKey) expect(group.publicKey.id).toBe("https://palm.test/c/plainhttp#main-key");
+    expect(community).toBeGreaterThan(0);
+  });
+
   it("serves a community post as Lemmy reads one: public, with the community in cc", async () => {
     const author = await createAccount("poster", "pw");
     await giveKeys(author);

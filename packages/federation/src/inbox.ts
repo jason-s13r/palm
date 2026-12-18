@@ -97,9 +97,10 @@ async function relayIfLocalCommunity(ctx: Ctx, post: Post | null, activity: Acti
 }
 
 async function onFollow(ctx: Ctx, follow: Follow): Promise<void> {
-  if (!follow.id || !follow.actorId || !follow.objectId) return;
+  const objectId = follow.objectId;
+  if (!follow.id || !follow.actorId || !objectId) return;
   const db = ctx.data.bindings.DB;
-  const target = await ensureActor(ctx, follow.objectId);
+  const target = await ensureActor(ctx, objectId);
   if (!target) return;
   const follower = await follow.getActor(ctx);
   if (!follower?.id || !follower.inboxId) return;
@@ -112,20 +113,39 @@ async function onFollow(ctx: Ctx, follow: Follow): Promise<void> {
     const from = await ensureAccount(ctx, follower);
     if (from) await notify(db, { accountId: target.account.id, kind: locked ? "follow_request" : "follow", fromAccountId: from.id });
     if (locked) return;
-    await send(people, 
-      await personKeys(people, target.account),
-      follower,
-      new Accept({ id: new URL(`#accepts/${crypto.randomUUID()}`, follow.objectId), actor: follow.objectId, object: follow.id }),
+    await acceptLater(ctx, "person", follower.inboxId.href, async () =>
+      send(people, 
+        await personKeys(people, target.account),
+        follower,
+        new Accept({ id: new URL(`#accepts/${crypto.randomUUID()}`, objectId), actor: objectId, object: follow.id }),
+      ),
     );
   } else if ("community" in target && isLocalCommunity(target.community)) {
     await addCommunityFollower(db, target.community.id, row);
-    await send(communities, 
-      await communitySenderKeys(communities, target.community),
-      follower,
-      // Lemmy wants the Follow itself inside the Accept.
-      new Accept({ id: new URL(`#accepts/${crypto.randomUUID()}`, follow.objectId), actor: follow.objectId, object: follow }),
+    await acceptLater(ctx, "community", follower.inboxId.href, async () =>
+      send(communities, 
+        await communitySenderKeys(communities, target.community),
+        follower,
+        // Lemmy wants the Follow itself inside the Accept.
+        new Accept({ id: new URL(`#accepts/${crypto.randomUUID()}`, objectId), actor: objectId, object: follow }),
+      ),
     );
   }
+}
+
+/**
+ * Sends an Accept for a Follow that's already recorded. The follower's server
+ * may check it while its Follow is still waiting on this answer, so it goes
+ * after the response (waitUntil) and a failure is logged rather than turned
+ * into a 500, which would make the follower send the Follow again and again.
+ */
+async function acceptLater(ctx: Ctx, kind: "person" | "community", inbox: string, sending: () => Promise<void>): Promise<void> {
+  const started = Date.now();
+  const run = sending().then(
+    () => console.log(JSON.stringify({ palm: "accept_sent", kind, inbox, ms: Date.now() - started })),
+    (error: unknown) => logProblem("accept_failed", { kind, inbox, ms: Date.now() - started, error: String(error).slice(0, 500) }),
+  );
+  ctx.data.waitUntil(run);
 }
 
 /** A remote person or community accepted a local account's Follow. */

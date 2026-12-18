@@ -56,6 +56,14 @@ export async function handleFederation(
   ctx: RequestContext,
   fallback: (request: Request) => Response | Promise<Response>,
 ): Promise<Response> {
+  // Behind a proxy that speaks plain HTTP to the Worker (staging's Caddy, on
+  // Homeflare) the request can arrive as http://. Fedify mints IDs from the
+  // request's origin, so an actor fetched that way named itself and its key
+  // with http:// IDs, which don't match the https:// key IDs its signatures
+  // name: other servers then can't find the key, and remember that.
+  if (request.url.startsWith("http://") && ctx.config.domains.some((d) => d.domain.toLowerCase() === new URL(request.url).host.toLowerCase())) {
+    request = new Request(`https://${request.url.slice(7)}`, request);
+  }
   const url = new URL(request.url);
   // A delivery to an inbox: dropped or handled cheaply when it's only a vote
   // or a delete (see prefilter.ts), otherwise checked and parsed by Fedify.
