@@ -1,5 +1,14 @@
 # Changelog
 
+## db@0.14.0 (2026-12-18)
+
+### Features
+
+- profile fields (links, pronouns...), set from Mastodon apps or Settings, sent and read as Mastodon's PropertyValues
+
+- profiles list who someone vouches for as human and who vouches for them, from the badge card or the profile
+
+
 ## db@0.13.0 (2026-12-17)
 
 ### Features

@@ -1,5 +1,22 @@
 # Changelog
 
+## federation@0.12.0 (2026-12-18)
+
+### Features
+
+- profile fields (links, pronouns...), set from Mastodon apps or Settings, sent and read as Mastodon's PropertyValues
+
+- moderators edit a community's or channel's title, sidebar, icon and banner from the web app or the PeerTube app, sent to subscribers' servers
+  Community actors now carry their icon and banner. The Videos page's controls are two dropdowns.
+
+- actors name their human.json, and palm reads another palm's human.json straight off
+
+### Dependencies
+
+- core: 1.8.2 -> 1.9.0
+- db: 0.13.0 -> 0.14.0
+
+
 ## federation@0.11.0 (2026-12-15)
 
 ### Features

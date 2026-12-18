@@ -1,5 +1,46 @@
 # Changelog
 
+## web-app@0.5.0 (2026-12-18)
+
+### Features
+
+- a pending subscription offers Ask again and Cancel request
+
+- hashtag pages at /tags/name, with following and other servers' posts with the tag; #searches and hashtags in posts open them
+
+- profile fields (links, pronouns...), set from Mastodon apps or Settings, sent and read as Mastodon's PropertyValues
+
+- a PeerTube channel's page says it's a channel, with its owner, video count and a Videos tab
+
+- moderators edit a community's or channel's title, sidebar, icon and banner from the web app or the PeerTube app, sent to subscribers' servers
+  Community actors now carry their icon and banner. The Videos page's controls are two dropdowns.
+
+- profiles list who someone vouches for as human and who vouches for them, from the badge card or the profile
+
+- a human badge opens a card explaining its hops and levels; a profile's Replies take in Mastodon replies; Queue sits in the actions row and videos show their length
+
+- a server's page lists its Lemmy communities and PeerTube channels beside its posts
+
+- a floating picture-in-picture player with its own queue button and sheet; videos from any app play and queue in it
+  Also: long titles and handles wrap rather than widen pages, and settings sections are tabs.
+
+- profile counts sit in even columns, your communities count in the follower lists too, and the drawer shows communities with their icons
+
+- a compose box that grows, with formatting and a preview for Markdown; Markdown as Lemmy writes it
+
+- the account menu holds account things; a drawer holds communities, lists and your pages; your profile counts your communities
+
+- a Back button above pages that sit under another, going to the page above when opened from a link
+
+### Fixes
+
+- pages stop zooming in on phones after typing, and nothing pushes a page sideways
+
+- someone on another server shows the counts and followers their own server gives
+
+- server figures say they're loading
+
+
 ## web-app@0.4.0 (2026-12-17)
 
 ### Features

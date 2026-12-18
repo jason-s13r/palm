@@ -1,5 +1,17 @@
 # Changelog
 
+## adapter-mastodon@0.14.0 (2026-12-18)
+
+### Features
+
+- profile fields (links, pronouns...), set from Mastodon apps or Settings, sent and read as Mastodon's PropertyValues
+
+### Dependencies
+
+- core: 1.8.2 -> 1.9.0
+- db: 0.13.0 -> 0.14.0
+
+
 ## adapter-mastodon@0.13.0 (2026-12-17)
 
 ### Features

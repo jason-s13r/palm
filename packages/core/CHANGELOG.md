@@ -1,5 +1,13 @@
 # Changelog
 
+## core@1.9.0 (2026-12-18)
+
+### Features
+
+- moderators edit a community's or channel's title, sidebar, icon and banner from the web app or the PeerTube app, sent to subscribers' servers
+  Community actors now carry their icon and banner. The Videos page's controls are two dropdowns.
+
+
 ## core@1.8.2 (2026-11-27)
 
 ### Fixes

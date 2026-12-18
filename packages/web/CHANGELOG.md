@@ -1,5 +1,27 @@
 # Changelog
 
+## web@0.7.0 (2026-12-18)
+
+### Features
+
+- hashtag pages at /tags/name, with following and other servers' posts with the tag; #searches and hashtags in posts open them
+
+- profiles list who someone vouches for as human and who vouches for them, from the badge card or the profile
+
+- actors name their human.json, and palm reads another palm's human.json straight off
+
+- a server's page lists its Lemmy communities and PeerTube channels beside its posts
+
+### Fixes
+
+- someone on another server shows the counts and followers their own server gives
+
+### Dependencies
+
+- core: 1.8.2 -> 1.9.0
+- db: 0.13.0 -> 0.14.0
+
+
 ## web@0.6.0 (2026-12-17)
 
 ### Features
