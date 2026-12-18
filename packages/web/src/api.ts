@@ -29,6 +29,9 @@ import { Hono, type Context } from "hono";
  */
 
 type Env = { Bindings: RequestContext; Variables: { account: Account; scopes: string[] } };
+
+/** Paths anyone may read without signing in: vouches are public in human.json anyway. */
+const PUBLIC = new Set(["/api/palm/v1/humans/vouches"]);
 type C = Context<Env>;
 
 const app = new Hono<Env>().basePath("/api/palm/v1");
@@ -38,6 +41,8 @@ const can = (scopes: string[], scope: "read" | "write") => scopes.some((s) => s 
 
 app.use("*", async (c, next) => {
   const token = /^Bearer\s+(.+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
+  // Signed out, a public path still answers, from what palm already knows.
+  if (!token && c.req.method === "GET" && PUBLIC.has(c.req.path)) return next();
   const grant = token ? await tokenGrant(c.env.bindings.DB, token) : null;
   if (!grant || grant.accountId === null || grant.scopes === "peertube-refresh") return error(c, 401, "The access token is invalid");
   const account = await accountById(c.env.bindings.DB, grant.accountId);
@@ -103,7 +108,9 @@ app.get("/humans/vouches", async (c) => {
   else {
     const doc = (await humanDocs(db, [url])).get(url);
     const now = Math.floor(Date.now() / 1000);
-    if (doc && now - doc.fetchedAt <= (doc.vouches ? FRESH : RETRY)) vouches = doc.vouches;
+    // Only someone signed in makes palm read another site; anyone else gets what it has.
+    if (!c.get("account")) vouches = doc?.vouches ?? null;
+    else if (doc && now - doc.fetchedAt <= (doc.vouches ? FRESH : RETRY)) vouches = doc.vouches;
     else {
       vouches = await readHumanJson(url, `palm/${c.env.version} (+https://${domain})`, await palmProfile(db, url)).catch(() => null);
       await storeHumanDoc(db, url, vouches);

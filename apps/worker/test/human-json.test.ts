@@ -99,5 +99,11 @@ describe("human.json", () => {
     expect([...vy.vouched_by].sort()).toEqual(["https://palm.test/@vx", "https://palm.test/@vz"]);
     // A vouch covers the pages under it.
     expect((await of("https://example.com/blog/post-1")).vouched_by).toEqual(["https://palm.test/@vy"]);
+    // Anyone may read them, signed in or not.
+    const open = await worker.fetch(`${SITE}/api/palm/v1/humans/vouches?url=${encodeURIComponent("https://palm.test/@vy")}`);
+    expect(open.status).toBe(200);
+    expect((await open.json<{ vouches: string[] }>()).vouches).toEqual(["https://example.com/blog"]);
+    // The rest of palm's API still asks for a token.
+    expect((await worker.fetch(`${SITE}/api/palm/v1/vouches`)).status).toBe(401);
   });
 });
