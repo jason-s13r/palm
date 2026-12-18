@@ -137,59 +137,65 @@
 {:else if error}
   <div class="error">{error}</div>
 {:else if status}
-  <!-- The path from the thread's first post to this one, joined by a line. -->
-  {#each [...ancestors, status] as a, i (a.id)}
-    {@const aside = asides.get(a.id)}
-    {#if aside?.before.length}{@render hidden(aside.before, aside.parent, true)}{/if}
-    {#if i < ancestors.length}
-      <div class="step"><StatusCard status={a} /></div>
-    {:else}
-      <div class:step-end={ancestors.length > 0} class:step={tree.length > 0 || writing || !!draft}><StatusCard {status} detail onreply={() => (auth.current ? (writing = true) : beginSignIn())} /></div>
-    {/if}
-    {#if aside?.after.length && i < ancestors.length}{@render hidden(aside.after, aside.parent, true)}{/if}
-  {/each}
-  {#if writing || draft}
-    <section class="card discussion" class:step={tree.length > 0}>
-      <form class="new" onsubmit={reply}>
-        <label class="meta" for="reply">reply as {auth.current?.acct}</label>
-        <Editor id="reply" autofocus bind:value={draft} placeholder="Write a reply" />
-        <div class="row"><button class="btn primary" disabled={sending || !draft.trim()}>Reply</button><button type="button" class="btn quiet" onclick={() => ((writing = false), (draft = ""))}>Cancel</button></div>
-      </form>
-    </section>
-  {/if}
-  {#if tree.length}
-  <section class="card discussion">
-    <div class="bar meta">{descendants.length} {descendants.length === 1 ? "reply" : "replies"}</div>
-    <Replies nodes={tree} opId={status.account.id} onreply={(s) => (descendants = [...descendants, s])} />
-  </section>
-  {/if}
-  {#if status && asides.get(status.id)?.after.length}{@render hidden(asides.get(status.id)!.after, asides.get(status.id)!.parent, false)}{/if}
+  <!-- The path from the thread's first post to this one: each reply indented under
+       what it answers, with that post's line running down beside everything that answers it. -->
+  {@render level(0)}
 {:else}
   <div class="empty">Loading…</div>
 {/if}
 
-{#snippet hidden(nodes: ReplyNode[], parent: MStatus, onPath: boolean)}
+{#snippet level(i: number)}
+  {@const path = [...ancestors, status!]}
+  {@const here = path[i]!}
+  {#if i < ancestors.length}
+    <StatusCard status={here} />
+    {@const next = asides.get(path[i + 1]!.id)}
+    <div class="branch" class:deep={i >= 3}>
+      {#if next?.before.length}{@render offPath(next.before)}{/if}
+      {@render level(i + 1)}
+      {#if next?.after.length}{@render offPath(next.after)}{/if}
+    </div>
+  {:else}
+    <StatusCard status={here} detail onreply={() => (auth.current ? (writing = true) : beginSignIn())} />
+    {#if writing || draft || tree.length}
+      <div class="branch" class:deep={i >= 3}>
+        {#if writing || draft}
+          <section class="card discussion">
+            <form class="new" onsubmit={reply}>
+              <label class="meta" for="reply">reply as {auth.current?.acct}</label>
+              <Editor id="reply" autofocus bind:value={draft} placeholder="Write a reply" />
+              <div class="row"><button class="btn primary" disabled={sending || !draft.trim()}>Reply</button><button type="button" class="btn quiet" onclick={() => ((writing = false), (draft = ""))}>Cancel</button></div>
+            </form>
+          </section>
+        {/if}
+        {#if tree.length}
+          <section class="card discussion">
+            <div class="bar meta">{descendants.length} {descendants.length === 1 ? "reply" : "replies"}</div>
+            <Replies nodes={tree} opId={here.account.id} onreply={(s) => (descendants = [...descendants, s])} />
+          </section>
+        {/if}
+      </div>
+    {/if}
+  {/if}
+{/snippet}
+
+{#snippet offPath(nodes: ReplyNode[])}
   <!-- Replies off the path, where they fall in time: the first level open, deeper ones collapsed. -->
-  <div class="aside" class:step={onPath}>
-    <div class="offpath" class:flush={!onPath}>
-      <p class="meta to">Other replies to <a href="/@{parent.account.acct}/{parent.id}">{parent.account.display_name || parent.account.username}</a></p><Replies {nodes} openDepth={1} opId={(ancestors[0] ?? status)!.account.id} onreply={(s) => (others = [...others, s])} /></div>
-  </div>
+  <div class="offpath"><Replies {nodes} openDepth={1} opId={(ancestors[0] ?? status)!.account.id} onreply={(s) => (others = [...others, s])} /></div>
 {/snippet}
 
 <style>
   .pad { padding: var(--pad) calc(var(--pad) + 4px); }
-  /* The path: a line across each gap, from one post on it to the next. */
-  .step, .step-end { position: relative; }
-  .step::after {
-    content: ""; position: absolute; left: calc(var(--pad) + 18px); bottom: calc(-1 * var(--gap));
-    width: 2px; height: var(--gap); background: var(--line);
+  /* A post's line: down the left of everything that answers it, unbroken. */
+  .branch {
+    display: flex; flex-direction: column; gap: var(--gap);
+    margin: calc(-1 * var(--gap) + 0px) 0 0 14px; padding: var(--gap) 0 0 12px;
+    border-left: 2px solid var(--line);
   }
-  .aside { display: flex; flex-direction: column; }
-  .aside.step::after { bottom: calc(-1 * var(--gap)); height: calc(100% + 2 * var(--gap)); z-index: 0; }
-  /* Off the path: on the page's background, muted, to the right of the line. */
-  .offpath { padding: 2px var(--pad) 2px calc(var(--pad) + 34px); opacity: 0.8; }
-  .offpath.flush { padding-left: var(--pad); }
-  .to { margin: 4px 0 2px; font-size: 12px; }
+  /* Deep threads stop stepping in, so cards keep their width on a phone. */
+  .branch.deep { margin-left: 4px; padding-left: 6px; }
+  /* Off the path: on the page's background, muted. */
+  .offpath { padding: 0 var(--pad) 0 4px; opacity: 0.8; }
   .discussion { padding: var(--pad) calc(var(--pad) + 4px) calc(var(--pad) + 4px); }
   .new { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
   .bar { padding: 0 0 6px; border-bottom: 1px solid var(--line-soft); }
