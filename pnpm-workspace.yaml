@@ -3,5 +3,6 @@ packages:
   - apps/*
 
 onlyBuiltDependencies:
+  - "@dispat/bin"
   - esbuild
   - workerd

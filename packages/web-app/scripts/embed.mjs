@@ -1,7 +1,7 @@
 // Turns Vite's build into dist/embedded.js: the shell page's tags and every
 // built file as a string, for the worker to serve from memory. Also writes
-// about.json: every package's changelog and the libraries palm ships, for the
-// app's About page: this release's notes and the libraries palm ships.
+// about.json: palm's release notes for the About page (the written changelog, or
+// dispat's preview of what's pending) and the libraries palm ships.
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
@@ -32,34 +32,6 @@ for (const space of ["apps", "packages"]) {
 // of the internal packages that release brought in: those its notes list under
 // Dependencies, and any released the same day.
 /**
- * A release builds before dispat writes its changelog entry, so when the
- * worker's version is newer than its changelog's latest, this release's notes
- * come from the commits since the last release instead: the same
- * conventional-commit subjects dispat writes them from (those scoped to the
- * worker, as only those release it).
- */
-function pendingNotes(version, since) {
-  let subjects = [];
-  try {
-    const out = execFileSync("git", ["log", "--format=%s", `worker@${since}..HEAD`], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-    subjects = out.split("\n").filter(Boolean);
-  } catch {
-    return null;
-  }
-  const groups = { feat: [], fix: [] };
-  for (const subject of subjects) {
-    const m = /^(feat|fix)\(([^)]*)\)!?\^?:\s*(.+)$/.exec(subject);
-    if (!m || !m[2].split(",").map((x) => x.trim()).includes("worker")) continue;
-    groups[m[1]].push(m[3]);
-  }
-  if (!groups.feat.length && !groups.fix.length) return null;
-  const parts = [];
-  if (groups.feat.length) parts.push(`### Features\n\n${groups.feat.map((x) => `- ${x}`).join("\n\n")}`);
-  if (groups.fix.length) parts.push(`### Fixes\n\n${groups.fix.map((x) => `- ${x}`).join("\n\n")}`);
-  return { name: "worker", version, date: new Date().toISOString().slice(0, 10), notes: parts.join("\n\n") };
-}
-
-/**
  * A build between releases (staging, from main): how far HEAD is past the last
  * release, from `git describe` against the worker's tags. Null for a release's
  * own build (its version is already ahead of the tag) and for the release
@@ -77,33 +49,21 @@ function buildInfo(version) {
 }
 
 /**
- * What the next release would say, as dispat's preview does: every package's
- * feat, fix and perf commits since the last release (repo-wide ones release
- * nothing), breaking ones marked.
+ * The pending release notes, as dispat itself words them (`dispat preview`):
+ * every package's entry, keyed by package. Null when dispat can't run here.
  */
-function previewNotes(since) {
-  let subjects = [];
-  try {
-    subjects = execFileSync("git", ["log", "--format=%s", `worker@${since}..HEAD`], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n").filter(Boolean);
-  } catch {
-    return "";
+function dispatPreview() {
+  const local = join(repo, "node_modules/.bin/dispat");
+  for (const bin of [local, "dispat"]) {
+    if (bin === local && !existsSync(local)) continue;
+    try {
+      const out = execFileSync(bin, ["preview", "-p", "*", "--quiet-parser", "--log-level", "error"], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+      return new Map(sections(out).map((x) => [x.name, x]));
+    } catch {
+      // Not installed, or no git history: try the next, then go without.
+    }
   }
-  const groups = { feat: [], fix: [], perf: [] };
-  for (const subject of subjects) {
-    const m = /^(feat|fix|perf)\(([^)]*)\)(!?)\^?:\s*(.+)$/.exec(subject);
-    if (!m) continue;
-    const scopes = m[2].split(",").map((x) => x.trim()).filter((x) => x && x !== "repo");
-    if (!scopes.length) continue;
-    groups[m[1]].push(`- **${scopes.join(", ")}:** ${m[3] ? "⚠ breaking: " : ""}${m[4]}`);
-  }
-  return [
-    ["Features", groups.feat],
-    ["Fixes", groups.fix],
-    ["Performance", groups.perf],
-  ]
-    .filter(([, list]) => list.length)
-    .map(([title, list]) => `### ${title}\n\n${list.join("\n\n")}`)
-    .join("\n\n");
+  return null;
 }
 
 const workerVersion = readJson(join(repo, "apps/worker/package.json")).version;
@@ -111,24 +71,32 @@ const build = buildInfo(workerVersion);
 /** Appended to palm's version in a build between releases: "-7-abcdef1". */
 const buildSuffix = build ? `-${build.count}-${build.hash}` : "";
 const written = logs.get("worker")?.[0];
-const pending = written && written.version !== workerVersion ? pendingNotes(workerVersion, written.version) : null;
-const preview = build
-  ? {
-      name: "worker",
-      version: `${workerVersion}${buildSuffix}`,
-      date: new Date().toISOString().slice(0, 10),
-      notes: previewNotes(build.since) || "Nothing user-facing since the last release.",
-    }
-  : null;
-const latest = preview ?? pending ?? written;
-const release = { version: latest?.version ?? "", date: latest?.date ?? "", unreleased: !!preview, packages: [] };
-if (latest) {
-  const bumped = new Map([...latest.notes.matchAll(/^- ([\w-]+): \S+ -> (\S+)$/gm)].map((m) => [m[1], m[2]]));
-  release.packages.push({ name: "palm", version: latest.version, notes: latest.notes.replace(/\n### Dependencies[\s\S]*$/, "").trim() });
-  // Notes made from commits are palm's alone: the packages' own entries aren't written yet.
-  for (const [name, list] of pending || preview ? [] : logs) {
+const today = new Date().toISOString().slice(0, 10);
+/**
+ * Notes not yet in a CHANGELOG, from dispat: a build between releases, or a
+ * release's own build (it runs before dispat writes the entry, so the worker's
+ * version is already ahead of its changelog's latest).
+ */
+const preview = build || (written && written.version !== workerVersion) ? dispatPreview() : null;
+const pendingWorker = preview?.get("worker");
+
+const release = { version: "", date: "", unreleased: !!build && !!pendingWorker, packages: [] };
+if (pendingWorker) {
+  release.version = build ? `${workerVersion}${buildSuffix}` : pendingWorker.version;
+  release.date = today;
+  release.packages.push({ name: "palm", version: release.version, notes: pendingWorker.notes.replace(/\n### Dependencies[\s\S]*$/, "").trim() });
+  for (const [name, entry] of preview) if (name !== "worker") release.packages.push({ name, version: entry.version, notes: entry.notes.replace(/\n### Dependencies[\s\S]*$/, "").trim() });
+} else if (written) {
+  // The release this build is: palm's (the worker's) newest notes, and the notes
+  // of the internal packages that release brought in: those its notes list under
+  // Dependencies, and any released the same day.
+  release.version = `${written.version}${buildSuffix}`;
+  release.date = written.date;
+  const bumped = new Map([...written.notes.matchAll(/^- ([\w-]+): \S+ -> (\S+)$/gm)].map((m) => [m[1], m[2]]));
+  release.packages.push({ name: "palm", version: written.version, notes: written.notes.replace(/\n### Dependencies[\s\S]*$/, "").trim() });
+  for (const [name, list] of logs) {
     if (name === "worker") continue;
-    const section = list.find((x) => x.version === bumped.get(name)) ?? (list[0]?.date === latest.date ? list[0] : undefined);
+    const section = list.find((x) => x.version === bumped.get(name)) ?? (list[0]?.date === written.date ? list[0] : undefined);
     if (section) release.packages.push({ name, version: section.version, notes: section.notes });
   }
 }
@@ -210,4 +178,4 @@ writeFileSync(
   join(here, "../dist/embedded.d.ts"),
   `/** The stylesheet and script tags that start the app, for a page's <head>. */\nexport declare const headTags: string;\n/** Built files by path (/_palm/app/...): [content type, text]. */\nexport declare const files: Record<string, [string, string]>;\n/** Between releases, how far past the last one this build is ("-7-abcdef1"); empty in a release. */\nexport declare const buildSuffix: string;\n`,
 );
-console.log(`embedded ${Object.keys(files).length} files; ${preview ? "preview" : "release"} ${release.version} with ${release.packages.length} packages' notes, ${libraries.size} libraries`);
+console.log(`embedded ${Object.keys(files).length} files; ${pendingWorker ? "dispat preview" : "release"} ${release.version} with ${release.packages.length} packages' notes, ${libraries.size} libraries`);
