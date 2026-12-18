@@ -129,6 +129,17 @@
 
   const crossed = $derived(view ? crossPost(view.post.body) : null);
 
+  /** A new post in another community pointing back here, as lemmy-ui writes one: the original's address, then its body quoted. */
+  const crossPostHref = $derived.by(() => {
+    if (!view) return "";
+    const p = view.post;
+    const original = p.ap_id;
+    const quoted = (crossed ? crossed.rest : (p.body ?? "")).trim().split("\n").map((l) => `> ${l}`).join("\n");
+    const body = `cross-posted from: ${original}${quoted.replace(/^> $/, "") ? `\n\n${quoted}` : ""}`;
+    const q = new URLSearchParams({ kind: "community", title: p.name, body, ...(p.url ? { url: p.url } : {}) });
+    return `/compose?${q}`;
+  });
+
   async function savePost() {
     if (!auth.current) return beginSignIn();
     if (!view) return;
@@ -227,6 +238,7 @@
       </span>
       <a href="#new-comment" aria-label="Comments, {view.counts.comments}"><Icon name="comments" size={16} />{count(view.counts.comments)}</a>
       <button class:on={view.saved} aria-pressed={view.saved} aria-label={view.saved ? "Saved" : "Save"} onclick={savePost}><Icon name="bookmark" size={16} /></button>
+      <a href={crossPostHref} aria-label="Cross-post to another community" title="Cross-post"><Icon name="boost" size={16} /></a>
       <button aria-label="Share" onclick={share}><Icon name="share" size={16} /></button>
     </footer>
   </article>

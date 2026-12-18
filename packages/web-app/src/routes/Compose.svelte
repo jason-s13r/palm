@@ -9,7 +9,8 @@
 
   type Kind = "note" | "photo" | "community" | "video";
   // /compose?kind=video, as the Creator page's Publish opens it.
-  const asked = new URLSearchParams(location.search).get("kind");
+  const params = new URLSearchParams(location.search);
+  const asked = params.get("kind");
   let kind = $state<Kind>(asked === "video" || asked === "photo" || asked === "community" ? asked : "note");
   /** Trimming a video needs the studio (the server's runner). */
   let studio = $state(false);
@@ -20,7 +21,8 @@
   $effect(() => {
     if (kind === "video" && auth.current) peertube.config().then((c) => (studio = !!c.videoStudio?.enabled), () => (studio = false));
   });
-  let text = $state("");
+  // A cross-post (or a share into palm) arrives with its title, link and body filled in.
+  let text = $state(params.get("body") ?? "");
   let cw = $state("");
   let showCw = $state(false);
   let visibility = $state("public");
@@ -30,8 +32,8 @@
   /** The photo open in the editor; edits start from the picture as picked. */
   let editing = $state<number | null>(null);
   let originals = $state<File[]>([]);
-  let title = $state("");
-  let link = $state("");
+  let title = $state(params.get("title") ?? "");
+  let link = $state(params.get("url") ?? "");
   let communityId = $state<number | null>(null);
   let communities = $state<LCommunityView[]>([]);
   let busy = $state(false);
@@ -232,7 +234,7 @@
       <label class="field">Content warning<input bind:value={cw} /></label>
     {/if}
     <div class="field">
-      <span>{kind === "community" ? "Body" : kind === "video" ? "Description" : "What's on your mind?"}{#if kind === "community" || kind === "video"} <span class="muted">Markdown</span>{/if}</span>
+      <span>{kind === "community" ? "Body" : kind === "video" ? "Description" : "What's on your mind?"}{#if kind === "community" || kind === "video"}{" "}<span class="muted">Markdown</span>{/if}</span>
       <!-- Lemmy and PeerTube bodies are Markdown; Mastodon and Pixelfed posts are plain text. -->
       <Editor markdown={kind === "community" || kind === "video"} rows={kind === "note" ? 5 : 4} autofocus={kind === "note"} bind:value={text} label="Text" />
     </div>
