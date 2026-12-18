@@ -7,7 +7,7 @@
  * vote, a reply) first brings it into palm by its address.
  */
 import { auth } from "./auth.svelte.ts";
-import { lemmy, mastodon, type LPostView, type MStatus, type PTVideo } from "./api.ts";
+import { lemmy, mastodon, type LPostView, type MAccount, type MStatus, type PTVideo } from "./api.ts";
 import { router } from "./router.svelte.ts";
 
 export interface Server {
@@ -109,4 +109,26 @@ export async function openResolved(url: string): Promise<boolean> {
           : null;
   if (to) router.go(to, true);
   return to !== null;
+}
+
+/**
+ * Someone from another server, as their own server's Mastodon API tells it:
+ * palm only knows the followers it has met, and counts its server shares.
+ * Null when that server has no Mastodon API or keeps them private.
+ */
+export async function homeAccount(acct: string): Promise<{ account: MAccount; domain: string } | null> {
+  const [username, domain] = acct.replace(/^@/, "").split("@");
+  if (!username || !domain) return null;
+  try {
+    const account = await remoteGet<MAccount>(domain, "/api/v1/accounts/lookup", { acct: username });
+    return account?.id ? { account: { ...account, acct: withHost(account.acct, domain) }, domain } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The first page of someone's followers or following, from their own server. */
+export async function homePeople(domain: string, id: string, list: "followers" | "following"): Promise<MAccount[]> {
+  const people = await remoteGet<MAccount[]>(domain, `/api/v1/accounts/${id}/${list}`, { limit: 40 });
+  return Array.isArray(people) ? people.map((p) => ({ ...p, acct: withHost(p.acct, domain) })) : [];
 }

@@ -244,7 +244,7 @@ app.get("/servers", async (c) => {
 });
 
 /** Public, read-only timelines a browser may ask palm to fetch for it. */
-const REMOTE_PATHS = /^\/api\/(v1\/timelines\/public|v3\/post\/list|v3\/community\/list|v1\/videos|v1\/config\/about|v1\/server\/stats|v1\/instance|v1\/instances|v3\/site)$/;
+const REMOTE_PATHS = /^\/api\/(v1\/timelines\/public|v3\/post\/list|v3\/community\/list|v1\/videos|v1\/config\/about|v1\/server\/stats|v1\/instance|v1\/instances|v3\/site|v1\/accounts\/lookup|v1\/accounts\/[A-Za-z0-9]{1,40}\/(?:followers|following))$/;
 const MAX_REMOTE = 2_000_000;
 
 app.get("/remote", async (c) => {
@@ -255,7 +255,7 @@ app.get("/remote", async (c) => {
     return error(c, 422, "url must be an address");
   }
   if (url.protocol !== "https:" || url.port || url.username || !isDomain(url.hostname) || !REMOTE_PATHS.test(url.pathname)) {
-    return error(c, 422, "palm only reads other servers' public timelines");
+    return error(c, 422, "palm only reads other servers' public timelines and profiles");
   }
   const res = await fetch(url, { headers: { accept: "application/json", "user-agent": userAgent(c) }, signal: AbortSignal.timeout(6000) }).catch(() => null);
   if (!res) return c.json({ error: "The server didn't answer" }, 502);

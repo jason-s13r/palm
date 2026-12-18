@@ -4,6 +4,7 @@
   import HumanBadge from "../components/HumanBadge.svelte";
   import { count, mastodon, type MAccount } from "../lib/api.ts";
   import { site } from "../lib/site.svelte.ts";
+  import { homeAccount, homePeople } from "../lib/remote.ts";
 
   let { acct, list }: { acct: string; list: "followers" | "following" } = $props();
 
@@ -12,6 +13,9 @@
   let loading = $state(false);
   let done = $state(false);
   let error = $state("");
+  /** For someone on another server: their own server's view, when it shares one. */
+  let home = $state<{ account: MAccount; domain: string } | null>(null);
+  let homeTried = $state(false);
 
   const normal = $derived(acct.endsWith(`@${site.domain}`) ? acct.slice(0, -site.domain.length - 1) : acct);
 
@@ -19,6 +23,22 @@
     if (!owner || loading) return;
     loading = true;
     try {
+      if (normal.includes("@") && reset) {
+        // Ask their own server first: palm only knows the people it has met.
+        if (!homeTried) {
+          home = await homeAccount(normal);
+          homeTried = true;
+          if (home) owner = { ...owner, followers_count: home.account.followers_count, following_count: home.account.following_count };
+        }
+        if (home) {
+          const got = await homePeople(home.domain, home.account.id, list).catch(() => null);
+          if (got) {
+            people = got;
+            done = true;
+            return;
+          }
+        }
+      }
       const max = reset ? undefined : people.at(-1)?.id;
       const page = await (list === "followers" ? mastodon.followers(owner.id, max) : mastodon.following(owner.id, max));
       people = reset ? page : [...people, ...page.filter((p) => !people.some((x) => x.id === p.id))];
@@ -33,6 +53,8 @@
   $effect(() => {
     const want = normal;
     owner = null;
+    home = null;
+    homeTried = false;
     people = [];
     error = "";
     mastodon.lookup(want).then((a) => (owner = a), (e: unknown) => (error = String(e)));
@@ -75,6 +97,7 @@
   </ul>
   {#if !loading && owner && !people.length}<p class="empty">{list === "followers" ? "No followers yet." : "Not following anyone yet."}</p>{/if}
   {#if loading}<p class="empty">Loading…</p>{/if}
+  {#if home && people.length >= 40}<a class="btn quiet more" href="https://{home.domain}/@{home.account.username}/{list}" data-external>See all on {home.domain}</a>{/if}
   {#if people.length && !done && !loading}<button class="btn quiet more" onclick={() => load()}>Load more</button>{/if}
   {#if error}<div class="error">{error}</div>{/if}
 </section>
@@ -97,5 +120,5 @@
   .person { display: flex; gap: 10px; align-items: center; padding: 10px calc(var(--pad) + 4px); color: var(--ink); }
   .names { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; font-size: 14px; }
   .names .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .more { display: block; margin: 8px auto 12px; }
+  .more { display: block; width: fit-content; margin: 8px auto 12px; }
 </style>

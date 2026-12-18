@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { homeAccount } from "../lib/remote.ts";
   import { appendUnique } from "../lib/unique.ts";
   import { untrack } from "svelte";
   import Avatar from "../components/Avatar.svelte";
@@ -48,6 +49,11 @@
     mastodon.lookup(want).then(
       (a) => {
         account = a;
+        // Their own server knows their counts; palm only knows what it has met.
+        if (want.includes("@"))
+          homeAccount(want).then((h) => {
+            if (h && account?.id === a.id) account = { ...account, followers_count: h.account.followers_count, following_count: h.account.following_count, statuses_count: Math.max(h.account.statuses_count, account.statuses_count) };
+          });
         if (auth.current && auth.current.id !== a.id) mastodon.relationships(a.id).then((r) => (rel = r[0] ?? null), () => undefined);
       },
       (e: unknown) => (error = e instanceof Error && /not found|404/i.test(e.message) ? "There's no one by that name here." : String(e)),
