@@ -8,7 +8,7 @@
   import VideoCard from "../components/VideoCard.svelte";
   import { acctOf, ago, count, isImageLink, lemmy, peertube, type LCommentView, type LCommunityView, type LPostView, type PTVideo } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
-  import { player } from "../lib/player.svelte.ts";
+  import { fromLemmyPost, player } from "../lib/player.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
   import { markdown } from "../lib/sanitize.ts";
   import { crossPost } from "../lib/crosspost.ts";
@@ -128,6 +128,8 @@
   }
 
   const crossed = $derived(view ? crossPost(view.post.body) : null);
+  /** A Lemmy post whose link is a video file, playable here. */
+  const postVideo = $derived(view && !video ? fromLemmyPost(view.post, view.creator, `/post/${view.post.id}`) : null);
 
   /** A new post in another community pointing back here, as lemmy-ui writes one: the original's address, then its body quoted. */
   const crossPostHref = $derived.by(() => {
@@ -219,11 +221,24 @@
       <button class="pic-button" aria-label="View picture" onclick={() => lightbox.open([{ src: view!.post.url!, alt: view!.post.alt_text ?? view!.post.name, original: view!.post.url ?? null }])}>
         <img class="pic" src={view.post.thumbnail_url ?? view.post.url} alt={view.post.alt_text ?? ""} />
       </button>
+    {:else if postVideo}
+      <!-- A video post (its link is a video file): plays in palm's player. -->
+      <button class="video-still" aria-label="Play {view.post.name}" onclick={() => player.play(postVideo!)}>
+        {#if view.post.thumbnail_url}<img src={view.post.thumbnail_url} alt="" />{/if}
+        <span class="play" aria-hidden="true"><Icon name="play" size={32} /></span>
+      </button>
     {:else if view.post.url}
-      <a class="link" href={view.post.url} target="_blank" rel="noopener"><Icon name="link" size={16} /> {view.post.url}</a>
-    {/if}
-    {#if view.post.thumbnail_url && !isImageLink(view.post) && !(crossed ? crossed.rest : view.post.body)}
-      <button class="pic-button" aria-label="View picture" onclick={() => lightbox.open([{ src: /\.(jpe?g|png|gif|webp|avif)(\?|$)/i.test(view!.post.url ?? "") ? view!.post.url! : view!.post.thumbnail_url!, alt: view!.post.alt_text ?? view!.post.name, original: view!.post.url ?? null }])}>
+      <!-- A link post: its preview card, as in the feed, with the full address. -->
+      <a class="link-card" href={view.post.url} target="_blank" rel="noopener">
+        {#if view.post.thumbnail_url}<img src={view.post.thumbnail_url} alt="" loading="lazy" />{:else}<span class="glyph"><Icon name="link" size={18} /></span>{/if}
+        <span class="lc-text">
+          {#if view.post.embed_title}<strong>{view.post.embed_title}</strong>{/if}
+          {#if view.post.embed_description}<span class="lc-desc">{view.post.embed_description}</span>{/if}
+          <span class="meta">{view.post.url.replace(/^https?:\/\/(www\.)?/, "")}</span>
+        </span>
+      </a>
+    {:else if view.post.thumbnail_url}
+      <button class="pic-button" aria-label="View picture" onclick={() => lightbox.open([{ src: view!.post.thumbnail_url!, alt: view!.post.alt_text ?? view!.post.name, original: null }])}>
         <img class="pic" src={view.post.thumbnail_url} alt={view.post.alt_text ?? ""} />
       </button>
     {/if}
@@ -275,6 +290,15 @@
 {/if}
 
 <style>
+  .link-card { display: flex; align-items: center; gap: 12px; margin-top: 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; color: var(--ink); }
+  .link-card:hover { text-decoration: none; border-color: var(--ink-2); }
+  .link-card img, .link-card .glyph { width: 96px; height: 96px; object-fit: cover; flex-shrink: 0; background: var(--sunk); display: flex; align-items: center; justify-content: center; color: var(--muted); }
+  .lc-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 10px 8px 0; font-size: 14px; line-height: 1.35; }
+  .lc-text .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lc-desc { color: var(--ink-2); font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .video-still { position: relative; display: block; width: 100%; margin-top: 10px; padding: 0; aspect-ratio: 16 / 9; background: #26272a; border-radius: var(--radius-sm); overflow: hidden; }
+  .video-still img { width: 100%; height: 100%; object-fit: cover; }
+  .video-still .play { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; filter: drop-shadow(0 1px 4px rgb(0 0 0 / 0.5)); }
   .crossed-card { display: flex; align-items: center; gap: 10px; margin: 10px 0 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--ink); background: var(--sunk); }
   .crossed-card:hover { text-decoration: none; border-color: var(--ink-2); }
   .crossed-card > span { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; font-size: 14px; }
@@ -294,7 +318,6 @@
   .where { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .community { font-size: 12px; font-weight: 600; color: var(--community); }
   .thread h1 { margin: 8px 0 0; font-size: 22px; line-height: 1.3; }
-  .link { display: inline-flex; gap: 6px; align-items: center; margin-top: 8px; font-size: 14px; word-break: break-all; }
   .pic { margin-top: 10px; border-radius: var(--radius-sm); max-height: 520px; }
   .body { margin-top: 10px; }
   .thread > .actions { margin: 8px -8px 0; }
