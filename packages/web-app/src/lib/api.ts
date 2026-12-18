@@ -478,6 +478,10 @@ export const palm = {
   unvouch: (url: string) => call<null>("DELETE", "/api/palm/v1/vouches", { query: { url } }),
   /** Who a person or site vouches for (null: no human.json found), and who palm knows vouches for them. */
   vouchesOf: (url: string) => get<{ url: string; vouches: string[] | null; vouched_by: string[] }>("/api/palm/v1/humans/vouches", { url }),
+  /** Admins: what palm has cached about other servers. */
+  cachedServers: () => get<{ servers: { host: string; counts: Record<string, number>; total: number; missingKeys: number }[] }>("/api/palm/v1/admin/cache"),
+  /** Admins: forget one server's cache, or every server's with no host. */
+  clearCache: (host?: string) => call<{ cleared: number }>("DELETE", "/api/palm/v1/admin/cache", host ? { query: { host } } : {}),
 };
 
 /** A URL as human.json compares them (palm stores them so too). */

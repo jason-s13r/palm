@@ -129,6 +129,88 @@ export async function kvList(db: D1Database, prefix: readonly string[]): Promise
   return results.map((r) => ({ key: r.key.split(SEP), value: JSON.parse(r.value) as unknown }));
 }
 
+// --- clearing what palm remembers about another server ------------------------------------
+
+/**
+ * Fedify's cached facts about other servers, by kind. Activity IDs already
+ * seen (activityIdempotence) aren't a cache to clear: they keep a delivery
+ * from being handled twice.
+ */
+const CACHE_KINDS = ["remoteDocument", "publicKey", "httpMessageSignaturesSpec"];
+const KIND_LABELS: Record<string, string> = { remoteDocument: "documents", publicKey: "keys", httpMessageSignaturesSpec: "signature style" };
+
+/** The server a cache key is about: the host of the URL in it. */
+function hostOfKey(key: string): string | null {
+  const m = /https?:\/\/([^/#?\s\u001f]+)/i.exec(key.split(SEP).slice(2).join(SEP));
+  return m ? m[1]!.toLowerCase() : null;
+}
+
+export interface CachedServer {
+  host: string;
+  /** Entries by kind: documents, keys, signature style. */
+  counts: Record<string, number>;
+  total: number;
+  /** A key cached as missing: why a server's signatures can keep failing. */
+  missingKeys: number;
+}
+
+/** What palm has cached about other servers, the most first. */
+export async function cachedServers(db: D1Database): Promise<CachedServer[]> {
+  const { results } = await db
+    .prepare(`SELECT key, value = 'null' AS missing FROM fedify_kv WHERE ${CACHE_KINDS.map(() => "key LIKE ?").join(" OR ")}`)
+    .bind(...CACHE_KINDS.map((k) => `_fedify${SEP}${k}${SEP}%`))
+    .all<{ key: string; missing: number }>();
+  const byHost = new Map<string, CachedServer>();
+  for (const r of results) {
+    const host = hostOfKey(r.key);
+    if (!host) continue;
+    const kind = KIND_LABELS[r.key.split(SEP)[1] ?? ""] ?? "other";
+    const entry = byHost.get(host) ?? { host, counts: {}, total: 0, missingKeys: 0 };
+    entry.counts[kind] = (entry.counts[kind] ?? 0) + 1;
+    entry.total++;
+    if (r.missing && kind === "keys") entry.missingKeys++;
+    byHost.set(host, entry);
+  }
+  return [...byHost.values()].sort((a, b) => b.missingKeys - a.missingKeys || b.total - a.total);
+}
+
+/**
+ * Forgets what palm cached about a server (every server, with no host): its
+ * documents, keys and signature style in Fedify's store, its software and
+ * human.json files; and marks its people and communities for a fresh fetch.
+ * Returns how many cache entries went.
+ */
+export async function clearServerCache(db: D1Database, host: string | null): Promise<number> {
+  const h = host?.toLowerCase() ?? null;
+  const kinds = CACHE_KINDS.map((k) => `_fedify${SEP}${k}${SEP}`);
+  let cleared = 0;
+  for (const prefix of kinds) {
+    const res = h
+      ? await db
+          .prepare("DELETE FROM fedify_kv WHERE key LIKE ? AND (key LIKE ? OR key LIKE ?)")
+          .bind(`${prefix}%`, `${prefix}%://${h}/%`, `${prefix}%://${h}`)
+          .run()
+      : await db.prepare("DELETE FROM fedify_kv WHERE key LIKE ?").bind(`${prefix}%`).run();
+    cleared += res.meta.changes ?? 0;
+  }
+  if (h) {
+    await db.batch([
+      db.prepare("DELETE FROM server_software WHERE domain = ?").bind(h),
+      db.prepare("DELETE FROM human_docs WHERE url LIKE ? OR url LIKE ?").bind(`https://${h}/%`, `http://${h}/%`),
+      db.prepare("UPDATE accounts SET fetched_at = 0 WHERE ap_id LIKE ? OR ap_id LIKE ?").bind(`https://${h}/%`, `http://${h}/%`),
+      db.prepare("UPDATE communities SET fetched_at = 0 WHERE ap_id LIKE ? OR ap_id LIKE ?").bind(`https://${h}/%`, `http://${h}/%`),
+    ]);
+  } else {
+    await db.batch([
+      db.prepare("DELETE FROM server_software"),
+      db.prepare("DELETE FROM human_docs"),
+      db.prepare("UPDATE accounts SET fetched_at = 0 WHERE ap_id IS NOT NULL"),
+      db.prepare("UPDATE communities SET fetched_at = 0 WHERE ap_id IS NOT NULL"),
+    ]);
+  }
+  return cleared;
+}
+
 /** Deletes expired cache entries; run from the scheduled handler. */
 export async function kvPurgeExpired(db: D1Database): Promise<void> {
   await db.prepare("DELETE FROM fedify_kv WHERE expires_at IS NOT NULL AND expires_at <= ?").bind(now()).run();

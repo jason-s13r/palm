@@ -46,6 +46,8 @@ export {
   kvList,
   kvPurgeExpired,
   kvSet,
+  cachedServers,
+  clearServerCache,
   removeFollower,
 } from "./federation.ts";
 export type { Follower, KeyAlgorithm, StoredKeyPair } from "./federation.ts";
@@ -275,6 +277,7 @@ export {
 export type { QuoteAuthorizationRow, QuotePolicy, QuoteState } from "./quotes.ts";
 export { MAX_STORIES, STORY_SECONDS, busiestServers, createStory, endStory, followedServers, followerIdsMatching, followsAccount, isLive, knownSoftware, liveStoriesOf, liveStoryCount, publishStory, recordStoryView, rememberSoftware, removeEndedStories, storiesFor, storyByApId, storyById, storyViewers } from "./stories.ts";
 export type { NewStory, Story } from "./stories.ts";
+export type { CachedServer } from "./federation.ts";
 export {
   channelOwnerId,
   channelOwnerOf,

@@ -1,5 +1,5 @@
 import type { RequestContext } from "@palm/core";
-import { accountById, addVouch, busiestServers, covers, followedServers, humanDocs, knownSoftware, rememberSoftware, humanUrl, localVouches, MAX_VOUCHES, removeVouch, storeHumanDoc, tokenGrant, vouchersOf, vouchesOf, type Account } from "@palm/db";
+import { accountById, addVouch, cachedServers, clearServerCache, busiestServers, covers, followedServers, humanDocs, knownSoftware, rememberSoftware, humanUrl, localVouches, MAX_VOUCHES, removeVouch, storeHumanDoc, tokenGrant, vouchersOf, vouchesOf, type Account } from "@palm/db";
 import { Hono, type Context } from "hono";
 
 /**
@@ -26,6 +26,10 @@ import { Hono, type Context } from "hono";
  * apis says which client APIs a server answers (mastodon, lemmy, peertube).
  *   GET    /api/palm/v1/remote?url=…   another server's public timeline, for
  *          browsers its CORS rules keep out; read-only, a few paths only.
+ *
+ * Admins: what palm has cached about other servers, and clearing it.
+ *   GET    /api/palm/v1/admin/cache            → { servers: [{ host, counts, total, missingKeys }] }
+ *   DELETE /api/palm/v1/admin/cache?host=…      → { cleared }   (no host: every server)
  */
 
 type Env = { Bindings: RequestContext; Variables: { account: Account; scopes: string[] } };
@@ -52,6 +56,24 @@ app.use("*", async (c, next) => {
   c.set("account", account);
   c.set("scopes", scopes);
   await next();
+});
+
+// --- admins: the cache of other servers ------------------------------------------------
+
+const isAdmin = (account: Account) => account.role === "admin";
+
+app.get("/admin/cache", async (c) => {
+  if (!isAdmin(c.get("account"))) return error(c, 403, "Admins only");
+  return c.json({ servers: await cachedServers(c.env.bindings.DB) });
+});
+
+app.delete("/admin/cache", async (c) => {
+  if (!isAdmin(c.get("account"))) return error(c, 403, "Admins only");
+  const host = c.req.query("host")?.trim().toLowerCase() || null;
+  if (host && !/^[a-z0-9.-]+(:\d+)?$/.test(host)) return error(c, 422, "That isn't a server's name");
+  const cleared = await clearServerCache(c.env.bindings.DB, host);
+  console.log(JSON.stringify({ palm: "cache_cleared", host, cleared, by: c.get("account").username }));
+  return c.json({ cleared });
 });
 
 app.get("/vouches", async (c) => {

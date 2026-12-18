@@ -45,3 +45,27 @@ describe("Mastodon's account search", () => {
     expect(followed.map((a) => a.username)).toEqual(["searchfriend"]);
   });
 });
+
+describe("palm API: the cache of other servers", () => {
+  it("lists what's cached per server, a key cached as missing first, and lets an admin clear one server", async () => {
+    const S = "\u001f";
+    const put = (key: string, value: string) => db.prepare("INSERT OR REPLACE INTO fedify_kv (key, value, expires_at) VALUES (?, ?, NULL)").bind(key, value).run();
+    await put(`_fedify${S}remoteDocument${S}https://broken.example/c/x`, "{}");
+    await put(`_fedify${S}publicKey${S}3${S}https://broken.example/c/x#main-key`, "null");
+    await put(`_fedify${S}remoteDocument${S}https://fine.example/users/a`, "{}");
+    await put(`_fedify${S}activityIdempotence${S}https://palm.test${S}https://broken.example/a/1${S}inbox`, "true");
+
+    const user = await mastodonToken(await createAccount("cache_user", "pw-pw-pw"));
+    expect((await worker.fetch(`${SITE}/api/palm/v1/admin/cache`, { headers: auth(user) })).status).toBe(403);
+
+    const admin = await mastodonToken(await createAccount("cache_admin", "pw-pw-pw", "admin"));
+    const list = await (await worker.fetch(`${SITE}/api/palm/v1/admin/cache`, { headers: auth(admin) })).json<{ servers: { host: string; total: number; missingKeys: number }[] }>();
+    expect(list.servers[0]).toMatchObject({ host: "broken.example", total: 2, missingKeys: 1 });
+
+    const cleared = await worker.fetch(`${SITE}/api/palm/v1/admin/cache?host=broken.example`, { method: "DELETE", headers: auth(admin) });
+    expect(await cleared.json()).toEqual({ cleared: 2 });
+    const left = await db.prepare("SELECT key FROM fedify_kv WHERE key LIKE '%example%'").all<{ key: string }>();
+    // The other server's entry stays, and so does the record of an activity already handled.
+    expect(left.results.map((r) => r.key.split(S)[1]).sort()).toEqual(["activityIdempotence", "remoteDocument"]);
+  });
+});

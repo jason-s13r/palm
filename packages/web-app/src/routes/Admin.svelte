@@ -1,6 +1,6 @@
 <script lang="ts">
   import ServerFigures from "../components/ServerFigures.svelte";
-  import { acctOf, ago, lemmy, type LPerson, type LReport } from "../lib/api.ts";
+  import { acctOf, ago, lemmy, palm, type LPerson, type LReport } from "../lib/api.ts";
   import { auth } from "../lib/auth.svelte.ts";
   import { markdown } from "../lib/sanitize.ts";
   import { site } from "../lib/site.svelte.ts";
@@ -22,6 +22,31 @@
 
   const isAdmin = $derived(!!auth.current?.admin);
 
+  /** What palm has cached about other servers: their documents, keys and signature style. */
+  type Cached = { host: string; counts: Record<string, number>; total: number; missingKeys: number };
+  let cached = $state<Cached[] | null>(null);
+  let cacheFilter = $state("");
+  let clearing = $state<string | null>(null);
+  const shownCache = $derived((cached ?? []).filter((c) => !cacheFilter.trim() || c.host.includes(cacheFilter.trim().toLowerCase())).slice(0, 50));
+
+  async function loadCache() {
+    cached = (await palm.cachedServers().catch(() => ({ servers: [] }))).servers;
+  }
+
+  async function clearCache(host?: string) {
+    if (!host && !confirm("Forget what palm has cached about every other server? It fetches it again as needed.")) return;
+    clearing = host ?? "*";
+    try {
+      const { cleared } = await palm.clearCache(host);
+      notice = `Cleared ${cleared} cached ${cleared === 1 ? "entry" : "entries"}${host ? ` for ${host}` : ""}.`;
+      await loadCache();
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      clearing = null;
+    }
+  }
+
   async function load() {
     loading = true;
     error = "";
@@ -32,6 +57,7 @@
       );
       banned = b.banned.map((x) => x.person);
       blocked = i.federated_instances.blocked.map((x) => x.domain).sort();
+      void loadCache();
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -151,9 +177,37 @@
       {#if !loading}<p class="empty">None.</p>{/if}
     {/each}
   </section>
+
+  <section class="card list">
+    <h2>Cached servers</h2>
+    <p class="meta">Other servers' actors, keys and signature style, as palm keeps them. Clearing one makes palm fetch it again: the fix for signatures that keep failing, such as a key cached as missing.</p>
+    <div class="add">
+      <input bind:value={cacheFilter} placeholder="Find a server" aria-label="Find a cached server" />
+      <button class="btn quiet danger" disabled={clearing !== null} onclick={() => clearCache()}>{clearing === "*" ? "Clearing…" : "Clear all"}</button>
+    </div>
+    {#if cached === null}
+      <p class="empty">Loading…</p>
+    {:else}
+      {#each shownCache as c (c.host)}
+        <div class="row">
+          <span class="grow">
+            <span class="mono">{c.host}</span>
+            <span class="meta cache-counts">{Object.entries(c.counts).map(([k, n]) => `${n} ${k}`).join(" · ")}{#if c.missingKeys}{" · "}<strong class="missing">{c.missingKeys} key{c.missingKeys === 1 ? "" : "s"} missing</strong>{/if}</span>
+          </span>
+          <button class="btn quiet" disabled={clearing !== null} onclick={() => clearCache(c.host)}>{clearing === c.host ? "Clearing…" : "Clear"}</button>
+        </div>
+      {:else}
+        <p class="empty">Nothing cached.</p>
+      {/each}
+      {#if (cached?.length ?? 0) > shownCache.length}<p class="meta">{(cached?.length ?? 0) - shownCache.length} more: search to find one.</p>{/if}
+    {/if}
+  </section>
 {/if}
 
 <style>
+  .list > .meta { padding: 0 var(--pad); margin: 0 0 6px; font-size: 13px; }
+  .cache-counts { display: block; margin: 2px 0 0; font-size: 12px; }
+  .missing { color: var(--danger, #b3261e); }
   .pad { padding: var(--pad) calc(var(--pad) + 4px); }
   h1 { margin: 0 0 4px; font-size: 21px; }
   .meta { margin: 8px 0 0; }
