@@ -1,5 +1,18 @@
 # Changelog
 
+## web-app@0.8.0 (2026-12-18)
+
+### Features
+
+- videos play in the card they're tapped in, moving to the floating player when scrolled away and back when scrolled to
+
+### Fixes
+
+- the About page asks for its notes by palm's version, so a copy cached from the last release isn't shown
+
+- a release's About page carries its own notes, made from its commits since dispat writes the changelog after building
+
+
 ## web-app@0.7.0 (2026-12-18)
 
 ### Features
