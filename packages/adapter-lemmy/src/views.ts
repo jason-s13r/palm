@@ -287,6 +287,12 @@ export function imageType(url: string): string | null {
   return /\/pictrs\/image\/[^/?]+$/.test(url) ? "image/jpeg" : null;
 }
 
+/** A link's video type, from its extension. */
+export function videoType(url: string): string | null {
+  const ext = /\.(mp4|m4v|webm|mov)(\?|$)/i.exec(url)?.[1]?.toLowerCase();
+  return ext ? (ext === "mov" ? "video/quicktime" : ext === "m4v" ? "video/mp4" : `video/${ext}`) : null;
+}
+
 /** A post's or comment's ActivityPub ID. */
 const apIdOf = (p: PostIdentity, author: Account) => postApId(author.domain, p);
 
@@ -301,7 +307,9 @@ export function post(ctx: RequestContext, p: ThreadPost, creator?: Account): Pos
           thumbnail_url: p.linkUrl.startsWith(`https://${ctx.domain.domain}/`) ? p.linkUrl : urls.proxy(ctx.domain.domain, p.linkUrl),
           url_content_type: imageType(p.linkUrl)!,
         }
-      : {}),
+      : p.linkUrl && videoType(p.linkUrl)
+        ? { url_content_type: videoType(p.linkUrl)! }
+        : {}),
     ...(p.contentSource ? { body: p.contentSource } : {}),
     creator_id: p.accountId,
     community_id: p.communityId ?? 0,

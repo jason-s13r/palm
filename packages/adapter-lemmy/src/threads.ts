@@ -224,14 +224,17 @@ const isPicture = (a: { url: string; mediaType: string | null }) => a.mediaType?
  * A post as Lemmy apps want it. A status gets a title from its text; any post
  * without a link gets its first picture as the link (a local post's from the
  * media table, another server's from the attachments it sent), which is how
- * Lemmy apps tell an image post.
+ * Lemmy apps tell an image post; without a picture, its first video.
  */
 function asLemmyPost<T extends ThreadPost>(p: T, domain: string, media?: Media[]): T {
   const titled = p.communityId === null ? { title: statusTitle(p) } : {};
   if (p.linkUrl) return { ...p, ...titled };
   const local = media?.find((m) => m.contentType.startsWith("image/"));
-  const picture = local ? urls.media(domain, local.file) : p.attachments.find(isPicture)?.url;
-  return { ...p, ...titled, linkUrl: picture ?? null };
+  // A picture first; failing that another server's video, which Lemmy apps play
+  // from a link to the file (videos here get embed_video_url from their row).
+  const remote = p.attachments.find(isPicture) ?? p.attachments.find((a) => a.mediaType?.startsWith("video/"));
+  const file = local ? urls.media(domain, local.file) : remote?.url;
+  return { ...p, ...titled, linkUrl: file ?? null };
 }
 
 /** Local posts' uploads, for those without a link. */
