@@ -1,5 +1,24 @@
 # Changelog
 
+## worker@0.28.0 (2026-12-18)
+
+### Features
+
+- chat threads, polls, custom emoji, private channels and group DMs
+
+- push notifications in the web app: a service worker and manifest, a Notifications setting, chat messages pushed (every message in small groups, mentions and replies in big ones), and DM pushes that open Chat
+
+- chat webhooks in Discord's format, and voice messages (audio uploads, which Mastodon apps can attach too)
+
+### Dependencies
+
+- core: 1.11.0 -> 1.12.0
+- db: 0.17.0 -> 0.18.0
+- adapter-mastodon: 0.16.0 -> 0.17.0
+- federation: 0.14.0 -> 0.15.0
+- web: 0.11.0 -> 0.12.0
+
+
 ## worker@0.27.0 (2026-12-18)
 
 ### Features

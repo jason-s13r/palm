@@ -1,5 +1,19 @@
 # Changelog
 
+## federation@0.15.0 (2026-12-18)
+
+### Features
+
+- chat threads, polls, custom emoji, private channels and group DMs
+
+- chat webhooks in Discord's format, and voice messages (audio uploads, which Mastodon apps can attach too)
+
+### Dependencies
+
+- core: 1.11.0 -> 1.12.0
+- db: 0.17.0 -> 0.18.0
+
+
 ## federation@0.14.0 (2026-12-18)
 
 ### Features

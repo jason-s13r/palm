@@ -1,5 +1,16 @@
 # Changelog
 
+## web-app@0.12.0 (2026-12-18)
+
+### Features
+
+- chat threads, polls, custom emoji, private channels and group DMs
+
+- push notifications in the web app: a service worker and manifest, a Notifications setting, chat messages pushed (every message in small groups, mentions and replies in big ones), and DM pushes that open Chat
+
+- chat webhooks in Discord's format, and voice messages (audio uploads, which Mastodon apps can attach too)
+
+
 ## web-app@0.11.0 (2026-12-18)
 
 ### Features

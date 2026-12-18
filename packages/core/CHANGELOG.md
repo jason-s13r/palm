@@ -1,5 +1,12 @@
 # Changelog
 
+## core@1.12.0 (2026-12-18)
+
+### Features
+
+- chat threads, polls, custom emoji, private channels and group DMs
+
+
 ## core@1.11.0 (2026-12-18)
 
 ### Features
