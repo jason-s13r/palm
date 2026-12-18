@@ -7,15 +7,20 @@
   import Icon from "../components/Icon.svelte";
   import { ago, type MAccount } from "../lib/api.ts";
   import { auth } from "../lib/auth.svelte.ts";
-  import { chat, chatApi, chatHref, type ChatServer, type ChatServerFull } from "../lib/chat.svelte.ts";
+  import { chat, chatApi, chatHref, type ChatChannel, type ChatServer, type ChatServerFull } from "../lib/chat.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
 
+  /**
+   * Chat, laid out as Discord does: a rail of servers (and Direct messages)
+   * down the left, the open server's channels beside it, and the
+   * conversation. On phones the rail and the list share the screen, and a
+   * conversation opens over them.
+   */
   let { server: serverId, channel: channelId, dm }: { server?: string | undefined; channel?: string | undefined; dm?: string | undefined } = $props();
 
   let filter = $state("");
   let dialog = $state<"" | "create" | "join" | "dm">("");
   let settings = $state(false);
-  let channelsOpen = $state(false);
   // A server not in the list (a public one here, opened by its address).
   let visiting = $state<ChatServerFull | null>(null);
   let error = $state("");
@@ -33,20 +38,25 @@
     untrack(() => chat.start());
   });
 
+  const wide = () => matchMedia("(min-width: 761px)").matches;
+
   const current = $derived<ChatServer | null>(serverId ? (chat.servers.find((s) => s.id === serverId) ?? visiting) : null);
   const texts = $derived(current?.channels.filter((c) => c.kind === "text") ?? []);
   const channel = $derived(current ? (texts.find((c) => c.id === channelId) ?? null) : null);
+  /** Whether a conversation is open (on phones it covers the lists). */
+  const open = $derived(!!(dm || (current && channel)));
 
-  // Opening a server goes to its first unread channel, or its first.
+  // On a wide screen, opening a server opens its first unread channel, or its first.
   $effect(() => {
-    if (!current || channelId || !texts.length) return;
+    if (!current || channelId || !texts.length || !current.state) return;
+    if (!untrack(wide)) return;
     const pick = texts.find((c) => (c.unread ?? 0) > 0) ?? texts[0]!;
     untrack(() => router.go(chatHref(current, pick), true));
   });
 
   // The address carries the server's and channel's names, kept up to date as they're renamed.
   $effect(() => {
-    if (!current || !channel) return;
+    if (!current) return;
     const href = chatHref(current, channel);
     if (decodeURIComponent(router.path) !== decodeURIComponent(href)) untrack(() => router.go(href + router.search, true));
   });
@@ -67,63 +77,63 @@
   });
 
   const unreadIn = (s: ChatServer) => s.channels.reduce((n, c) => n + (c.unread ?? 0), 0);
-  const lastIn = (s: ChatServer) =>
-    s.channels
-      .map((c) => c.last_message)
-      .filter((m): m is NonNullable<typeof m> => !!m)
-      .sort((a, b) => Number(b.id) - Number(a.id))[0];
+  const dmUnread = $derived(chat.conversations.filter((c) => c.unread && c.accounts.length === 1).length);
 
-  interface Row {
+  /** Channels in order, each under its category (uncategorised first). */
+  const grouped = $derived.by(() => {
+    if (!current) return [] as { category: ChatChannel | null; channels: ChatChannel[] }[];
+    const all = current.channels;
+    const categories = all.filter((c) => c.kind === "category");
+    const loose = all.filter((c) => c.kind !== "category" && !categories.some((k) => k.id === c.category_id));
+    const q = filter.trim().toLowerCase();
+    const keep = (c: ChatChannel) => !q || c.name.toLowerCase().includes(q);
+    return [
+      { category: null, channels: loose.filter(keep) },
+      ...categories.map((k) => ({ category: k, channels: all.filter((c) => c.category_id === k.id && c.kind !== "category").filter(keep) })),
+    ].filter((g) => g.channels.length || g.category);
+  });
+
+  interface DmRow {
     key: string;
     href: string;
     name: string;
     avatar: string | null;
     preview: string;
     at: string | null;
-    unread: number;
+    unread: boolean;
     active: boolean;
-    badge?: string;
   }
 
-  const rows = $derived.by<Row[]>(() => {
+  const dms = $derived.by<DmRow[]>(() => {
     const me = auth.current?.id;
-    const servers: Row[] = chat.servers.map((s) => {
-      const last = lastIn(s);
-      return {
-        key: `s${s.id}`,
-        href: chatHref(s),
-        name: s.name,
-        avatar: s.icon,
-        preview: s.state === "pending" ? `Waiting for ${s.domain}…` : last ? `${last.mine ? "You" : (last.account?.display_name ?? "")}: ${last.deleted ? "deleted a message" : last.text || "📎 Attachment"}` : `${s.handle}`,
-        at: last?.created_at ?? null,
-        unread: unreadIn(s),
-        active: s.id === serverId,
-        ...(s.local ? {} : { badge: s.domain }),
-      };
-    });
-    const dms: Row[] = chat.conversations
+    const q = filter.trim().toLowerCase();
+    return chat.conversations
       .filter((c) => c.accounts.length === 1)
       .map((c) => {
         const other = c.accounts[0]!;
         const text = (c.last_status?.content ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replace(/^(@[\w.-]+(@[\w.-]+)?\s*)+/, "").trim();
         return {
-          key: `d${c.id}`,
+          key: c.id,
           href: `/chat/dm/${other.id}?c=${c.id}`,
           name: other.display_name || other.username,
           avatar: other.avatar,
           preview: `${c.last_status?.account.id === me ? "You: " : ""}${text || "Picture"}`,
           at: c.last_status?.created_at ?? null,
-          unread: c.unread ? 1 : 0,
+          unread: c.unread,
           active: dm === other.id,
         };
-      });
-    const all = [...servers, ...dms].sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
-    const q = filter.trim().toLowerCase();
-    return q ? all.filter((r) => r.name.toLowerCase().includes(q)) : all;
+      })
+      .filter((r) => !q || r.name.toLowerCase().includes(q))
+      .sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
   });
 
+  const preview = (c: ChatChannel) => {
+    const m = c.last_message;
+    if (!m) return c.topic ?? "";
+    return `${m.mine ? "You" : (m.account?.display_name ?? "")}: ${m.deleted ? "deleted a message" : m.text || "📎 Attachment"}`;
+  };
+
   const conversationId = $derived(new URLSearchParams(router.search).get("c"));
-  const open = $derived(!!(serverId || dm));
 
   async function create(e: Event) {
     e.preventDefault();
@@ -177,100 +187,132 @@
     dialog = "";
     error = "";
   }
+
+  // The filter is per list.
+  $effect(() => {
+    void serverId;
+    filter = "";
+  });
 </script>
 
-<svelte:window onkeydown={(e) => e.key === "Escape" && (close(), (channelsOpen = false))} />
+<svelte:window onkeydown={(e) => e.key === "Escape" && close()} />
 
 {#if !auth.current}
   <div class="empty card">Sign in to chat.</div>
 {:else}
   <div class="chat" class:open>
-    <aside class="list" aria-label="Chats">
-      <header>
-        <h1>Chat</h1>
-        <button class="icon" aria-label="New message" title="New message" onclick={() => (dialog = "dm")}><Icon name="edit" size={19} /></button>
-        <button class="icon" aria-label="Join a server" title="Join a server" onclick={() => (dialog = "join")}><Icon name="link" size={19} /></button>
-        <button class="icon" aria-label="New server" title="New server" onclick={() => (dialog = "create")}><Icon name="plus" size={20} /></button>
-      </header>
-      <input class="filter" type="search" placeholder="Search chats" bind:value={filter} />
-      <nav>
-        {#each rows as r (r.key)}
-          <a class="row" href={r.href} aria-current={r.active ? "page" : undefined}>
-            <Avatar src={r.avatar} name={r.name} size={46} />
-            <span class="body">
-              <span class="line"><strong>{r.name}</strong>{#if r.at}<time>{ago(r.at)}</time>{/if}</span>
-              <span class="line"><span class="preview">{r.preview}</span>{#if r.unread}<span class="count">{r.unread > 98 ? "99+" : r.unread}</span>{/if}</span>
-              {#if r.badge}<span class="host">{r.badge}</span>{/if}
-            </span>
-          </a>
-        {:else}
-          {#if chat.loaded}
+    <nav class="rail" aria-label="Servers">
+      <a class="tab" href="/chat" aria-current={!serverId ? "page" : undefined} title="Direct messages" aria-label="Direct messages">
+        <span class="pill"></span>
+        <span class="icon-tile"><Icon name="chat" size={22} /></span>
+        {#if dmUnread}<span class="badge">{dmUnread}</span>{/if}
+      </a>
+      <span class="sep"></span>
+      {#each chat.servers as s (s.id)}
+        <a class="tab" href={chatHref(s)} aria-current={s.id === serverId ? "page" : undefined} title={s.name} aria-label={s.name} class:pending={s.state === "pending"}>
+          <span class="pill" class:dot={unreadIn(s) > 0}></span>
+          <Avatar src={s.icon} name={s.name} size={44} />
+          {#if unreadIn(s)}<span class="badge">{unreadIn(s) > 99 ? "99+" : unreadIn(s)}</span>{/if}
+        </a>
+      {/each}
+      {#if visiting}
+        <a class="tab" href={chatHref(visiting)} aria-current="page" title={visiting.name}><span class="pill"></span><Avatar src={visiting.icon} name={visiting.name} size={44} /></a>
+      {/if}
+      <button class="tab action" title="New server" aria-label="New server" onclick={() => (dialog = "create")}><span class="icon-tile"><Icon name="plus" size={22} /></span></button>
+      <button class="tab action" title="Join a server" aria-label="Join a server" onclick={() => (dialog = "join")}><span class="icon-tile"><Icon name="compass" size={22} /></span></button>
+    </nav>
+
+    <aside class="list" aria-label={current ? `${current.name} channels` : "Direct messages"}>
+      {#if current}
+        <header>
+          <button class="heading" onclick={() => current?.state && (settings = true)} disabled={!current.state} aria-label="{current.name}: server settings">
+            <strong>{current.name}</strong>
+            <small>{current.handle}{#if !current.local} · on {current.domain}{/if}</small>
+          </button>
+          {#if current.state}<button class="icon" aria-label="Server settings" onclick={() => (settings = true)}><Icon name="gear" size={19} /></button>{/if}
+        </header>
+        {#if current.channels.length > 6}<input class="filter" type="search" placeholder="Find a channel" bind:value={filter} />{/if}
+        <nav class="rows">
+          {#if !current.state}
             <div class="hello">
-              <p>No chats yet.</p>
-              <p>Start a server for your friends or family, join one with an invite link or a handle like <code>name@harmony.example</code>, or message someone directly.</p>
-              <button class="btn primary" onclick={() => (dialog = "create")}>New server</button>
+              {#if current.description}<p>{current.description}</p>{/if}
+              <p>{current.member_count} members. Join to read and write here.</p>
+              <button class="btn primary" disabled={busy} onclick={() => join(current!.handle)}>Join server</button>
+              {#if error}<p class="error">{error}</p>{/if}
             </div>
-          {:else}
-            <p class="hello">Loading…</p>
+          {:else if current.state === "pending"}
+            <p class="hello">Waiting for {current.domain} to let you in…</p>
           {/if}
-        {/each}
-      </nav>
-      {#if !chat.live && chat.loaded}<p class="offline" title="New messages are checked every few seconds">Not live: checking for messages every few seconds</p>{/if}
+          {#each grouped as g (g.category?.id ?? "")}
+            {#if g.category}<h3>{g.category.name}</h3>{/if}
+            {#each g.channels as c (c.id)}
+              {#if c.kind === "text"}
+                <a class="row channel" href={chatHref(current, c)} aria-current={c.id === channelId ? "page" : undefined} class:unread={(c.unread ?? 0) > 0}>
+                  <span class="hash"><Icon name="hash" size={18} /></span>
+                  <span class="body">
+                    <span class="line"><strong>{c.name}</strong>{#if c.last_message}<time>{ago(c.last_message.created_at)}</time>{/if}</span>
+                    {#if preview(c)}<span class="line"><span class="preview">{preview(c)}</span>{#if c.unread}<span class="count">{c.unread > 98 ? "99+" : c.unread}</span>{/if}</span>{/if}
+                  </span>
+                </a>
+              {:else}
+                <span class="row channel voice" title="Voice channels aren't available in palm"><span class="hash"><Icon name="video" size={18} /></span><span class="body"><span class="line"><strong>{c.name}</strong></span></span></span>
+              {/if}
+            {/each}
+          {/each}
+        </nav>
+      {:else if serverId && chat.loaded}
+        <div class="hello"><p>That server isn't here, or you're not in it.</p></div>
+      {:else}
+        <header>
+          <span class="heading"><strong>Direct messages</strong></span>
+          <button class="icon" aria-label="New message" title="New message" onclick={() => (dialog = "dm")}><Icon name="edit" size={19} /></button>
+        </header>
+        <input class="filter" type="search" placeholder="Search people" bind:value={filter} />
+        <nav class="rows">
+          {#each dms as r (r.key)}
+            <a class="row" href={r.href} aria-current={r.active ? "page" : undefined} class:unread={r.unread}>
+              <Avatar src={r.avatar} name={r.name} size={42} />
+              <span class="body">
+                <span class="line"><strong>{r.name}</strong>{#if r.at}<time>{ago(r.at)}</time>{/if}</span>
+                <span class="line"><span class="preview">{r.preview}</span>{#if r.unread}<span class="count dotted"></span>{/if}</span>
+              </span>
+            </a>
+          {:else}
+            <div class="hello">
+              {#if !chat.loaded}
+                <p>Loading…</p>
+              {:else if chat.servers.length}
+                <p>No direct messages yet.</p>
+                <button class="btn" onclick={() => (dialog = "dm")}>New message</button>
+              {:else}
+                <p>No chats yet.</p>
+                <p>Start a server for your friends, join one with an invite link or a handle like <code>name@instance</code>, or message someone directly.</p>
+                <button class="btn primary" onclick={() => (dialog = "create")}>New server</button>
+              {/if}
+            </div>
+          {/each}
+        </nav>
+      {/if}
+      {#if !chat.live && chat.loaded}<p class="offline" title="New messages are checked every few seconds">Not live: checking every few seconds</p>{/if}
     </aside>
 
     <section class="pane">
       {#if dm}
         {#key dm}<ChatDirect accountId={dm} {conversationId} />{/key}
-      {:else if current}
+      {:else if current && channel}
         <header class="head">
-          <a href="/chat" class="back" aria-label="Back to chats"><Icon name="back" size={22} /></a>
-          <Avatar src={current.icon} name={current.name} size={36} />
-          <button class="title" onclick={() => (channelsOpen = !channelsOpen)} aria-expanded={channelsOpen}>
-            <strong>{current.name}</strong>
-            <small>{#if channel}#{channel.name}{#if channel.topic} · {channel.topic}{/if}{:else}{current.handle}{/if}</small>
-          </button>
+          <a href={chatHref(current)} class="back" aria-label="Back to channels"><Icon name="back" size={22} /></a>
+          <span class="hash"><Icon name="hash" size={20} /></span>
+          <span class="title"><strong>{channel.name}</strong>{#if channel.topic}<small>{channel.topic}</small>{:else}<small>{current.name}</small>{/if}</span>
           <span class="members"><Icon name="users" size={16} />{current.member_count}</span>
-          {#if current.state}<button class="icon" aria-label="Server settings" onclick={() => (settings = true)}><Icon name="gear" size={20} /></button>{/if}
         </header>
-        <div class="room">
-          <nav class="channels" class:show={channelsOpen} aria-label="Channels">
-            {#each current.channels as c (c.id)}
-              {#if c.kind === "category"}
-                <h3>{c.name}</h3>
-              {:else if c.kind === "text"}
-                <a href={chatHref(current, c)} data-replace aria-current={c.id === channelId ? "page" : undefined} onclick={() => (channelsOpen = false)}>
-                  <Icon name="hash" size={16} /><span>{c.name}</span>{#if c.unread}<span class="count">{c.unread}</span>{/if}
-                </a>
-              {:else}
-                <span class="voice" title="Voice channels aren't available in palm"><Icon name="video" size={16} /><span>{c.name}</span></span>
-              {/if}
-            {/each}
-          </nav>
-          <div class="conversation">
-            {#if !current.state}
-              <div class="join">
-                <Avatar src={current.icon} name={current.name} size={64} />
-                <h2>{current.name}</h2>
-                {#if current.description}<p>{current.description}</p>{/if}
-                <p class="muted">{current.member_count} members · {current.handle}</p>
-                <button class="btn primary" disabled={busy} onclick={() => join(current.handle)}>Join server</button>
-                {#if error}<p class="error">{error}</p>{/if}
-              </div>
-            {:else if channel}
-              {#key channel.id}
-                <ChatMessages server={current} {channel} canWrite={current.state === "active"} canModerate={current.can_manage} />
-              {/key}
-            {:else}
-              <div class="join"><p class="muted">{current.state === "pending" ? `Waiting for ${current.domain} to let you in…` : "This server has no text channels yet."}</p></div>
-            {/if}
-          </div>
-        </div>
-      {:else if serverId && chat.loaded}
-        <div class="nothing"><p>That server isn't here, or you're not in it.</p><a href="/chat">Back to chats</a></div>
+        {#key channel.id}
+          <ChatMessages server={current} {channel} canWrite={current.state === "active"} canModerate={current.can_manage} />
+        {/key}
       {:else}
         <div class="nothing">
           <Icon name="chat" size={40} />
-          <p>Pick a chat, or start one.</p>
+          <p>{current ? (texts.length ? "Pick a channel." : "This server has no text channels yet.") : "Pick a chat, or start one."}</p>
         </div>
       {/if}
     </section>
@@ -294,7 +336,7 @@
         <form onsubmit={(e) => join(joinQuery, e)}>
           <h2>Join a server</h2>
           <p class="muted">Paste an invite link, a server's address, or its handle (<code>name@instance</code>). Servers on other palm or Harmony instances ask their host to let you in.</p>
-          <input bind:value={joinQuery} placeholder="https://har.mony.lol/invite/…" required />
+          <input bind:value={joinQuery} placeholder="Invite link or name@instance" required />
           {#if error}<p class="error">{error}</p>{/if}
           <div class="actions"><button type="button" class="btn" onclick={close}>Cancel</button><button class="btn primary" type="submit" disabled={busy || !joinQuery.trim()}>{busy ? "Looking…" : "Join"}</button></div>
         </form>
@@ -316,49 +358,69 @@
 
 <style>
   .chat {
-    display: grid; grid-template-columns: 300px minmax(0, 1fr);
+    display: grid; grid-template-columns: 72px 260px minmax(0, 1fr);
     height: calc(100dvh - 56px - 40px); min-height: 420px;
     background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden;
   }
-  .list { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
-  .list header { display: flex; align-items: center; gap: 2px; padding: 10px 8px 6px 14px; }
-  .list h1 { flex: 1; margin: 0; font-size: 20px; }
-  .icon { width: 36px; height: 36px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; color: var(--ink); }
+
+  /* The server rail. */
+  .rail { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px 0; overflow-y: auto; background: var(--sunk); border-right: 1px solid var(--line); scrollbar-width: none; }
+  .tab { position: relative; display: flex; align-items: center; justify-content: center; width: 72px; flex-shrink: 0; color: var(--ink-2); }
+  .tab:hover { text-decoration: none; }
+  .tab :global(.avatar), .icon-tile { border-radius: 50% !important; transition: border-radius 0.15s; }
+  .tab:hover :global(.avatar), .tab[aria-current="page"] :global(.avatar), .tab:hover .icon-tile, .tab[aria-current="page"] .icon-tile { border-radius: 14px !important; }
+  .icon-tile { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; background: var(--surface); color: var(--ink); border: 1px solid var(--line); box-sizing: border-box; }
+  .tab[aria-current="page"] .icon-tile { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+  .action .icon-tile { color: var(--accent); background: transparent; border-style: dashed; }
+  .pill { position: absolute; left: 0; width: 4px; height: 0; border-radius: 0 4px 4px 0; background: var(--ink); transition: height 0.15s; }
+  .pill.dot { height: 8px; }
+  .tab:hover .pill { height: 20px; }
+  .tab[aria-current="page"] .pill { height: 36px; }
+  .badge { position: absolute; right: 8px; bottom: -2px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--badge); color: #fff; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 0 0 3px var(--sunk); }
+  .tab.pending { opacity: 0.55; }
+  .sep { width: 32px; border-top: 2px solid var(--line); flex-shrink: 0; }
+
+  /* The list beside it: a server's channels, or direct messages. */
+  .list { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-right: 1px solid var(--line); }
+  .list header { display: flex; align-items: center; gap: 4px; min-height: 56px; padding: 6px 6px 6px 14px; border-bottom: 1px solid var(--line-soft); box-sizing: border-box; }
+  .heading { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; text-align: left; color: var(--ink); }
+  .heading strong { font-size: 16px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .heading small { color: var(--muted); font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .icon { width: 36px; height: 36px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; color: var(--ink); flex-shrink: 0; }
   .icon:hover { background: var(--chip); }
-  .filter { margin: 0 10px 6px; height: 34px; border: 1px solid var(--line); border-radius: 999px; padding: 0 14px; background: var(--bg); color: var(--ink); }
-  .list nav { flex: 1; overflow-y: auto; }
+  .filter { margin: 8px 10px 4px; height: 34px; border: 1px solid var(--line); border-radius: 999px; padding: 0 14px; background: var(--bg); color: var(--ink); }
+  .rows { flex: 1; overflow-y: auto; padding: 4px 0; }
+  .rows h3 { margin: 12px 14px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); }
   .row { display: flex; gap: 10px; padding: 8px 12px; color: var(--ink); align-items: center; }
   .row:hover { background: var(--sunk); text-decoration: none; }
   .row[aria-current="page"] { background: var(--accent-soft); }
-  .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .row.channel { padding: 7px 12px 7px 10px; }
+  .row .hash { width: 32px; height: 32px; border-radius: 8px; background: var(--chip); display: flex; align-items: center; justify-content: center; color: var(--muted); flex-shrink: 0; }
+  .row.unread strong { font-weight: 700; }
+  .row:not(.unread) .body strong { font-weight: 500; }
+  .row.voice { opacity: 0.5; }
+  .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
   .line { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .line strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
   .line time { color: var(--muted); font-size: 12px; }
   .preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }
-  .host { font-size: 11px; color: var(--muted); }
-  .count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
-  .hello { padding: 16px; color: var(--muted); font-size: 14px; }
+  .count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; }
+  .count.dotted { min-width: 10px; width: 10px; height: 10px; padding: 0; }
+  .hello { padding: 16px; color: var(--muted); font-size: 14px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; margin: 0; }
+  .hello p { margin: 0; }
   .offline { margin: 0; padding: 6px 12px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line-soft); }
 
+  /* The conversation. */
   .pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--bg); }
   .pane > :global(*) { min-width: 0; }
-  .head { display: flex; align-items: center; gap: 10px; padding: 8px 10px; background: var(--surface); border-bottom: 1px solid var(--line); }
-  .back { display: none; color: var(--ink); padding: 6px; margin-left: -4px; }
-  .title { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; text-align: left; color: var(--ink); }
-  .title strong, .title small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .head { display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 6px 12px; background: var(--surface); border-bottom: 1px solid var(--line); box-sizing: border-box; }
+  .head .hash { color: var(--muted); display: flex; }
+  .back { display: none; color: var(--ink); padding: 6px; margin-left: -6px; }
+  .title { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .title strong, .title small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .title small { color: var(--muted); font-size: 12px; }
   .members { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
-  .room { flex: 1; min-height: 0; display: flex; }
-  .channels { width: 190px; flex-shrink: 0; overflow-y: auto; padding: 8px 6px; border-right: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; gap: 1px; }
-  .channels h3 { margin: 10px 8px 2px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); }
-  .channels a, .channels .voice { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 6px; color: var(--ink-2); font-size: 14px; }
-  .channels a span:not(.count), .channels .voice span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .channels a:hover { background: var(--chip); text-decoration: none; }
-  .channels a[aria-current="page"] { background: var(--chip); color: var(--ink); font-weight: 600; }
-  .channels .voice { opacity: 0.5; }
-  .conversation { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .join, .nothing { margin: auto; padding: 24px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 6px; color: var(--muted); }
-  .join h2 { margin: 6px 0 0; color: var(--ink); }
+  .nothing { margin: auto; padding: 24px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 6px; color: var(--muted); }
   .muted { color: var(--muted); font-size: 13px; }
   .error { color: var(--danger); font-size: 13px; margin: 0; }
 
@@ -377,15 +439,15 @@
   .people span { display: flex; flex-direction: column; }
   .people small { color: var(--muted); }
 
-  @media (max-width: 960px) { .channels { width: 160px; } }
+  @media (max-width: 1000px) { .chat { grid-template-columns: 72px 220px minmax(0, 1fr); } }
   @media (max-width: 760px) {
-    /* Phones: the list, or the open chat, full screen like Telegram. */
-    .chat { grid-template-columns: minmax(0, 1fr); border: 0; border-radius: 0; margin: -8px -8px 0; height: calc(100dvh - 56px - 56px - env(safe-area-inset-bottom, 0px)); }
-    .chat.open .list { display: none; }
+    /* Phones: the rail and the list share the screen; a conversation opens over them. */
+    .chat { grid-template-columns: 68px minmax(0, 1fr); border: 0; border-radius: 0; margin: -8px -8px 0; height: calc(100dvh - 56px - 56px - env(safe-area-inset-bottom, 0px)); }
+    .tab { width: 68px; }
+    .list { border-right: 0; }
     .chat:not(.open) .pane { display: none; }
+    .chat.open { grid-template-columns: minmax(0, 1fr); }
+    .chat.open .rail, .chat.open .list { display: none; }
     .back { display: flex; }
-    .channels { display: none; position: absolute; z-index: 5; left: 0; right: 0; max-height: 60%; width: auto; border-bottom: 1px solid var(--line); box-shadow: 0 8px 20px rgb(0 0 0 / 0.12); }
-    .channels.show { display: flex; }
-    .room { position: relative; }
   }
 </style>
