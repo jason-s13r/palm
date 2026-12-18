@@ -67,7 +67,7 @@
     const mention = s.mentions?.find((m) => m.url === href);
     const tag = a.classList.contains("hashtag") ? (s.tags?.find((t) => t.url === href)?.name ?? a.textContent?.replace(/^#/, "")) : null;
     if (mention) router.go(`/@${mention.acct}`);
-    else if (tag) router.go(`/search?q=${encodeURIComponent(`#${tag}`)}`);
+    else if (tag) router.go(`/tags/${encodeURIComponent(tag)}`);
     else return;
     e.preventDefault();
   }

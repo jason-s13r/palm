@@ -2,22 +2,31 @@
   import Avatar from "../components/Avatar.svelte";
   import StatusCard from "../components/StatusCard.svelte";
   import { mastodon, type MAccount, type MStatus } from "../lib/api.ts";
+  import { router } from "../lib/router.svelte.ts";
 
   let { q }: { q: string } = $props();
   let accounts = $state<MAccount[]>([]);
   let statuses = $state<MStatus[]>([]);
+  let hashtags = $state<{ name: string }[]>([]);
   let loading = $state(false);
   let error = $state("");
 
   $effect(() => {
     const query = q.trim();
     if (!query) return;
+    // A lone #tag opens the tag's page.
+    const lone = /^#([\p{L}\p{N}_]+)$/u.exec(query);
+    if (lone) {
+      router.go(`/tags/${encodeURIComponent(lone[1]!)}`, true);
+      return;
+    }
     loading = true;
     error = "";
     mastodon.search(query).then(
       (r) => {
         accounts = r.accounts;
         statuses = r.statuses;
+        hashtags = r.hashtags ?? [];
         loading = false;
       },
       (e: unknown) => {
@@ -42,8 +51,11 @@
     {/each}
   </section>
 {/if}
+{#if hashtags.length}
+  <div class="chips tags">{#each hashtags.slice(0, 12) as h (h.name)}<a class="chip" href="/tags/{encodeURIComponent(h.name)}">#{h.name}</a>{/each}</div>
+{/if}
 {#each statuses as s (s.id)}<StatusCard status={s} />{/each}
-{#if !loading && !accounts.length && !statuses.length && !error}<div class="empty">Nothing found. Try a full handle (name@server) or paste a post's address.</div>{/if}
+{#if !loading && !accounts.length && !statuses.length && !hashtags.length && !error}<div class="empty">Nothing found. Try a full handle (name@server) or paste a post's address.</div>{/if}
 {#if loading}<div class="empty">Searching…</div>{/if}
 
 <style>

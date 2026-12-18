@@ -17,6 +17,7 @@ export type Route =
   | { name: "people"; acct: string; list: "followers" | "following" }
   | { name: "vouches"; acct: string; list: "vouches" | "vouched-by" }
   | { name: "communities" }
+  | { name: "tag"; tag: string }
   | { name: "resolve"; url: string }
   | { name: "server"; domain: string }
   | { name: "serverAbout"; domain: string }
@@ -83,6 +84,8 @@ export function match(path: string, search = ""): Route {
   if (m) return { name: "people", acct: m[1]!, list: m[2] as "followers" | "following" };
   m = /^\/@([^/]+)$/.exec(p);
   if (m) return { name: "profile", acct: m[1]! };
+  m = /^\/tags\/([^/]+)$/.exec(p);
+  if (m) return { name: "tag", tag: m[1]! };
   m = /^\/servers\/([a-z0-9.-]+)\/about$/i.exec(p);
   if (m) return { name: "serverAbout", domain: m[1]!.toLowerCase() };
   m = /^\/servers\/([a-z0-9.-]+)$/i.exec(p);

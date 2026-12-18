@@ -149,6 +149,9 @@ export const mastodon = {
     get<MStatus[]>(`/api/v1/accounts/${id}/statuses`, { max_id, limit: 20, exclude_replies: true, only_media: only_media || undefined }),
   /** Someone's posts with their replies, for picking the replies out. */
   accountPostsAndReplies: (id: string, max_id?: string) => get<MStatus[]>(`/api/v1/accounts/${id}/statuses`, { max_id, limit: 40 }),
+  tag: (tag: string) => get<{ name: string; following?: boolean }>(`/api/v1/tags/${encodeURIComponent(tag)}`),
+  followTag: (tag: string, on: boolean) => post<{ name: string; following?: boolean }>(`/api/v1/tags/${encodeURIComponent(tag)}/${on ? "follow" : "unfollow"}`),
+  tagTimeline: (tag: string, max_id?: string) => get<MStatus[]>(`/api/v1/timelines/tag/${encodeURIComponent(tag)}`, { max_id, limit: 20 }),
   lists: () => get<MList[]>("/api/v1/lists"),
   createList: (title: string) => post<MList>("/api/v1/lists", { title }),
   renameList: (id: string, title: string) => put<MList>(`/api/v1/lists/${id}`, { title }),
