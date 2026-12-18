@@ -77,8 +77,30 @@
     }
   }
 
+  let commentsLoading = $state(false);
+  let commentsFailed = $state(false);
+
+  /**
+   * Another server's thread: palm fetches its comments from their origin when it's
+   * opened, waits up to 2.5 s for them and finishes the rest after answering. A
+   * slow origin leaves the first answer short, so read again while palm catches up.
+   */
   async function loadComments(postId: string) {
-    comments = (await lemmy.comments(postId, sort).catch(() => ({ comments: [] }))).comments;
+    commentsLoading = true;
+    commentsFailed = false;
+    const expected = () => view?.counts.comments ?? 0;
+    let got: LCommentView[] | null = null;
+    for (const wait of [0, 2500, 5000, 10000]) {
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      if (String(view?.post.id ?? video?.id) !== postId) return;
+      const res = await lemmy.comments(postId, sort).catch(() => null);
+      if (res) got = res.comments;
+      // Enough, or it's palm's own post (nothing to fetch): done.
+      if (got && (got.length >= expected() || view?.post.local)) break;
+    }
+    commentsLoading = false;
+    if (got) comments = got;
+    else commentsFailed = true;
     if (highlight) requestAnimationFrame(() => document.getElementById(`c${highlight}`)?.scrollIntoView({ block: "center" }));
   }
 
@@ -293,7 +315,7 @@
       <p class="muted">Sign in to comment. <button class="btn" onclick={() => beginSignIn()}>Sign in</button></p>
     {/if}
     <div class="bar meta">
-      <span>{comments.length} comments</span>
+      <span>{comments.length} comments{#if commentsLoading && comments.length < (view?.counts.comments ?? 0)} · loading more…{/if}{#if commentsFailed} · <button class="retry" onclick={() => loadComments(String(view?.post.id ?? video?.id))}>couldn't load, retry</button>{/if}</span>
       <span class="grow"></span>
       sort:
       {#each ["Top", "New", "Old"] as s (s)}
@@ -307,6 +329,7 @@
 {/if}
 
 <style>
+  .retry { color: var(--accent); font: inherit; padding: 0; text-decoration: underline; }
   .link-card { display: flex; align-items: center; gap: 12px; margin-top: 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; color: var(--ink); }
   .link-card:hover { text-decoration: none; border-color: var(--ink-2); }
   .link-card img, .link-card .glyph { width: 96px; height: 96px; object-fit: cover; flex-shrink: 0; background: var(--sunk); display: flex; align-items: center; justify-content: center; color: var(--muted); }
