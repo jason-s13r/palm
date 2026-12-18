@@ -84,7 +84,7 @@ const release = { version: "", date: "", unreleased: !!build && !!pendingWorker,
 if (pendingWorker) {
   release.version = build ? `${workerVersion}${buildSuffix}` : pendingWorker.version;
   release.date = today;
-  release.packages.push({ name: "palm", version: release.version, notes: pendingWorker.notes.replace(/\n### Dependencies[\s\S]*$/, "").trim() });
+  release.packages.push({ name: "palm", version: pendingWorker.version, notes: pendingWorker.notes.replace(/\n### Dependencies[\s\S]*$/, "").trim() });
   for (const [name, entry] of preview) if (name !== "worker") release.packages.push({ name, version: entry.version, notes: entry.notes.replace(/\n### Dependencies[\s\S]*$/, "").trim() });
 } else if (written) {
   // The release this build is: palm's (the worker's) newest notes, and the notes
