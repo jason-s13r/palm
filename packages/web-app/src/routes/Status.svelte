@@ -1,6 +1,6 @@
 <script lang="ts">
   import Editor from "../components/Editor.svelte";
-  import Replies, { replyTree } from "../components/Replies.svelte";
+  import Replies, { replyTree, type ReplyNode } from "../components/Replies.svelte";
   import StatusCard from "../components/StatusCard.svelte";
   import { directHref, lemmy, mastodon, type MStatus } from "../lib/api.ts";
   import { router } from "../lib/router.svelte.ts";
@@ -66,14 +66,15 @@
   // The rest of a thread when this is a reply in it: replies off the path from
   // its first post to this one, hidden until asked for.
   let others = $state<MStatus[]>([]);
-  let showOthers = $state(false);
+  /** Which hidden groups are open, by "before:id" or "after:id" of the path post they sit beside. */
+  let opened = $state<Record<string, boolean>>({});
 
   function show(s: MStatus, ctx: { ancestors: MStatus[]; descendants: MStatus[] }) {
         status = s;
         ancestors = ctx.ancestors.filter((a) => a.visibility !== "direct");
         descendants = ctx.descendants;
         others = [];
-        showOthers = false;
+        opened = {};
         const first = ancestors[0];
         if (first) {
           const shown = new Set([s.id, ...ancestors.map((a) => a.id), ...ctx.descendants.map((d) => d.id)]);
@@ -88,7 +89,28 @@
   }
 
   const tree = $derived(status ? replyTree(status.id, descendants) : []);
-  const otherTree = $derived(ancestors[0] ? replyTree(ancestors[0].id, others) : []);
+  /**
+   * Beside each post on the path, the replies its parent got before and after
+   * it, each with its own replies, in the order they were posted.
+   */
+  const asides = $derived.by(() => {
+    const path = status ? [...ancestors, status] : [];
+    const byParent = new Map<string, MStatus[]>();
+    for (const o of others) if (o.in_reply_to_id) byParent.set(o.in_reply_to_id, [...(byParent.get(o.in_reply_to_id) ?? []), o]);
+    const nodeOf = (x: MStatus): ReplyNode => ({ status: x, children: (byParent.get(x.id) ?? []).sort(byTime).map(nodeOf) });
+    const out = new Map<string, { before: ReplyNode[]; after: ReplyNode[] }>();
+    for (let i = 1; i < path.length; i++) {
+      const here = path[i]!;
+      const siblings = (byParent.get(path[i - 1]!.id) ?? []).sort(byTime);
+      out.set(here.id, {
+        before: siblings.filter((x) => byTime(x, here) < 0).map(nodeOf),
+        after: siblings.filter((x) => byTime(x, here) > 0).map(nodeOf),
+      });
+    }
+    return out;
+  });
+  const byTime = (a: MStatus, b: MStatus) => Date.parse(a.created_at) - Date.parse(b.created_at) || Number(a.id) - Number(b.id);
+  const sizeOf = (nodes: ReplyNode[]): number => nodes.reduce((n, x) => n + 1 + sizeOf(x.children), 0);
 
   async function reply(e: SubmitEvent) {
     e.preventDefault();
@@ -119,8 +141,16 @@
   <div class="error">{error}</div>
 {:else if status}
   <!-- The path from the thread's first post to this one, joined by a line. -->
-  {#each ancestors as a (a.id)}<div class="step"><StatusCard status={a} /></div>{/each}
-  <div class:step-end={ancestors.length > 0}><StatusCard {status} detail /></div>
+  {#each [...ancestors, status] as a, i (a.id)}
+    {@const aside = asides.get(a.id)}
+    {#if aside?.before.length}{@render hidden(`before:${a.id}`, aside.before, "earlier", true)}{/if}
+    {#if i < ancestors.length}
+      <div class="step"><StatusCard status={a} /></div>
+    {:else}
+      <div class:step-end={ancestors.length > 0}><StatusCard {status} detail /></div>
+    {/if}
+    {#if aside?.after.length && i < ancestors.length}{@render hidden(`after:${a.id}`, aside.after, "later", true)}{/if}
+  {/each}
   <section class="card discussion">
     {#if auth.current}
       {#if writing || draft}
@@ -139,35 +169,34 @@
     <div class="bar meta">{descendants.length} replies</div>
     <Replies nodes={tree} opId={status.account.id} onreply={(s) => (descendants = [...descendants, s])} />
   </section>
-  {#if others.length}
-    <section class="card discussion">
-      <button class="others meta" aria-expanded={showOthers} onclick={() => (showOthers = !showOthers)}>
-        {showOthers ? "Hide" : "Show"} {others.length} other {others.length === 1 ? "reply" : "replies"} in this thread
-      </button>
-      {#if showOthers}
-        <Replies nodes={otherTree} opId={ancestors[0]!.account.id} onreply={(s) => (others = [...others, s])} />
-      {/if}
-    </section>
-  {/if}
+  {#if status && asides.get(status.id)?.after.length}{@render hidden(`after:${status.id}`, asides.get(status.id)!.after, "later", false)}{/if}
 {:else}
   <div class="empty">Loading…</div>
 {/if}
 
+{#snippet hidden(key: string, nodes: ReplyNode[], when: string, onPath: boolean)}
+  <!-- Replies off the path, where they fall in time: hidden until asked for. -->
+  <div class="aside" class:step={onPath && !opened[key]}>
+    <button class="others meta" aria-expanded={!!opened[key]} onclick={() => (opened[key] = !opened[key])}>
+      {opened[key] ? "Hide" : "Show"} {sizeOf(nodes)} {when} {sizeOf(nodes) === 1 ? "reply" : "replies"}
+    </button>
+    {#if opened[key]}
+      <div class="card discussion"><Replies {nodes} opId={(ancestors[0] ?? status)!.account.id} onreply={(s) => (others = [...others, s])} /></div>
+    {/if}
+  </div>
+{/snippet}
+
 <style>
   .pad { padding: var(--pad) calc(var(--pad) + 4px); }
-  /* The path, as Twitter draws it: a line from under each avatar, across the gap, into the next. */
+  /* The path: a line across each gap, from one post on it to the next. */
   .step, .step-end { position: relative; }
-  .step :global(.card), .step-end :global(.card) { position: relative; }
-  .step :global(.card)::before, .step-end :global(.card)::before {
-    content: ""; position: absolute; left: calc(var(--pad) + 17px); width: 2px; background: var(--line);
-  }
-  .step :global(.card)::before { top: calc(var(--pad) + 42px); bottom: 0; }
-  .step-end :global(.card)::before { top: 0; height: calc(var(--pad) - 4px); }
   .step::after {
     content: ""; position: absolute; left: calc(var(--pad) + 18px); bottom: calc(-1 * var(--gap));
     width: 2px; height: var(--gap); background: var(--line);
   }
-  .others { display: block; width: 100%; padding: 4px 0; background: none; border: 0; text-align: left; font: inherit; color: var(--accent); cursor: pointer; }
+  .others { display: block; width: 100%; padding: 2px 0 2px calc(var(--pad) + 34px); background: none; border: 0; text-align: left; font: inherit; color: var(--accent); cursor: pointer; }
+  .aside { display: flex; flex-direction: column; gap: 6px; }
+  .aside.step::after { bottom: calc(-1 * var(--gap)); height: calc(100% + 2 * var(--gap)); }
   .discussion { padding: var(--pad) calc(var(--pad) + 4px) calc(var(--pad) + 4px); }
   .new { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
   .bar { padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
