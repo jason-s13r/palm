@@ -117,3 +117,18 @@ describe("Posting", () => {
     expect((await worker.fetch(`${MASTODON}/api/v1/statuses`, json({ status: "anon" }))).status).toBe(401);
   });
 });
+
+describe("Replies to direct messages", () => {
+  it("stay direct, between the same people, when the app sends no visibility", async () => {
+    const ann = await signedIn("dmann");
+    const bob = await signedIn("dmbob");
+    const dm = await (await ann.post({ status: "@dmbob just us", visibility: "direct" })).json<Status>();
+    // The Pixelfed app comments with in_reply_to_id and nothing else.
+    const reply = await (await bob.post({ status: "Hi", in_reply_to_id: dm.id })).json<Status & { mentions: { acct: string }[] }>();
+    expect(reply.visibility).toBe("direct");
+    expect(reply.mentions.map((m) => m.acct)).toEqual(["dmann"]);
+    // Someone else can't see it.
+    const eve = await signedIn("dmeve");
+    expect((await eve.get(`/api/v1/statuses/${reply.id}`)).status).toBe(404);
+  });
+});

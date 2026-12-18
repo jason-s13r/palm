@@ -100,7 +100,8 @@
         const page = await (here() === "following" ? mastodon.home(max) : mastodon.local(max));
         max = page.at(-1)?.id ?? max;
         const items = page
-          .filter((s) => (signedIn || isLocalStatus(s)) && (prefs.replies || !s.in_reply_to_id))
+          // Direct messages belong in Chat, not the feed.
+          .filter((s) => (signedIn || isLocalStatus(s)) && (prefs.replies || !s.in_reply_to_id) && (s.reblog ?? s).visibility !== "direct")
           .map((s): Item => {
             const o = s.reblog ?? s;
             return { key: `s${o.id}`, at: Date.parse(s.created_at), points: o.favourites_count + o.reblogs_count, comments: o.replies_count, kind: statusKind(s), type: "status", s };

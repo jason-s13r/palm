@@ -654,7 +654,7 @@ statusRoutes.post("/api/v1/statuses", async (c) => {
     return fail(c, `Validation failed: Text character limit of ${MAX_CHARACTERS} exceeded`);
   }
 
-  const visibility = (text(params.visibility) || "public") as Visibility;
+  let visibility = (text(params.visibility) || "public") as Visibility;
   if (!VISIBILITIES.includes(visibility)) return fail(c, "Validation failed: Visibility is not included in the list");
 
   let parent: Post | null = null;
@@ -666,6 +666,19 @@ statusRoutes.post("/api/v1/statuses", async (c) => {
   const parentAuthor = parent ? await accountById(db, parent.accountId) : null;
 
   const mentions = await resolveMentions(c, source);
+  // A reply to a direct message stays one, between the same people. Apps that
+  // send no visibility with a reply (the Pixelfed app's comments) would
+  // otherwise make it public.
+  if (parent?.visibility === "direct") {
+    visibility = "direct";
+    const already = new Set(mentions.accounts.map((a) => a.id));
+    const others = [parent.accountId, ...((await mentionedIds(db, [parent.id])).get(parent.id) ?? [])].filter((id) => id !== me.id && !already.has(id));
+    const extra = await accountsByIds(db, [...new Set(others)]);
+    for (const id of new Set(others)) {
+      const account = extra.get(id);
+      if (account) mentions.accounts.push(account);
+    }
+  }
   if (visibility === "direct" && !mentions.accounts.length) {
     return fail(c, "Validation failed: Direct messages need someone to mention");
   }
