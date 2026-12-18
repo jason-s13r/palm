@@ -2,6 +2,7 @@
 // built file as a string, for the worker to serve from memory. Also writes
 // about.json: every package's changelog and the libraries palm ships, for the
 // app's About page: this release's notes and the libraries palm ships.
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
@@ -30,12 +31,44 @@ for (const space of ["apps", "packages"]) {
 // The release this build is: palm's (the worker's) newest notes, and the notes
 // of the internal packages that release brought in: those its notes list under
 // Dependencies, and any released the same day.
-const latest = logs.get("worker")?.[0];
+/**
+ * A release builds before dispat writes its changelog entry, so when the
+ * worker's version is newer than its changelog's latest, this release's notes
+ * come from the commits since the last release instead: the same
+ * conventional-commit subjects dispat writes them from (those scoped to the
+ * worker, as only those release it).
+ */
+function pendingNotes(version, since) {
+  let subjects = [];
+  try {
+    const out = execFileSync("git", ["log", "--format=%s", `worker@${since}..HEAD`], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    subjects = out.split("\n").filter(Boolean);
+  } catch {
+    return null;
+  }
+  const groups = { feat: [], fix: [] };
+  for (const subject of subjects) {
+    const m = /^(feat|fix)\(([^)]*)\)!?\^?:\s*(.+)$/.exec(subject);
+    if (!m || !m[2].split(",").map((x) => x.trim()).includes("worker")) continue;
+    groups[m[1]].push(m[3]);
+  }
+  if (!groups.feat.length && !groups.fix.length) return null;
+  const parts = [];
+  if (groups.feat.length) parts.push(`### Features\n\n${groups.feat.map((x) => `- ${x}`).join("\n\n")}`);
+  if (groups.fix.length) parts.push(`### Fixes\n\n${groups.fix.map((x) => `- ${x}`).join("\n\n")}`);
+  return { name: "worker", version, date: new Date().toISOString().slice(0, 10), notes: parts.join("\n\n") };
+}
+
+const workerVersion = readJson(join(repo, "apps/worker/package.json")).version;
+const written = logs.get("worker")?.[0];
+const pending = written && written.version !== workerVersion ? pendingNotes(workerVersion, written.version) : null;
+const latest = pending ?? written;
 const release = { version: latest?.version ?? "", date: latest?.date ?? "", packages: [] };
 if (latest) {
   const bumped = new Map([...latest.notes.matchAll(/^- ([\w-]+): \S+ -> (\S+)$/gm)].map((m) => [m[1], m[2]]));
   release.packages.push({ name: "palm", version: latest.version, notes: latest.notes.replace(/\n### Dependencies[\s\S]*$/, "").trim() });
-  for (const [name, list] of logs) {
+  // Notes made from commits are palm's alone: the packages' own entries aren't written yet.
+  for (const [name, list] of pending ? [] : logs) {
     if (name === "worker") continue;
     const section = list.find((x) => x.version === bumped.get(name)) ?? (list[0]?.date === latest.date ? list[0] : undefined);
     if (section) release.packages.push({ name, version: section.version, notes: section.notes });
