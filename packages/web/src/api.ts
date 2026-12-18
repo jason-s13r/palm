@@ -1,5 +1,5 @@
 import type { RequestContext } from "@palm/core";
-import { accountById, addVouch, busiestServers, covers, followedServers, humanDocs, knownSoftware, rememberSoftware, humanUrl, localVouches, MAX_VOUCHES, removeVouch, storeHumanDoc, tokenGrant, vouchesOf, type Account } from "@palm/db";
+import { accountById, addVouch, busiestServers, covers, followedServers, humanDocs, knownSoftware, rememberSoftware, humanUrl, localVouches, MAX_VOUCHES, removeVouch, storeHumanDoc, tokenGrant, vouchersOf, vouchesOf, type Account } from "@palm/db";
 import { Hono, type Context } from "hono";
 
 /**
@@ -14,6 +14,7 @@ import { Hono, type Context } from "hono";
  *
  * Humans: how far each address is from the signed-in person along vouches.
  *   GET    /api/palm/v1/humans?url=…&url=…  → { humans: { [url]: { hops, via } | null }, partial }
+ *   GET    /api/palm/v1/humans/vouches?url=… → { url, vouches: [url] | null, vouched_by: [url] }
  * hops 0 is the person themselves, 1 someone they vouch for, 2 someone vouched
  * for by someone they vouch for, and so on to MAX_HOPS. via is the first-hop
  * vouch the chain goes through.
@@ -84,6 +85,33 @@ const FETCH_BUDGET = 6;
 const FRESH = 24 * 3600;
 const RETRY = 3600;
 const MAX_DOC = 1_000_000;
+
+/**
+ * One person's or site's vouches both ways: who they vouch for (their
+ * human.json, read now if palm hasn't lately) and who palm knows vouches for
+ * them (its own people, and the human.json files it has read).
+ */
+app.get("/humans/vouches", async (c) => {
+  const url = humanUrl(c.req.query("url") ?? "");
+  if (!url) return error(c, 422, "url must be a web address");
+  const db = c.env.bindings.DB;
+  const domain = c.env.domain.domain;
+  let vouches: string[] | null;
+  const own = await localVouches(db, domain, [url]);
+  if (own.has(url)) vouches = own.get(url)!;
+  else if (new URL(url).host === domain) vouches = null;
+  else {
+    const doc = (await humanDocs(db, [url])).get(url);
+    const now = Math.floor(Date.now() / 1000);
+    if (doc && now - doc.fetchedAt <= (doc.vouches ? FRESH : RETRY)) vouches = doc.vouches;
+    else {
+      vouches = await readHumanJson(url, `palm/${c.env.version} (+https://${domain})`, await palmProfile(db, url)).catch(() => null);
+      await storeHumanDoc(db, url, vouches);
+    }
+  }
+  const vouchedBy = await vouchersOf(db, domain, url);
+  return c.json({ url, vouches, vouched_by: vouchedBy }, 200, { "cache-control": "private, max-age=60" });
+});
 
 app.get("/humans", async (c) => {
   const account = c.get("account");

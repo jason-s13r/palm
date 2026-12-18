@@ -17,6 +17,7 @@
   import Communities from "./routes/Communities.svelte";
   import Community from "./routes/Community.svelte";
   import People from "./routes/People.svelte";
+  import Vouches from "./routes/Vouches.svelte";
   import Resolve from "./routes/Resolve.svelte";
   import ServerFeed from "./routes/ServerFeed.svelte";
   import ServerAbout from "./routes/ServerAbout.svelte";
@@ -166,6 +167,8 @@
         <Post commentId={r.id} />
       {:else if r.name === "profile"}
         <Profile acct={r.acct} />
+      {:else if r.name === "vouches"}
+        <Vouches acct={r.acct} list={r.list} />
       {:else if r.name === "people"}
         <People acct={r.acct} list={r.list} />
       {:else if r.name === "resolve"}

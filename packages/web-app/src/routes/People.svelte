@@ -1,5 +1,5 @@
 <script lang="ts">
-  import ProfileStats from "../components/ProfileStats.svelte";
+  import ProfileHead from "../components/ProfileHead.svelte";
   import { untrack } from "svelte";
   import Avatar from "../components/Avatar.svelte";
   import HumanBadge from "../components/HumanBadge.svelte";
@@ -70,18 +70,7 @@
 <svelte:head><title>{list === "followers" ? "Followers" : "Following"} · @{normal}</title></svelte:head>
 
 <section class="card">
-  {#if owner}
-    <!-- Whose lists these are: the profile's header, shortened. -->
-    <a class="banner" href="/@{acct}" aria-hidden="true" tabindex="-1" style:background-image={owner.header && !owner.header.endsWith("/header.png") ? `url(${owner.header})` : undefined}></a>
-    <div class="head">
-      <a class="pic" href="/@{acct}"><Avatar src={owner.avatar} name={owner.display_name || owner.username} size={56} /></a>
-      <a class="owner" href="/@{acct}">
-        <strong>{owner.display_name || owner.username}<HumanBadge url={owner.url} size={18} /></strong>
-        <span class="meta">@{owner.acct.includes("@") ? owner.acct : `${owner.acct}@${site.domain}`}</span>
-      </a>
-      <ProfileStats account={owner} {acct} current={list} />
-    </div>
-  {/if}
+  {#if owner}<ProfileHead {owner} {acct} current={list} />{/if}
   <nav class="tabs" aria-label="People">
     <a href="/@{acct}/followers" data-replace aria-current={list === "followers" ? "page" : undefined}>Followers</a>
     <a href="/@{acct}/following" data-replace aria-current={list === "following" ? "page" : undefined}>Following</a>
@@ -104,11 +93,6 @@
 </section>
 
 <style>
-  .banner { display: block; height: 72px; background: var(--chip) center / cover; }
-  .head { padding: 0 calc(var(--pad) + 4px) var(--pad); }
-  .pic { display: block; margin-top: -30px; width: 64px; padding: 4px; background: var(--surface); border-radius: 24%; position: relative; }
-  .owner { display: flex; flex-direction: column; margin-top: 6px; color: var(--ink); line-height: 1.3; }
-  .owner strong { font-size: 18px; }
   .tabs { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
   .tabs a { min-height: 44px; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 14px; }
   .tabs a[aria-current="page"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }

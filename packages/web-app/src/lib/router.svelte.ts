@@ -15,6 +15,7 @@ export type Route =
   | { name: "comment"; id: string }
   | { name: "profile"; acct: string }
   | { name: "people"; acct: string; list: "followers" | "following" }
+  | { name: "vouches"; acct: string; list: "vouches" | "vouched-by" }
   | { name: "communities" }
   | { name: "resolve"; url: string }
   | { name: "server"; domain: string }
@@ -76,6 +77,8 @@ export function match(path: string, search = ""): Route {
   if (m) return { name: "settings", section: m[1]! };
   m = /^\/@([^/]+)\/(\d+)$/.exec(p);
   if (m) return { name: "status", acct: m[1]!, id: m[2]! };
+  m = /^\/@([^/]+)\/(vouches|vouched-by)$/.exec(p);
+  if (m) return { name: "vouches", acct: m[1]!, list: m[2] as "vouches" | "vouched-by" };
   m = /^\/@([^/]+)\/(followers|following)$/.exec(p);
   if (m) return { name: "people", acct: m[1]!, list: m[2] as "followers" | "following" };
   m = /^\/@([^/]+)$/.exec(p);
@@ -148,6 +151,7 @@ export function parentOf(route: Route): string | null {
   if (TOP.has(route.name)) return null;
   switch (route.name) {
     case "people":
+    case "vouches":
       return `/@${route.acct}`;
     case "status":
       return `/@${route.acct}`;

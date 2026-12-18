@@ -3,7 +3,7 @@
   import { count, lemmy, type MAccount } from "../lib/api.ts";
   import { auth } from "../lib/auth.svelte.ts";
 
-  let { account, acct, current }: { account: MAccount; acct: string; current?: "followers" | "following" } = $props();
+  let { account, acct, current }: { account: MAccount; acct: string; current?: "followers" | "following" | undefined } = $props();
   const isMe = $derived(!!auth.current && account.id === auth.current.id);
 
   let joined = $state<number | null>(null);

@@ -108,3 +108,28 @@ export async function storeHumanDoc(db: D1Database, site: string, vouches: strin
     .bind(site, vouches ? JSON.stringify(vouches) : null, Math.floor(Date.now() / 1000))
     .run();
 }
+
+/**
+ * Who palm knows vouches for a site: its own people (as https://domain/@name)
+ * and the human.json files it has read. Anyone else's vouches it hasn't seen.
+ */
+export async function vouchersOf(db: D1Database, domain: string, url: string, limit = 200): Promise<string[]> {
+  // A vouch covers its URL and the pages under it.
+  const local = await db
+    .prepare(
+      `SELECT DISTINCT a.username FROM human_vouches v JOIN accounts a ON a.id = v.account_id
+       WHERE a.ap_id IS NULL AND a.banned_at IS NULL AND (v.url = ?1 OR substr(?1, 1, length(v.url) + 1) = v.url || '/')
+       ORDER BY v.vouched_at DESC LIMIT ?2`,
+    )
+    .bind(url, limit)
+    .all<{ username: string }>();
+  const remote = await db
+    .prepare(
+      `SELECT DISTINCT d.url FROM human_docs d, json_each(d.vouches) j
+       WHERE d.vouches IS NOT NULL AND (j.value = ?1 OR substr(?1, 1, length(j.value) + 1) = j.value || '/') LIMIT ?2`,
+    )
+    .bind(url, limit)
+    .all<{ url: string }>();
+  const own = local.results.map((r) => `https://${domain}/@${encodeURIComponent(r.username)}`);
+  return [...new Set([...own, ...remote.results.map((r) => r.url)])].filter((u) => u !== url).slice(0, limit);
+}

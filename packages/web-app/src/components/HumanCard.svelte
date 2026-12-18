@@ -4,6 +4,13 @@
   import Icon from "./Icon.svelte";
 
   const host = (u: string) => u.replace(/^https?:\/\//, "");
+  /** A fediverse profile's page here, for its vouch lists. */
+  function profileOf(url: string): string | null {
+    const u = new URL(url);
+    const m = /^\/@([^/@]+)$/.exec(u.pathname);
+    if (!m) return null;
+    return u.host === location.host ? `/@${m[1]}` : `/@${m[1]}@${u.host}`;
+  }
   const o = $derived(humanCard.open);
   const LEVELS = [
     { hops: 0, label: "You", text: "Your own human.json." },
@@ -44,7 +51,9 @@
       {/each}
     </ol>
     <p class="meta">No badge means no chain of vouches from you reaches them yet, or palm hasn't finished looking. palm reads human.json files as it needs them, so far-off chains can take a few page loads to show.</p>
-    <p class="links"><a href="/settings/vouches" onclick={() => humanCard.close()}>Your vouches</a> · <a href="https://codeberg.org/robida/human.json" target="_blank" rel="noopener">About human.json</a></p>
+    <p class="links">
+      {#if profileOf(o.url)}<a href="{profileOf(o.url)}/vouches" onclick={() => humanCard.close()}>Their vouches</a> · {/if}
+      <a href="/settings/vouches" onclick={() => humanCard.close()}>Your vouches</a> · <a href="https://codeberg.org/robida/human.json" target="_blank" rel="noopener">About human.json</a></p>
   </div>
 {/if}
 

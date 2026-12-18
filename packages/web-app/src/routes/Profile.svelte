@@ -202,7 +202,7 @@
         {/if}
       </div>
       <h1>{account.display_name || account.username}<HumanBadge url={account.url} size={20} /></h1>
-      <div class="meta">@{account.acct.includes("@") ? account.acct : `${account.acct}@${site.domain}`}{#if rel?.followed_by} · follows you{/if}{#if local && !account.bot}{" · "}<a href="/@{account.username}/human.json" data-external title="Who this person vouches for as human">human.json</a>{/if}</div>
+      <div class="meta">@{account.acct.includes("@") ? account.acct : `${account.acct}@${site.domain}`}{#if rel?.followed_by} · follows you{/if}{#if !account.bot}{" · "}<a href="/@{account.acct}/vouches" title="Who they vouch for as human, and who vouches for them">vouches</a>{/if}{#if local && !account.bot}{" · "}<a href="/@{account.username}/human.json" data-external title="Their human.json file">human.json</a>{/if}</div>
       {#if account.note}<div class="content note">{@html sanitize(account.note)}</div>{/if}
       {#if account.fields.length}
         <dl>

@@ -330,5 +330,5 @@ export {
   videosWithoutHls,
 } from "./runners.ts";
 export type { Runner, RunnerJob, RunnerJobType } from "./runners.ts";
-export { addVouch, covers, humanDocs, humanUrl, localVouches, removeVouch, storeHumanDoc, vouchesOf, MAX_VOUCHES } from "./human.ts";
+export { addVouch, covers, humanDocs, humanUrl, localVouches, removeVouch, storeHumanDoc, vouchersOf, vouchesOf, MAX_VOUCHES } from "./human.ts";
 export type { HumanDoc, Vouch } from "./human.ts";

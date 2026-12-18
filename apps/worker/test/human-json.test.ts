@@ -83,4 +83,21 @@ describe("human.json", () => {
       partial: false,
     });
   });
+
+  it("lists a person's vouches both ways", async () => {
+    const ids = await Promise.all(["vx", "vy", "vz"].map((n) => createAccount(n, "pw-pw-pw")));
+    const tokens = await Promise.all(ids.map((id) => mastodonToken(id)));
+    const vouch = (token: string, url: string) =>
+      worker.fetch(`${SITE}/api/palm/v1/vouches`, { ...json({ url }), headers: { ...json({}).headers, ...auth(token) } });
+    await vouch(tokens[0]!, "https://palm.test/@vy");
+    await vouch(tokens[2]!, "https://palm.test/@vy");
+    await vouch(tokens[1]!, "https://example.com/blog");
+    const of = (url: string) => worker.fetch(`${SITE}/api/palm/v1/humans/vouches?url=${encodeURIComponent(url)}`, { headers: auth(tokens[0]!) }).then((r) => r.json<{ url: string; vouches: string[] | null; vouched_by: string[] }>());
+    const vy = await of("https://palm.test/@vy/");
+    expect(vy.url).toBe("https://palm.test/@vy");
+    expect(vy.vouches).toEqual(["https://example.com/blog"]);
+    expect([...vy.vouched_by].sort()).toEqual(["https://palm.test/@vx", "https://palm.test/@vz"]);
+    // A vouch covers the pages under it.
+    expect((await of("https://example.com/blog/post-1")).vouched_by).toEqual(["https://palm.test/@vy"]);
+  });
 });

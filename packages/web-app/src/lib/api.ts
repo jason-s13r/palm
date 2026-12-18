@@ -451,6 +451,8 @@ export const palm = {
   vouches: () => get<Vouches>("/api/palm/v1/vouches"),
   vouch: (url: string) => post<Vouch>("/api/palm/v1/vouches", { url }),
   unvouch: (url: string) => call<null>("DELETE", "/api/palm/v1/vouches", { query: { url } }),
+  /** Who a person or site vouches for (null: no human.json found), and who palm knows vouches for them. */
+  vouchesOf: (url: string) => get<{ url: string; vouches: string[] | null; vouched_by: string[] }>("/api/palm/v1/humans/vouches", { url }),
 };
 
 /** A URL as human.json compares them (palm stores them so too). */
