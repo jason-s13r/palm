@@ -597,7 +597,7 @@
                     {/if}
                   {/each}
                   <div class="poll-meta">
-                    {p.voters} {p.voters === 1 ? "person" : "people"}{#if p.ends_at} · {pollEnds(p.ends_at)}{/if}
+                    {p.voters} {p.voters === 1 ? "person" : "people"}{#if p.ends_at}{` · ${pollEnds(p.ends_at)}`}{/if}
                     {#if p.multiple && !showResults && canWrite}<button class="vote" disabled={!picked.length} onclick={() => castVote(m, picked)}>Vote</button>{/if}
                   </div>
                 </div>
