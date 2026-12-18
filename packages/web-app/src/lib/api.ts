@@ -232,6 +232,7 @@ export interface LPost {
   alt_text?: string;
   /** Set when the post is a video: the file to play. */
   embed_video_url?: string;
+  url_content_type?: string;
   published: string;
   nsfw: boolean;
   ap_id: string;
@@ -485,3 +486,7 @@ export function humanUrl(input: string): string | null {
     return null;
   }
 }
+
+/** Whether a Lemmy post's link is a picture: its type, its extension, or an upload's address. */
+export const isImageLink = (p: { url?: string | undefined; url_content_type?: string | undefined }) =>
+  !!p.url && (p.url_content_type?.startsWith("image/") || /\.(jpe?g|png|gif|webp|avif)(\?|$)/i.test(p.url) || /\/pictrs\/image\/[^/?]+$/.test(p.url));

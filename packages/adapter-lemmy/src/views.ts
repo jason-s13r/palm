@@ -280,6 +280,13 @@ export interface ThreadContext {
   pending: boolean;
 }
 
+/** A link's picture type, from its extension; uploads here (pictrs) are pictures whatever their name. */
+export function imageType(url: string): string | null {
+  const ext = /\.(jpe?g|png|gif|webp|avif)(\?|$)/i.exec(url)?.[1]?.toLowerCase();
+  if (ext) return `image/${ext === "jpg" ? "jpeg" : ext}`;
+  return /\/pictrs\/image\/[^/?]+$/.test(url) ? "image/jpeg" : null;
+}
+
 /** A post's or comment's ActivityPub ID. */
 const apIdOf = (p: PostIdentity, author: Account) => postApId(author.domain, p);
 
@@ -288,9 +295,12 @@ export function post(ctx: RequestContext, p: ThreadPost, creator?: Account): Pos
     id: p.id,
     name: p.title ?? "",
     ...(p.linkUrl ? { url: p.linkUrl } : {}),
-    // Apps show an image link as the post's picture.
-    ...(p.linkUrl && /\.(jpe?g|png|gif|webp)(\?|$)/i.test(p.linkUrl)
-      ? { thumbnail_url: p.linkUrl.startsWith(`https://${ctx.domain.domain}/`) ? p.linkUrl : urls.proxy(ctx.domain.domain, p.linkUrl) }
+    // Apps show an image link as the post's picture, and read url_content_type to tell it from a web page.
+    ...(p.linkUrl && imageType(p.linkUrl)
+      ? {
+          thumbnail_url: p.linkUrl.startsWith(`https://${ctx.domain.domain}/`) ? p.linkUrl : urls.proxy(ctx.domain.domain, p.linkUrl),
+          url_content_type: imageType(p.linkUrl)!,
+        }
       : {}),
     ...(p.contentSource ? { body: p.contentSource } : {}),
     creator_id: p.accountId,

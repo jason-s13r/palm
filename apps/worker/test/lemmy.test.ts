@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { imageType } from "../../../packages/adapter-lemmy/src/views.ts";
 import { createAccount, createCommunity, json, LEMMY, mastodonToken, MASTODON, worker } from "./helpers.ts";
 
 async function login(username: string, password: string) {
@@ -97,5 +98,14 @@ describe("Lemmy API", () => {
     expect(liked.comments.map((c) => c.comment.id)).toEqual([comment_view.comment.id]);
     const disliked = await (await worker.fetch(`${LEMMY}/api/v3/comment/list?disliked_only=true&type_=All`, { headers })).json<{ comments: unknown[] }>();
     expect(disliked.comments).toEqual([]);
+  });
+});
+
+describe("Picture posts", () => {
+  it("say a picture link is a picture, uploads here included, so apps show it as one", () => {
+    expect(imageType("https://1j.nz/pictrs/image/d5f2fee91018b6a793c2dd4d.jpg")).toBe("image/jpeg");
+    expect(imageType("https://example.com/a.PNG?w=200")).toBe("image/png");
+    expect(imageType("https://1j.nz/pictrs/image/abc123")).toBe("image/jpeg");
+    expect(imageType("https://example.com/article")).toBeNull();
   });
 });

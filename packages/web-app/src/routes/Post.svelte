@@ -6,7 +6,7 @@
   import Comments, { tree } from "../components/Comments.svelte";
   import Icon from "../components/Icon.svelte";
   import VideoCard from "../components/VideoCard.svelte";
-  import { acctOf, ago, count, lemmy, peertube, type LCommentView, type LCommunityView, type LPostView, type PTVideo } from "../lib/api.ts";
+  import { acctOf, ago, count, isImageLink, lemmy, peertube, type LCommentView, type LCommunityView, type LPostView, type PTVideo } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { player } from "../lib/player.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
@@ -214,10 +214,15 @@
       <span class="meta">· <a href="/@{acctOf(view.creator)}">{acctOf(view.creator)}</a> · {ago(view.post.published)}</span>
     </div>
     <h1>{view.post.name}</h1>
-    {#if view.post.url}
+    {#if view.post.url && isImageLink(view.post)}
+      <!-- A picture post: the picture, whatever else the post says. -->
+      <button class="pic-button" aria-label="View picture" onclick={() => lightbox.open([{ src: view!.post.url!, alt: view!.post.alt_text ?? view!.post.name, original: view!.post.url ?? null }])}>
+        <img class="pic" src={view.post.thumbnail_url ?? view.post.url} alt={view.post.alt_text ?? ""} />
+      </button>
+    {:else if view.post.url}
       <a class="link" href={view.post.url} target="_blank" rel="noopener"><Icon name="link" size={16} /> {view.post.url}</a>
     {/if}
-    {#if view.post.thumbnail_url && !(crossed ? crossed.rest : view.post.body)}
+    {#if view.post.thumbnail_url && !isImageLink(view.post) && !(crossed ? crossed.rest : view.post.body)}
       <button class="pic-button" aria-label="View picture" onclick={() => lightbox.open([{ src: /\.(jpe?g|png|gif|webp|avif)(\?|$)/i.test(view!.post.url ?? "") ? view!.post.url! : view!.post.thumbnail_url!, alt: view!.post.alt_text ?? view!.post.name, original: view!.post.url ?? null }])}>
         <img class="pic" src={view.post.thumbnail_url} alt={view.post.alt_text ?? ""} />
       </button>

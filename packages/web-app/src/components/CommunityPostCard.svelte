@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { acctOf, ago, count, hostOf, lemmy, type LPostView } from "../lib/api.ts";
+  import { acctOf, ago, count, hostOf, isImageLink, lemmy, type LPostView } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { lightbox } from "../lib/lightbox.svelte.ts";
   import { localPost, resolveHref } from "../lib/remote.ts";
@@ -45,7 +45,7 @@
     const file = playable?.file;
     if (file) void lengthOf(file).then((n) => file === playable?.file && (length = n));
   });
-  const isImage = $derived(!!p.url && /\.(jpe?g|png|gif|webp|avif)(\?|$)/i.test(p.url));
+  const isImage = $derived(isImageLink(p));
   const crossed = $derived(crossPost(p.body));
   const bodyText = $derived(crossed ? crossed.rest : p.body);
   const excerpt = $derived(bodyText ? textOf(markdown(bodyText).replace(/<\/(p|li|h4|pre|blockquote)>/g, " </$1>")).replace(/\s+/g, " ").slice(0, 280) : "");
