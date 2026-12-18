@@ -93,10 +93,14 @@ export function match(path: string, search = ""): Route {
   return { name: "notfound" };
 }
 
+const depthOf = (state: unknown) => (state && typeof state === "object" && "depth" in state && typeof state.depth === "number" ? state.depth : 0);
+
 class Router {
   path = $state(location.pathname);
   search = $state(location.search);
   route = $derived(match(this.path, this.search));
+  /** How many pages into the app this one is: 0 for the page it was opened on, where Back has nothing of the app's to go to. */
+  depth = $state(depthOf(history.state));
 
   go(href: string, replace = false) {
     const url = new URL(href, location.href);
@@ -104,8 +108,8 @@ class Router {
       location.href = url.href;
       return;
     }
-    if (replace) history.replaceState(null, "", url.pathname + url.search);
-    else history.pushState(null, "", url.pathname + url.search);
+    if (replace) history.replaceState({ depth: this.depth }, "", url.pathname + url.search);
+    else history.pushState({ depth: ++this.depth }, "", url.pathname + url.search);
     this.path = url.pathname;
     this.search = url.search;
     if (!replace) window.scrollTo(0, 0);
@@ -121,6 +125,7 @@ export function startRouter() {
   addEventListener("popstate", () => {
     router.path = location.pathname;
     router.search = location.search;
+    router.depth = depthOf(history.state);
   });
   document.addEventListener("click", (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -130,6 +135,43 @@ export function startRouter() {
     if (url.origin !== location.origin || NOT_APP.test(url.pathname)) return;
     if (match(url.pathname).name === "notfound") return;
     event.preventDefault();
-    router.go(url.pathname + url.search);
+    // data-replace: tabs within one page, which Back should step over.
+    router.go(url.pathname + url.search, link.dataset.replace !== undefined);
   });
+}
+
+/** The tabs' own pages, which have nothing above them to go back to. */
+const TOP = new Set<Route["name"]>(["home", "explore", "videos", "me", "login", "callback", "notfound"]);
+
+/** Where Back goes on a page opened straight from a link: the page it sits under. */
+export function parentOf(route: Route): string | null {
+  if (TOP.has(route.name)) return null;
+  switch (route.name) {
+    case "people":
+      return `/@${route.acct}`;
+    case "status":
+      return `/@${route.acct}`;
+    case "serverAbout":
+      return `/servers/${route.domain}`;
+    case "server":
+    case "peertubeServers":
+    case "communities":
+      return "/explore";
+    case "settings":
+    case "lists":
+    case "blocks":
+    case "votes":
+    case "saved":
+    case "creator":
+    case "admin":
+      return "/me";
+    default:
+      return "/";
+  }
+}
+
+export function back() {
+  const parent = parentOf(router.route);
+  if (router.depth > 0) history.back();
+  else if (parent) router.go(parent, true);
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BackBar from "./components/BackBar.svelte";
   import Avatar from "./components/Avatar.svelte";
   import Icon from "./components/Icon.svelte";
   import Menu from "./components/Menu.svelte";
@@ -115,6 +116,7 @@
     <PlayerHost />
     <Lightbox />
     <main>
+      <BackBar />
       {#if r.name === "home"}
         <Feed preset={r.preset} />
       {:else if r.name === "explore"}

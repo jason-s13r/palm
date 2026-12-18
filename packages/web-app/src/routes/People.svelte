@@ -60,8 +60,8 @@
     </div>
   {/if}
   <nav class="tabs" aria-label="People">
-    <a href="/@{acct}/followers" aria-current={list === "followers" ? "page" : undefined}>Followers</a>
-    <a href="/@{acct}/following" aria-current={list === "following" ? "page" : undefined}>Following</a>
+    <a href="/@{acct}/followers" data-replace aria-current={list === "followers" ? "page" : undefined}>Followers</a>
+    <a href="/@{acct}/following" data-replace aria-current={list === "following" ? "page" : undefined}>Following</a>
   </nav>
   <ul>
     {#each people as p (p.id)}
