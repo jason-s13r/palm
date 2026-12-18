@@ -1,0 +1,885 @@
+/**
+ * Chat servers, as Harmony (mony.lol) federates them: Discord-style servers
+ * with text channels, hosted by one instance and joined from others.
+ *
+ * - A server hosted here is `local`; palm checks its members and relays
+ *   their messages to the other member instances.
+ * - A server hosted elsewhere is kept as a copy for the people here who
+ *   joined it: its channels, and the messages palm has been sent since.
+ *
+ * Every row carries its ActivityPub ID, minted for local ones, so incoming
+ * activities are looked up one way whoever hosts the server.
+ */
+
+export type ChannelKind = "text" | "category" | "voice";
+export type ChatRole = "owner" | "admin" | "member";
+export type MemberState = "pending" | "active";
+
+export interface ChatServer {
+  id: number;
+  uuid: string;
+  apId: string;
+  local: boolean;
+  domain: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  iconUrl: string | null;
+  ownerId: number | null;
+  public: boolean;
+  inbox: string | null;
+  membersUrl: string | null;
+  memberCount: number;
+  createdAt: number;
+  updatedAt: number;
+  fetchedAt: number | null;
+}
+
+export interface ChatChannel {
+  id: number;
+  serverId: number;
+  uuid: string;
+  apId: string;
+  kind: ChannelKind;
+  name: string;
+  topic: string | null;
+  categoryId: number | null;
+  position: number;
+  removed: boolean;
+  createdAt: number;
+}
+
+export interface ChatMember {
+  serverId: number;
+  accountId: number;
+  role: ChatRole;
+  state: MemberState;
+  joinApId: string | null;
+  joinedAt: number;
+}
+
+export interface ChatAttachment {
+  url: string;
+  mediaType: string;
+  name: string | null;
+  width?: number | null;
+  height?: number | null;
+}
+
+export interface ChatMessage {
+  id: number;
+  apId: string;
+  serverId: number;
+  channelId: number;
+  accountId: number;
+  source: string;
+  contentHtml: string;
+  replyTo: number | null;
+  attachments: ChatAttachment[];
+  createdAt: number;
+  editedAt: number | null;
+  deleted: boolean;
+}
+
+export interface ChatInvite {
+  code: string;
+  serverId: number;
+  createdBy: number;
+  maxUses: number | null;
+  uses: number;
+  expiresAt: number | null;
+  revoked: boolean;
+  createdAt: number;
+}
+
+export interface ReactionCount {
+  emoji: string;
+  count: number;
+  me: boolean;
+}
+
+const now = () => Math.floor(Date.now() / 1000);
+
+/** A local server's ActivityPub ID; core's urls.chatServer mints the same. */
+export const chatServerApId = (domain: string, uuid: string) => `https://${domain}/servers/${uuid}`;
+
+// --- rows ---------------------------------------------------------------------
+
+interface ServerRow {
+  id: number;
+  uuid: string;
+  ap_id: string;
+  local: number;
+  domain: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  icon_url: string | null;
+  owner_id: number | null;
+  public: number;
+  inbox: string | null;
+  members_url: string | null;
+  member_count: number;
+  created_at: number;
+  updated_at: number;
+  fetched_at: number | null;
+}
+
+const toServer = (r: ServerRow): ChatServer => ({
+  id: r.id,
+  uuid: r.uuid,
+  apId: r.ap_id,
+  local: r.local === 1,
+  domain: r.domain,
+  slug: r.slug,
+  name: r.name,
+  description: r.description,
+  iconUrl: r.icon_url,
+  ownerId: r.owner_id,
+  public: r.public === 1,
+  inbox: r.inbox,
+  membersUrl: r.members_url,
+  memberCount: r.member_count,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+  fetchedAt: r.fetched_at,
+});
+
+interface ChannelRow {
+  id: number;
+  server_id: number;
+  uuid: string;
+  ap_id: string;
+  kind: ChannelKind;
+  name: string;
+  topic: string | null;
+  category_id: number | null;
+  position: number;
+  removed: number;
+  created_at: number;
+}
+
+const toChannel = (r: ChannelRow): ChatChannel => ({
+  id: r.id,
+  serverId: r.server_id,
+  uuid: r.uuid,
+  apId: r.ap_id,
+  kind: r.kind,
+  name: r.name,
+  topic: r.topic,
+  categoryId: r.category_id,
+  position: r.position,
+  removed: r.removed === 1,
+  createdAt: r.created_at,
+});
+
+interface MemberRow {
+  server_id: number;
+  account_id: number;
+  role: ChatRole;
+  state: MemberState;
+  join_ap_id: string | null;
+  joined_at: number;
+}
+
+const toMember = (r: MemberRow): ChatMember => ({
+  serverId: r.server_id,
+  accountId: r.account_id,
+  role: r.role,
+  state: r.state,
+  joinApId: r.join_ap_id,
+  joinedAt: r.joined_at,
+});
+
+interface MessageRow {
+  id: number;
+  ap_id: string;
+  server_id: number;
+  channel_id: number;
+  account_id: number;
+  source: string;
+  content_html: string;
+  reply_to: number | null;
+  attachments: string | null;
+  created_at: number;
+  edited_at: number | null;
+  deleted: number;
+}
+
+const toMessage = (r: MessageRow): ChatMessage => ({
+  id: r.id,
+  apId: r.ap_id,
+  serverId: r.server_id,
+  channelId: r.channel_id,
+  accountId: r.account_id,
+  source: r.source,
+  contentHtml: r.content_html,
+  replyTo: r.reply_to,
+  attachments: r.attachments ? (JSON.parse(r.attachments) as ChatAttachment[]) : [],
+  createdAt: r.created_at,
+  editedAt: r.edited_at,
+  deleted: r.deleted === 1,
+});
+
+interface InviteRow {
+  code: string;
+  server_id: number;
+  created_by: number;
+  max_uses: number | null;
+  uses: number;
+  expires_at: number | null;
+  revoked: number;
+  created_at: number;
+}
+
+const toInvite = (r: InviteRow): ChatInvite => ({
+  code: r.code,
+  serverId: r.server_id,
+  createdBy: r.created_by,
+  maxUses: r.max_uses,
+  uses: r.uses,
+  expiresAt: r.expires_at,
+  revoked: r.revoked === 1,
+  createdAt: r.created_at,
+});
+
+// --- servers ------------------------------------------------------------------
+
+export async function chatServerById(db: D1Database, id: number): Promise<ChatServer | null> {
+  const row = await db.prepare("SELECT * FROM chat_servers WHERE id = ?").bind(id).first<ServerRow>();
+  return row ? toServer(row) : null;
+}
+
+export async function chatServerByApId(db: D1Database, apId: string): Promise<ChatServer | null> {
+  const row = await db.prepare("SELECT * FROM chat_servers WHERE ap_id = ?").bind(apId).first<ServerRow>();
+  return row ? toServer(row) : null;
+}
+
+/** A server by the UUID in its path, on one host (a copy's inbox shares the host's UUID). */
+export async function chatServerByUuid(db: D1Database, uuid: string, host?: string): Promise<ChatServer | null> {
+  const { results } = await db.prepare("SELECT * FROM chat_servers WHERE uuid = ?").bind(uuid).all<ServerRow>();
+  const servers = results.map(toServer);
+  if (!host) return servers.find((s) => s.local) ?? servers[0] ?? null;
+  return servers.find((s) => new URL(s.apId).host.toLowerCase() === host.toLowerCase()) ?? servers[0] ?? null;
+}
+
+export async function localChatServerBySlug(db: D1Database, domain: string, slug: string): Promise<ChatServer | null> {
+  const row = await db.prepare("SELECT * FROM chat_servers WHERE local = 1 AND domain = ? AND slug = ?").bind(domain, slug).first<ServerRow>();
+  return row ? toServer(row) : null;
+}
+
+/** Whether a name is taken in the namespace people, communities and chat servers share. */
+export async function chatSlugTaken(db: D1Database, domain: string, slug: string): Promise<boolean> {
+  const row = await db
+    .prepare(
+      `SELECT EXISTS (SELECT 1 FROM accounts WHERE domain = ?1 AND username = ?2 AND ap_id IS NULL)
+           OR EXISTS (SELECT 1 FROM communities WHERE domain = ?1 AND name = ?2 COLLATE NOCASE AND ap_id IS NULL)
+           OR EXISTS (SELECT 1 FROM chat_servers WHERE domain = ?1 AND slug = ?2 AND local = 1) AS taken`,
+    )
+    .bind(domain, slug)
+    .first<{ taken: number }>();
+  return row?.taken === 1;
+}
+
+export interface NewLocalServer {
+  domain: string;
+  ownerId: number;
+  name: string;
+  slug: string;
+  description?: string | null;
+  public: boolean;
+}
+
+/** A server hosted here, owned by `ownerId`, with a #general channel. */
+export async function createLocalChatServer(db: D1Database, input: NewLocalServer): Promise<ChatServer> {
+  const uuid = crypto.randomUUID();
+  const apId = chatServerApId(input.domain, uuid);
+  const at = now();
+  const row = await db
+    .prepare(
+      `INSERT INTO chat_servers (uuid, ap_id, local, domain, slug, name, description, owner_id, public, inbox, members_url, member_count, created_at, updated_at)
+       VALUES (?1, ?2, 1, ?3, ?4, ?5, ?6, ?7, ?8, ?2 || '/inbox', ?2 || '/members', 1, ?9, ?9) RETURNING *`,
+    )
+    .bind(uuid, apId, input.domain, input.slug, input.name, input.description ?? null, input.ownerId, input.public ? 1 : 0, at)
+    .first<ServerRow>();
+  const server = toServer(row!);
+  await addChatMember(db, server.id, input.ownerId, "owner", "active", null);
+  await createChatChannel(db, server, { name: "general" });
+  return server;
+}
+
+export async function updateChatServer(
+  db: D1Database,
+  id: number,
+  changes: { name?: string | undefined; description?: string | null | undefined; iconUrl?: string | null | undefined; public?: boolean | undefined },
+): Promise<void> {
+  const sets: string[] = [];
+  const values: unknown[] = [];
+  if (changes.name !== undefined) (sets.push("name = ?"), values.push(changes.name));
+  if (changes.description !== undefined) (sets.push("description = ?"), values.push(changes.description));
+  if (changes.iconUrl !== undefined) (sets.push("icon_url = ?"), values.push(changes.iconUrl));
+  if (changes.public !== undefined) (sets.push("public = ?"), values.push(changes.public ? 1 : 0));
+  if (!sets.length) return;
+  sets.push("updated_at = ?");
+  values.push(now(), id);
+  await db.prepare(`UPDATE chat_servers SET ${sets.join(", ")} WHERE id = ?`).bind(...values).run();
+}
+
+/** A server and everything in it. */
+export async function deleteChatServer(db: D1Database, id: number): Promise<void> {
+  await db.batch([
+    db.prepare("DELETE FROM chat_reactions WHERE message_id IN (SELECT id FROM chat_messages WHERE server_id = ?)").bind(id),
+    db.prepare("DELETE FROM chat_reads WHERE channel_id IN (SELECT id FROM chat_channels WHERE server_id = ?)").bind(id),
+    db.prepare("DELETE FROM chat_messages WHERE server_id = ?").bind(id),
+    db.prepare("DELETE FROM chat_channels WHERE server_id = ?").bind(id),
+    db.prepare("DELETE FROM chat_members WHERE server_id = ?").bind(id),
+    db.prepare("DELETE FROM chat_bans WHERE server_id = ?").bind(id),
+    db.prepare("DELETE FROM chat_invites WHERE server_id = ?").bind(id),
+    db.prepare("DELETE FROM chat_servers WHERE id = ?").bind(id),
+  ]);
+}
+
+export interface RemoteChannel {
+  apId: string;
+  uuid: string;
+  kind: ChannelKind;
+  name: string;
+  topic: string | null;
+  /** The category's ActivityPub ID. */
+  category: string | null;
+  position: number;
+}
+
+export interface RemoteServer {
+  apId: string;
+  uuid: string;
+  domain: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  iconUrl: string | null;
+  public: boolean;
+  inbox: string;
+  membersUrl: string | null;
+  memberCount: number;
+  channels: RemoteChannel[];
+}
+
+/** Keeps a copy of another instance's server, and its channels as its Group lists them. */
+export async function upsertRemoteChatServer(db: D1Database, remote: RemoteServer): Promise<ChatServer> {
+  const at = now();
+  const row = await db
+    .prepare(
+      `INSERT INTO chat_servers (uuid, ap_id, local, domain, slug, name, description, icon_url, public, inbox, members_url, member_count, created_at, updated_at, fetched_at)
+       VALUES (?1, ?2, 0, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?12)
+       ON CONFLICT (ap_id) DO UPDATE SET slug = ?4, name = ?5, description = ?6, icon_url = ?7, public = ?8, inbox = ?9,
+         members_url = ?10, member_count = ?11, updated_at = ?12, fetched_at = ?12
+       WHERE local = 0
+       RETURNING *`,
+    )
+    .bind(remote.uuid, remote.apId, remote.domain, remote.slug, remote.name, remote.description, remote.iconUrl, remote.public ? 1 : 0, remote.inbox, remote.membersUrl, remote.memberCount, at)
+    .first<ServerRow>();
+  const server = row ? toServer(row) : (await chatServerByApId(db, remote.apId))!;
+  if (server.local) return server;
+  const known = new Map((await chatChannelsOf(db, server.id, true)).map((c) => [c.apId, c]));
+  // Categories first, so channels can name theirs.
+  const ordered = [...remote.channels].sort((a, b) => Number(b.kind === "category") - Number(a.kind === "category"));
+  const seen = new Set<string>();
+  for (const c of ordered) {
+    seen.add(c.apId);
+    const categoryId = c.category ? (known.get(c.category)?.id ?? null) : null;
+    const existing = known.get(c.apId);
+    if (existing) {
+      await db
+        .prepare("UPDATE chat_channels SET kind = ?, name = ?, topic = ?, category_id = ?, position = ?, removed = 0 WHERE id = ?")
+        .bind(c.kind, c.name, c.topic, categoryId, c.position, existing.id)
+        .run();
+      known.set(c.apId, { ...existing, kind: c.kind, name: c.name, topic: c.topic, categoryId, position: c.position, removed: false });
+    } else {
+      const created = await db
+        .prepare(
+          `INSERT INTO chat_channels (server_id, uuid, ap_id, kind, name, topic, category_id, position, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (ap_id) DO NOTHING RETURNING *`,
+        )
+        .bind(server.id, c.uuid, c.apId, c.kind, c.name, c.topic, categoryId, c.position, at)
+        .first<ChannelRow>();
+      if (created) known.set(c.apId, toChannel(created));
+    }
+  }
+  for (const [apId, c] of known) if (!seen.has(apId) && !c.removed) await db.prepare("UPDATE chat_channels SET removed = 1 WHERE id = ?").bind(c.id).run();
+  return server;
+}
+
+/** The servers someone belongs to (or asked to join), with their role. */
+export async function chatServersOf(db: D1Database, accountId: number): Promise<{ server: ChatServer; member: ChatMember }[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT s.*, m.role AS m_role, m.state AS m_state, m.join_ap_id AS m_join, m.joined_at AS m_joined
+       FROM chat_members m JOIN chat_servers s ON s.id = m.server_id
+       WHERE m.account_id = ? ORDER BY m.joined_at`,
+    )
+    .bind(accountId)
+    .all<ServerRow & { m_role: ChatRole; m_state: MemberState; m_join: string | null; m_joined: number }>();
+  return results.map((r) => ({
+    server: toServer(r),
+    member: { serverId: r.id, accountId, role: r.m_role, state: r.m_state, joinApId: r.m_join, joinedAt: r.m_joined },
+  }));
+}
+
+/** Public servers hosted here, busiest first, for the directory. */
+export async function publicChatServers(db: D1Database, domain: string, limit = 50): Promise<ChatServer[]> {
+  const { results } = await db
+    .prepare("SELECT * FROM chat_servers WHERE local = 1 AND domain = ? AND public = 1 ORDER BY member_count DESC, id LIMIT ?")
+    .bind(domain, limit)
+    .all<ServerRow>();
+  return results.map(toServer);
+}
+
+// --- channels -----------------------------------------------------------------
+
+export async function chatChannelsOf(db: D1Database, serverId: number, withRemoved = false): Promise<ChatChannel[]> {
+  const { results } = await db
+    .prepare(`SELECT * FROM chat_channels WHERE server_id = ? ${withRemoved ? "" : "AND removed = 0"} ORDER BY position, id`)
+    .bind(serverId)
+    .all<ChannelRow>();
+  return results.map(toChannel);
+}
+
+export async function chatChannelById(db: D1Database, id: number): Promise<ChatChannel | null> {
+  const row = await db.prepare("SELECT * FROM chat_channels WHERE id = ?").bind(id).first<ChannelRow>();
+  return row ? toChannel(row) : null;
+}
+
+export async function chatChannelByApId(db: D1Database, apId: string): Promise<ChatChannel | null> {
+  const row = await db.prepare("SELECT * FROM chat_channels WHERE ap_id = ?").bind(apId).first<ChannelRow>();
+  return row ? toChannel(row) : null;
+}
+
+export async function createChatChannel(
+  db: D1Database,
+  server: Pick<ChatServer, "id" | "apId">,
+  input: { name: string; kind?: ChannelKind; topic?: string | null; categoryId?: number | null },
+): Promise<ChatChannel> {
+  const uuid = crypto.randomUUID();
+  const position = await db.prepare("SELECT COALESCE(MAX(position) + 1, 0) AS p FROM chat_channels WHERE server_id = ?").bind(server.id).first<{ p: number }>();
+  const row = await db
+    .prepare(
+      `INSERT INTO chat_channels (server_id, uuid, ap_id, kind, name, topic, category_id, position, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+    )
+    .bind(server.id, uuid, `${server.apId}/channels/${uuid}`, input.kind ?? "text", input.name, input.topic ?? null, input.categoryId ?? null, position?.p ?? 0, now())
+    .first<ChannelRow>();
+  return toChannel(row!);
+}
+
+export async function updateChatChannel(
+  db: D1Database,
+  id: number,
+  changes: { name?: string | undefined; topic?: string | null | undefined; position?: number | undefined; categoryId?: number | null | undefined },
+): Promise<void> {
+  const sets: string[] = [];
+  const values: unknown[] = [];
+  if (changes.name !== undefined) (sets.push("name = ?"), values.push(changes.name));
+  if (changes.topic !== undefined) (sets.push("topic = ?"), values.push(changes.topic));
+  if (changes.position !== undefined) (sets.push("position = ?"), values.push(changes.position));
+  if (changes.categoryId !== undefined) (sets.push("category_id = ?"), values.push(changes.categoryId));
+  if (!sets.length) return;
+  values.push(id);
+  await db.prepare(`UPDATE chat_channels SET ${sets.join(", ")} WHERE id = ?`).bind(...values).run();
+}
+
+/** A channel taken away. Its row stays, so its ID isn't minted again. */
+export async function removeChatChannel(db: D1Database, id: number): Promise<void> {
+  await db.batch([
+    db.prepare("UPDATE chat_channels SET removed = 1 WHERE id = ?").bind(id),
+    db.prepare("UPDATE chat_channels SET category_id = NULL WHERE category_id = ?").bind(id),
+    db.prepare("DELETE FROM chat_reactions WHERE message_id IN (SELECT id FROM chat_messages WHERE channel_id = ?)").bind(id),
+    db.prepare("DELETE FROM chat_messages WHERE channel_id = ?").bind(id),
+    db.prepare("DELETE FROM chat_reads WHERE channel_id = ?").bind(id),
+  ]);
+}
+
+// --- members ------------------------------------------------------------------
+
+export async function chatMember(db: D1Database, serverId: number, accountId: number): Promise<ChatMember | null> {
+  const row = await db.prepare("SELECT * FROM chat_members WHERE server_id = ? AND account_id = ?").bind(serverId, accountId).first<MemberRow>();
+  return row ? toMember(row) : null;
+}
+
+export async function chatMemberByJoin(db: D1Database, joinApId: string): Promise<ChatMember | null> {
+  const row = await db.prepare("SELECT * FROM chat_members WHERE join_ap_id = ?").bind(joinApId).first<MemberRow>();
+  return row ? toMember(row) : null;
+}
+
+export async function addChatMember(
+  db: D1Database,
+  serverId: number,
+  accountId: number,
+  role: ChatRole,
+  state: MemberState,
+  joinApId: string | null,
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO chat_members (server_id, account_id, role, state, join_ap_id, joined_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (server_id, account_id) DO UPDATE SET state = excluded.state, join_ap_id = COALESCE(excluded.join_ap_id, join_ap_id)`,
+    )
+    .bind(serverId, accountId, role, state, joinApId, now())
+    .run();
+  await refreshMemberCount(db, serverId);
+}
+
+export async function setChatMemberState(db: D1Database, serverId: number, accountId: number, state: MemberState): Promise<void> {
+  await db.prepare("UPDATE chat_members SET state = ? WHERE server_id = ? AND account_id = ?").bind(state, serverId, accountId).run();
+  await refreshMemberCount(db, serverId);
+}
+
+export async function setChatMemberRole(db: D1Database, serverId: number, accountId: number, role: ChatRole): Promise<void> {
+  await db.prepare("UPDATE chat_members SET role = ? WHERE server_id = ? AND account_id = ?").bind(role, serverId, accountId).run();
+}
+
+export async function removeChatMember(db: D1Database, serverId: number, accountId: number): Promise<void> {
+  await db.batch([
+    db.prepare("DELETE FROM chat_members WHERE server_id = ? AND account_id = ?").bind(serverId, accountId),
+    db.prepare("DELETE FROM chat_reads WHERE account_id = ? AND channel_id IN (SELECT id FROM chat_channels WHERE server_id = ?)").bind(accountId, serverId),
+  ]);
+  await refreshMemberCount(db, serverId);
+}
+
+/** A local server's count follows its members; a copy keeps what its host says. */
+async function refreshMemberCount(db: D1Database, serverId: number): Promise<void> {
+  await db
+    .prepare("UPDATE chat_servers SET member_count = (SELECT COUNT(*) FROM chat_members WHERE server_id = ?1 AND state = 'active') WHERE id = ?1 AND local = 1")
+    .bind(serverId)
+    .run();
+}
+
+export interface MemberWithAccount extends ChatMember {
+  username: string;
+  domain: string;
+  displayName: string | null;
+  avatarUrl: string | null;
+  apId: string | null;
+  inbox: string | null;
+  sharedInbox: string | null;
+}
+
+export async function chatMembers(db: D1Database, serverId: number, limit = 500, state: MemberState | null = "active"): Promise<MemberWithAccount[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT m.*, a.username, a.domain, a.display_name, a.avatar_url, a.ap_id, a.inbox, a.shared_inbox
+       FROM chat_members m JOIN accounts a ON a.id = m.account_id
+       WHERE m.server_id = ? ${state ? "AND m.state = ?" : ""}
+       ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, m.joined_at LIMIT ${Math.max(1, Math.min(limit, 1000))}`,
+    )
+    .bind(...(state ? [serverId, state] : [serverId]))
+    .all<MemberRow & { username: string; domain: string; display_name: string | null; avatar_url: string | null; ap_id: string | null; inbox: string | null; shared_inbox: string | null }>();
+  return results.map((r) => ({
+    ...toMember(r),
+    username: r.username,
+    domain: r.domain,
+    displayName: r.display_name,
+    avatarUrl: r.avatar_url,
+    apId: r.ap_id,
+    inbox: r.inbox,
+    sharedInbox: r.shared_inbox,
+  }));
+}
+
+/** The people here in a server, who hear about it as it happens. */
+export async function localChatMemberIds(db: D1Database, serverId: number): Promise<number[]> {
+  const { results } = await db
+    .prepare("SELECT m.account_id AS id FROM chat_members m JOIN accounts a ON a.id = m.account_id WHERE m.server_id = ? AND a.ap_id IS NULL")
+    .bind(serverId)
+    .all<{ id: number }>();
+  return results.map((r) => r.id);
+}
+
+/** The other instances with active members in a server hosted here: where its relays go. */
+export async function chatMemberHosts(db: D1Database, serverId: number): Promise<string[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT DISTINCT a.ap_id AS ap_id FROM chat_members m JOIN accounts a ON a.id = m.account_id
+       WHERE m.server_id = ? AND m.state = 'active' AND a.ap_id IS NOT NULL`,
+    )
+    .bind(serverId)
+    .all<{ ap_id: string }>();
+  return [...new Set(results.map((r) => new URL(r.ap_id).host.toLowerCase()))];
+}
+
+/** Whether an instance has an active member in a server (a signed fetch from it may read the server). */
+export async function chatHostIsMember(db: D1Database, serverId: number, host: string): Promise<boolean> {
+  const hosts = await chatMemberHosts(db, serverId);
+  return hosts.includes(host.toLowerCase());
+}
+
+// --- bans ---------------------------------------------------------------------
+
+export async function banFromChat(db: D1Database, serverId: number, accountId: number): Promise<void> {
+  await db.prepare("INSERT OR IGNORE INTO chat_bans (server_id, account_id, created_at) VALUES (?, ?, ?)").bind(serverId, accountId, now()).run();
+  await removeChatMember(db, serverId, accountId);
+}
+
+export async function unbanFromChat(db: D1Database, serverId: number, accountId: number): Promise<void> {
+  await db.prepare("DELETE FROM chat_bans WHERE server_id = ? AND account_id = ?").bind(serverId, accountId).run();
+}
+
+export async function isBannedFromChat(db: D1Database, serverId: number, accountId: number): Promise<boolean> {
+  return (await db.prepare("SELECT 1 AS x FROM chat_bans WHERE server_id = ? AND account_id = ?").bind(serverId, accountId).first()) !== null;
+}
+
+// --- invites ------------------------------------------------------------------
+
+const CODE_ALPHABET = "abcdefghijkmnpqrstuvwxyzACDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+function inviteCode(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(10));
+  return Array.from(bytes, (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
+}
+
+export async function createChatInvite(
+  db: D1Database,
+  serverId: number,
+  createdBy: number,
+  options: { maxUses?: number | null; expiresAt?: number | null } = {},
+): Promise<ChatInvite> {
+  const row = await db
+    .prepare("INSERT INTO chat_invites (code, server_id, created_by, max_uses, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING *")
+    .bind(inviteCode(), serverId, createdBy, options.maxUses ?? null, options.expiresAt ?? null, now())
+    .first<InviteRow>();
+  return toInvite(row!);
+}
+
+export async function chatInvite(db: D1Database, code: string): Promise<ChatInvite | null> {
+  const row = await db.prepare("SELECT * FROM chat_invites WHERE code = ?").bind(code).first<InviteRow>();
+  return row ? toInvite(row) : null;
+}
+
+export async function chatInvitesOf(db: D1Database, serverId: number): Promise<ChatInvite[]> {
+  const { results } = await db.prepare("SELECT * FROM chat_invites WHERE server_id = ? AND revoked = 0 ORDER BY created_at DESC").bind(serverId).all<InviteRow>();
+  return results.map(toInvite);
+}
+
+export const inviteUsable = (invite: ChatInvite) =>
+  !invite.revoked && (invite.expiresAt === null || invite.expiresAt > now()) && (invite.maxUses === null || invite.uses < invite.maxUses);
+
+/** Counts a use, if the invite still has one for this server. */
+export async function useChatInvite(db: D1Database, code: string, serverId: number): Promise<boolean> {
+  const result = await db
+    .prepare(
+      `UPDATE chat_invites SET uses = uses + 1 WHERE code = ? AND server_id = ? AND revoked = 0
+       AND (expires_at IS NULL OR expires_at > ?) AND (max_uses IS NULL OR uses < max_uses)`,
+    )
+    .bind(code, serverId, now())
+    .run();
+  return (result.meta.changes ?? 0) > 0;
+}
+
+export async function revokeChatInvite(db: D1Database, code: string): Promise<void> {
+  await db.prepare("UPDATE chat_invites SET revoked = 1 WHERE code = ?").bind(code).run();
+}
+
+// --- messages -----------------------------------------------------------------
+
+export interface NewChatMessage {
+  apId: string;
+  serverId: number;
+  channelId: number;
+  accountId: number;
+  source: string;
+  contentHtml: string;
+  replyTo?: number | null;
+  attachments?: ChatAttachment[];
+  createdAt?: number;
+}
+
+/** Stores a message; a second delivery of the same one returns null. */
+export async function createChatMessage(db: D1Database, m: NewChatMessage): Promise<ChatMessage | null> {
+  const row = await db
+    .prepare(
+      `INSERT INTO chat_messages (ap_id, server_id, channel_id, account_id, source, content_html, reply_to, attachments, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (ap_id) DO NOTHING RETURNING *`,
+    )
+    .bind(
+      m.apId,
+      m.serverId,
+      m.channelId,
+      m.accountId,
+      m.source,
+      m.contentHtml,
+      m.replyTo ?? null,
+      m.attachments?.length ? JSON.stringify(m.attachments) : null,
+      m.createdAt ?? now(),
+    )
+    .first<MessageRow>();
+  return row ? toMessage(row) : null;
+}
+
+export async function chatMessageById(db: D1Database, id: number): Promise<ChatMessage | null> {
+  const row = await db.prepare("SELECT * FROM chat_messages WHERE id = ?").bind(id).first<MessageRow>();
+  return row ? toMessage(row) : null;
+}
+
+export async function chatMessageByApId(db: D1Database, apId: string): Promise<ChatMessage | null> {
+  const row = await db.prepare("SELECT * FROM chat_messages WHERE ap_id = ?").bind(apId).first<MessageRow>();
+  return row ? toMessage(row) : null;
+}
+
+export async function chatMessagesByIds(db: D1Database, ids: number[]): Promise<Map<number, ChatMessage>> {
+  if (!ids.length) return new Map();
+  const unique = [...new Set(ids)];
+  const { results } = await db.prepare(`SELECT * FROM chat_messages WHERE id IN (${unique.map(() => "?").join(", ")})`).bind(...unique).all<MessageRow>();
+  return new Map(results.map((r) => [r.id, toMessage(r)]));
+}
+
+/** A channel's messages, newest first: before an ID (older), or after one (newer, oldest first). */
+export async function chatMessagesIn(
+  db: D1Database,
+  channelId: number,
+  options: { before?: number | undefined; after?: number | undefined; limit?: number | undefined } = {},
+): Promise<ChatMessage[]> {
+  const limit = Math.max(1, Math.min(options.limit ?? 50, 100));
+  if (options.after !== undefined) {
+    const { results } = await db
+      .prepare("SELECT * FROM chat_messages WHERE channel_id = ? AND id > ? ORDER BY id LIMIT ?")
+      .bind(channelId, options.after, limit)
+      .all<MessageRow>();
+    return results.map(toMessage);
+  }
+  const { results } = await db
+    .prepare("SELECT * FROM chat_messages WHERE channel_id = ? AND id < ? ORDER BY id DESC LIMIT ?")
+    .bind(channelId, options.before ?? Number.MAX_SAFE_INTEGER, limit)
+    .all<MessageRow>();
+  return results.map(toMessage);
+}
+
+export async function editChatMessage(db: D1Database, id: number, source: string, contentHtml: string, attachments?: ChatAttachment[]): Promise<void> {
+  await db
+    .prepare("UPDATE chat_messages SET source = ?, content_html = ?, attachments = COALESCE(?, attachments), edited_at = ? WHERE id = ? AND deleted = 0")
+    .bind(source, contentHtml, attachments ? JSON.stringify(attachments) : null, now(), id)
+    .run();
+}
+
+/** A deleted message keeps its row (replies still point at it) and nothing else. */
+export async function deleteChatMessage(db: D1Database, id: number): Promise<void> {
+  await db.batch([
+    db.prepare("UPDATE chat_messages SET deleted = 1, source = '', content_html = '', attachments = NULL WHERE id = ?").bind(id),
+    db.prepare("DELETE FROM chat_reactions WHERE message_id = ?").bind(id),
+  ]);
+}
+
+/** The newest message in each of a person's channels, for the chat list. */
+export async function lastChatMessages(db: D1Database, channelIds: number[]): Promise<Map<number, ChatMessage>> {
+  if (!channelIds.length) return new Map();
+  const { results } = await db
+    .prepare(
+      `SELECT m.* FROM chat_messages m
+       JOIN (SELECT channel_id, MAX(id) AS id FROM chat_messages WHERE channel_id IN (${channelIds.map(() => "?").join(", ")}) GROUP BY channel_id) last
+       ON last.id = m.id`,
+    )
+    .bind(...channelIds)
+    .all<MessageRow>();
+  return new Map(results.map((r) => [r.channel_id, toMessage(r)]));
+}
+
+// --- reactions ----------------------------------------------------------------
+
+/** Adds a reaction; false when it was already there. */
+export async function addChatReaction(db: D1Database, messageId: number, accountId: number, emoji: string, apId: string | null): Promise<boolean> {
+  const result = await db
+    .prepare("INSERT OR IGNORE INTO chat_reactions (message_id, account_id, emoji, ap_id, created_at) VALUES (?, ?, ?, ?, ?)")
+    .bind(messageId, accountId, emoji, apId, now())
+    .run();
+  return (result.meta.changes ?? 0) > 0;
+}
+
+/** Takes a reaction back, returning its ActivityPub ID (for the Undo) if it was there. */
+export async function removeChatReaction(db: D1Database, messageId: number, accountId: number, emoji: string): Promise<{ apId: string | null } | null> {
+  const row = await db
+    .prepare("DELETE FROM chat_reactions WHERE message_id = ? AND account_id = ? AND emoji = ? RETURNING ap_id")
+    .bind(messageId, accountId, emoji)
+    .first<{ ap_id: string | null }>();
+  return row ? { apId: row.ap_id } : null;
+}
+
+export async function chatReactionByApId(db: D1Database, apId: string): Promise<{ messageId: number; accountId: number; emoji: string } | null> {
+  const row = await db
+    .prepare("SELECT message_id, account_id, emoji FROM chat_reactions WHERE ap_id = ?")
+    .bind(apId)
+    .first<{ message_id: number; account_id: number; emoji: string }>();
+  return row ? { messageId: row.message_id, accountId: row.account_id, emoji: row.emoji } : null;
+}
+
+export async function chatReactionsFor(db: D1Database, messageIds: number[], me: number | null): Promise<Map<number, ReactionCount[]>> {
+  const out = new Map<number, ReactionCount[]>();
+  if (!messageIds.length) return out;
+  const { results } = await db
+    .prepare(
+      `SELECT message_id, emoji, COUNT(*) AS n, MAX(account_id = ?) AS mine, MIN(created_at) AS first
+       FROM chat_reactions WHERE message_id IN (${messageIds.map(() => "?").join(", ")})
+       GROUP BY message_id, emoji ORDER BY first`,
+    )
+    .bind(me ?? -1, ...messageIds)
+    .all<{ message_id: number; emoji: string; n: number; mine: number }>();
+  for (const r of results) {
+    const list = out.get(r.message_id) ?? [];
+    list.push({ emoji: r.emoji, count: r.n, me: r.mine === 1 });
+    out.set(r.message_id, list);
+  }
+  return out;
+}
+
+// --- reads --------------------------------------------------------------------
+
+export async function markChatRead(db: D1Database, accountId: number, channelId: number, lastReadId: number): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO chat_reads (account_id, channel_id, last_read_id) VALUES (?, ?, ?)
+       ON CONFLICT (account_id, channel_id) DO UPDATE SET last_read_id = MAX(last_read_id, excluded.last_read_id)`,
+    )
+    .bind(accountId, channelId, lastReadId)
+    .run();
+}
+
+/** Unread messages from others in each channel (counted to 99), and where reading left off. */
+export async function chatUnread(db: D1Database, accountId: number, channelIds: number[]): Promise<Map<number, { unread: number; lastReadId: number }>> {
+  const out = new Map<number, { unread: number; lastReadId: number }>();
+  if (!channelIds.length) return out;
+  const { results } = await db
+    .prepare(
+      `SELECT c.id AS channel_id, COALESCE(r.last_read_id, 0) AS last_read_id,
+         (SELECT COUNT(*) FROM (SELECT 1 FROM chat_messages m WHERE m.channel_id = c.id AND m.id > COALESCE(r.last_read_id, 0)
+            AND m.account_id != ?1 AND m.deleted = 0 LIMIT 99)) AS unread
+       FROM chat_channels c LEFT JOIN chat_reads r ON r.channel_id = c.id AND r.account_id = ?1
+       WHERE c.id IN (${channelIds.map((_, i) => `?${i + 2}`).join(", ")})`,
+    )
+    .bind(accountId, ...channelIds)
+    .all<{ channel_id: number; last_read_id: number; unread: number }>();
+  for (const r of results) out.set(r.channel_id, { unread: r.unread, lastReadId: r.last_read_id });
+  return out;
+}
+
+// --- events -------------------------------------------------------------------
+
+/** Something that happened in a server, for the people here watching it. */
+export interface ChatEvent {
+  serverId: number;
+  /** message, message_updated, message_deleted, reaction, server, membership */
+  type: string;
+  channelId?: number;
+  messageId?: number;
+  /** Only these people; every local member when absent. */
+  accounts?: number[];
+}
+
+type ChatHook = (db: D1Database, event: ChatEvent) => Promise<void>;
+const chatHooks: ChatHook[] = [];
+
+/** Runs after each change in a chat server (streaming uses it). */
+export function onChatEvent(hook: ChatHook): void {
+  chatHooks.push(hook);
+}
+
+export async function emitChatEvent(db: D1Database, event: ChatEvent): Promise<void> {
+  for (const hook of chatHooks) await hook(db, event).catch((error: unknown) => console.warn(JSON.stringify({ palm: "chat_hook_failed", error: String(error) })));
+}

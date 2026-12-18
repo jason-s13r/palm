@@ -1093,6 +1093,124 @@ ALTER TABLE runner_jobs ADD COLUMN payload TEXT
 ALTER TABLE accounts ADD COLUMN fields TEXT
 `,
   },
+  {
+    version: 42,
+    name: "chat servers",
+    // Discord-style chat, federated as Harmony does (mony.lol): a chat server
+    // is a Group at /servers/{uuid} on the instance that hosts it, which
+    // checks members and relays their messages to the other member
+    // instances. Servers hosted here are local = 1; servers palm members
+    // joined elsewhere are copies, local = 0. ap_id is always set (minted for
+    // local rows), so incoming activities look everything up one way.
+    sql: `
+CREATE TABLE IF NOT EXISTS chat_servers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  uuid TEXT NOT NULL,
+  ap_id TEXT NOT NULL UNIQUE,
+  local INTEGER NOT NULL,
+  domain TEXT NOT NULL,
+  slug TEXT NOT NULL COLLATE NOCASE,
+  name TEXT NOT NULL,
+  description TEXT,
+  icon_url TEXT,
+  owner_id INTEGER,
+  public INTEGER NOT NULL DEFAULT 0,
+  inbox TEXT,
+  members_url TEXT,
+  member_count INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  fetched_at INTEGER
+)
+;
+CREATE INDEX IF NOT EXISTS chat_servers_uuid ON chat_servers (uuid)
+;
+CREATE UNIQUE INDEX IF NOT EXISTS chat_servers_local_slug ON chat_servers (domain, slug) WHERE local = 1
+;
+CREATE TABLE IF NOT EXISTS chat_channels (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  server_id INTEGER NOT NULL,
+  uuid TEXT NOT NULL,
+  ap_id TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text', 'category', 'voice')),
+  name TEXT NOT NULL,
+  topic TEXT,
+  category_id INTEGER,
+  position INTEGER NOT NULL DEFAULT 0,
+  removed INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+)
+;
+CREATE INDEX IF NOT EXISTS chat_channels_server ON chat_channels (server_id, position)
+;
+CREATE TABLE IF NOT EXISTS chat_members (
+  server_id INTEGER NOT NULL,
+  account_id INTEGER NOT NULL,
+  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('owner', 'admin', 'member')),
+  state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('pending', 'active')),
+  join_ap_id TEXT,
+  joined_at INTEGER NOT NULL,
+  PRIMARY KEY (server_id, account_id)
+)
+;
+CREATE INDEX IF NOT EXISTS chat_members_account ON chat_members (account_id)
+;
+CREATE INDEX IF NOT EXISTS chat_members_join ON chat_members (join_ap_id) WHERE join_ap_id IS NOT NULL
+;
+CREATE TABLE IF NOT EXISTS chat_bans (
+  server_id INTEGER NOT NULL,
+  account_id INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (server_id, account_id)
+)
+;
+CREATE TABLE IF NOT EXISTS chat_invites (
+  code TEXT PRIMARY KEY,
+  server_id INTEGER NOT NULL,
+  created_by INTEGER NOT NULL,
+  max_uses INTEGER,
+  uses INTEGER NOT NULL DEFAULT 0,
+  expires_at INTEGER,
+  revoked INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+)
+;
+CREATE INDEX IF NOT EXISTS chat_invites_server ON chat_invites (server_id)
+;
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ap_id TEXT NOT NULL UNIQUE,
+  server_id INTEGER NOT NULL,
+  channel_id INTEGER NOT NULL,
+  account_id INTEGER NOT NULL,
+  source TEXT NOT NULL DEFAULT '',
+  content_html TEXT NOT NULL,
+  reply_to INTEGER,
+  attachments TEXT,
+  created_at INTEGER NOT NULL,
+  edited_at INTEGER,
+  deleted INTEGER NOT NULL DEFAULT 0
+)
+;
+CREATE INDEX IF NOT EXISTS chat_messages_channel ON chat_messages (channel_id, id)
+;
+CREATE TABLE IF NOT EXISTS chat_reactions (
+  message_id INTEGER NOT NULL,
+  account_id INTEGER NOT NULL,
+  emoji TEXT NOT NULL,
+  ap_id TEXT,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (message_id, account_id, emoji)
+)
+;
+CREATE TABLE IF NOT EXISTS chat_reads (
+  account_id INTEGER NOT NULL,
+  channel_id INTEGER NOT NULL,
+  last_read_id INTEGER NOT NULL,
+  PRIMARY KEY (account_id, channel_id)
+)
+`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

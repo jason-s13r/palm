@@ -64,6 +64,19 @@ other servers' posts only move a score, so they're kept by the voter's
 ActivityPub ID (`remote_votes`), with no account row. Fedify's cache of remote
 documents stays in memory, except actors, kept a day in D1 too: Fedify fetches
 the actor behind every signing key to check it owns the key.
+- Chat (`packages/db/src/chat.ts`, `packages/federation/src/chat.ts`,
+  `packages/web/src/chat.ts`): Discord-style chat servers, federated as
+  Harmony (mony.lol) does. A server is a Group at `/servers/{uuid}` with
+  `harmony:type: ChatServer` and its channels inline; the instance hosting it
+  checks members and relays their messages as `Announce`s from the Group to
+  the other member instances' copies (`/servers/{uuid}/inbox` on each), never
+  back to the sender. palm hosts servers (signing as the Group with a copy of
+  the owner's key) and keeps copies of servers its people joined elsewhere.
+  Messages are `chat_messages` rows, not posts, at `/messages/{uuid}`. These
+  activities aren't Fedify's: they're built, signed and checked in chat.ts,
+  before Fedify sees a delivery. The web app reaches it through
+  `/api/palm/v1/chat`, and hears about changes on the streaming object's
+  `palm:chat` stream. Voice and video aren't carried.
 - `packages/web`: plain HTML pages for share links (profiles at `/@name`,
   posts at `/@name/id`, `/post/id` and `/comment/id`, communities at `/c/name`),
   with Open Graph tags, a few lines of CSS and no JavaScript. Browsers on an

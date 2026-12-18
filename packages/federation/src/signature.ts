@@ -73,7 +73,11 @@ async function keyFor(db: D1Database, keyId: string): Promise<{ owner: string; k
   return { owner: stored.owner, key };
 }
 
-export async function verifySignature(db: D1Database, request: Request, body: string): Promise<string | null> {
+/**
+ * `body: false` checks a signed GET (a member instance reading a private chat
+ * server): there's no body, so no digest to cover, but the host must be signed.
+ */
+export async function verifySignature(db: D1Database, request: Request, body: string, options: { body?: boolean } = {}): Promise<string | null> {
   const header = request.headers.get("signature");
   if (!header) return null;
   const sig = parseSignature(header);
@@ -81,10 +85,15 @@ export async function verifySignature(db: D1Database, request: Request, body: st
   if (sig.algorithm && !["rsa-sha256", "hs2019"].includes(sig.algorithm.toLowerCase())) return null;
   const signed = (sig.headers ?? "date").toLowerCase().split(/\s+/);
   // The body must be covered, and the request recent.
-  if (!signed.includes("digest") || !signed.includes("(request-target)")) return null;
-  const digest = request.headers.get("digest") ?? "";
-  const sha = digest.split(",").map((d) => d.trim()).find((d) => d.toLowerCase().startsWith("sha-256="));
-  if (!sha || sha.slice(8) !== (await sha256Base64(body))) return null;
+  if (!signed.includes("(request-target)")) return null;
+  if (options.body === false) {
+    if (!signed.includes("host")) return null;
+  } else {
+    if (!signed.includes("digest")) return null;
+    const digest = request.headers.get("digest") ?? "";
+    const sha = digest.split(",").map((d) => d.trim()).find((d) => d.toLowerCase().startsWith("sha-256="));
+    if (!sha || sha.slice(8) !== (await sha256Base64(body))) return null;
+  }
   const date = Date.parse(request.headers.get("date") ?? "");
   if (!Number.isFinite(date) || Math.abs(Date.now() - date) > MAX_SKEW_MS) return null;
   const url = new URL(request.url);

@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { currentContext, type RequestContext } from "@palm/core";
-import { accountById, localFollowerIds, mentionedIds, onNewPost, onNotification, postById, tokenGrant, type Account, type OAuthApp } from "@palm/db";
+import { accountById, localChatMemberIds, localFollowerIds, mentionedIds, onChatEvent, onNewPost, onNotification, postById, tokenGrant, type Account, type OAuthApp } from "@palm/db";
 import { Hono, type Context } from "hono";
 import { statuses } from "./statuses.ts";
 import { account } from "./views.ts";
@@ -16,7 +16,8 @@ import { account } from "./views.ts";
 type Env = { Bindings: RequestContext; Variables: { account: Account | null; app: OAuthApp | null } };
 type C = Context<Env>;
 
-const STREAMS = ["user", "user:notification", "public", "public:local", "direct"];
+/** palm:chat is palm's own: changes in the chat servers someone is in, for the web app. */
+const STREAMS = ["user", "user:notification", "public", "public:local", "direct", "palm:chat"];
 
 interface Attachment {
   account: number;
@@ -163,4 +164,19 @@ onNotification(async (db, n) => {
     ...(status ? { status } : {}),
   });
   publish(ctx, { accounts: [n.accountId], stream: "user:notification", event: "notification", payload });
+});
+
+onChatEvent(async (db, e) => {
+  const ctx = currentContext();
+  if (!ctx?.bindings.STREAMING) return;
+  // Who hears it: everyone here in the server, or the people it's about.
+  const accounts = e.accounts ?? (await localChatMemberIds(db, e.serverId));
+  if (!accounts.length) return;
+  const payload = JSON.stringify({
+    server_id: String(e.serverId),
+    type: e.type,
+    ...(e.channelId ? { channel_id: String(e.channelId) } : {}),
+    ...(e.messageId ? { message_id: String(e.messageId) } : {}),
+  });
+  publish(ctx, { accounts, stream: "palm:chat", event: "palm.chat", payload });
 });

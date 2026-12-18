@@ -10,7 +10,7 @@
  * its own answers: Lemmy's /api/v3/site says Lemmy, and the Pixelfed app's
  * own /api/nodeinfo/2.0.json says Pixelfed, whoever asks.
  */
-export type Presentation = "palm" | "lemmy" | "pixelfed";
+export type Presentation = "palm" | "lemmy" | "pixelfed" | "harmony";
 
 export interface PresentationRule {
   /** Who this row is for, as people know it. */
@@ -73,6 +73,13 @@ export const PRESENTATIONS: readonly PresentationRule[] = [
     userAgent: /\bPixelfed\//,
     as: "pixelfed",
     why: "Send stories to a server when its nodeinfo says pixelfed.",
+  },
+  // Harmony servers (mony.lol)
+  {
+    client: "Harmony servers",
+    userAgent: /\bHarmony\b/i,
+    as: "harmony",
+    why: "Relay chat servers' messages only to instances whose nodeinfo says harmony.",
   },
 ];
 

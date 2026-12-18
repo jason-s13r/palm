@@ -1,0 +1,257 @@
+import { describe, expect, it } from "vitest";
+import { createAccount, db, giveKeys, mastodonToken, worker } from "./helpers.ts";
+
+const SITE = "https://palm.test";
+const AP = { headers: { accept: "application/activity+json" } };
+
+async function person(name: string) {
+  const id = await createAccount(name, "pw-pw-pw");
+  await giveKeys(id);
+  const token = await mastodonToken(id);
+  const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+  const call = async <T = Record<string, unknown>>(method: string, path: string, body?: unknown) => {
+    const res = await worker.fetch(`${SITE}/api/palm/v1/chat${path}`, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const text = await res.text();
+    return { status: res.status, body: (text ? JSON.parse(text) : null) as T };
+  };
+  return { id, call };
+}
+
+/** A person on another instance, with a key palm already holds. */
+async function remotePerson(host: string, name: string) {
+  const pair = (await crypto.subtle.generateKey(
+    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+    true,
+    ["sign", "verify"],
+  )) as CryptoKeyPair;
+  const spki = new Uint8Array((await crypto.subtle.exportKey("spki", pair.publicKey)) as ArrayBuffer);
+  const pem = `-----BEGIN PUBLIC KEY-----\n${btoa(String.fromCharCode(...spki))}\n-----END PUBLIC KEY-----`;
+  const apId = `https://${host}/users/${name}`;
+  await db.prepare("INSERT INTO remote_keys (key_id, owner, pem, fetched_at) VALUES (?, ?, ?, ?)").bind(`${apId}#main-key`, apId, pem, Date.now()).run();
+  const now = Math.floor(Date.now() / 1000);
+  const id = (await db
+    .prepare("INSERT INTO accounts (domain, username, created_at, ap_id, inbox, fetched_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id")
+    .bind(host, name, now, apId, `${apId}/inbox`, now)
+    .first<{ id: number }>())!.id;
+  return { id, apId, key: pair.privateKey, keyId: `${apId}#main-key` };
+}
+
+/** Posts a signed delivery, as another instance would. */
+async function deliver(path: string, activity: object, signer: { key: CryptoKey; keyId: string }) {
+  const body = JSON.stringify(activity);
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body)));
+  const digest = `SHA-256=${btoa(String.fromCharCode(...hash))}`;
+  const date = new Date().toUTCString();
+  const text = `(request-target): post ${path}\nhost: palm.test\ndate: ${date}\ndigest: ${digest}`;
+  const sig = new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", signer.key, new TextEncoder().encode(text)));
+  const signature = `keyId="${signer.keyId}",algorithm="rsa-sha256",headers="(request-target) host date digest",signature="${btoa(String.fromCharCode(...sig))}"`;
+  return worker.fetch(`${SITE}${path}`, { method: "POST", headers: { "content-type": "application/activity+json", host: "palm.test", date, digest, signature }, body });
+}
+
+interface Server {
+  id: string;
+  uuid: string;
+  url: string;
+  handle: string;
+  role: string | null;
+  state: string | null;
+  channels: { id: string; name: string; url: string; unread?: number }[];
+  invites: { code: string; url: string }[];
+  members: { account: { acct: string } | null; role: string }[];
+}
+interface Message {
+  id: string;
+  content: string;
+  text: string;
+  mine: boolean;
+  deleted: boolean;
+  reply_to: { id: string } | null;
+  reactions: { emoji: string; count: number; me: boolean }[];
+  account: { acct: string } | null;
+}
+
+describe("chat servers here", () => {
+  it("makes a server with #general, and lets its members talk, react, edit and delete", async () => {
+    const owner = await person("chatowner");
+    const made = await owner.call<Server>("POST", "/servers", { name: "Kiwi Chat", public: true });
+    expect(made.status).toBe(200);
+    expect(made.body).toMatchObject({ handle: "kiwi_chat@palm.test", role: "owner", state: "active" });
+    expect(made.body.channels.map((c) => c.name)).toEqual(["general"]);
+    const general = made.body.channels[0]!.id;
+
+    const friend = await person("chatfriend");
+    // Not a member: can read a public server, can't write.
+    expect((await friend.call("POST", `/channels/${general}/messages`, { content: "hi" })).status).toBe(404);
+    const joined = await friend.call<Server>("POST", "/join", { query: "kiwi_chat@palm.test" });
+    expect(joined.body).toMatchObject({ id: made.body.id, role: "member", state: "active" });
+
+    const hello = await owner.call<Message>("POST", `/channels/${general}/messages`, { content: "Kia ora https://example.org" });
+    expect(hello.body).toMatchObject({ text: "Kia ora https://example.org", mine: true });
+    expect(hello.body.content).toContain('<a href="https://example.org"');
+    const reply = await friend.call<Message>("POST", `/channels/${general}/messages`, { content: "Hello!", reply_to: hello.body.id });
+    expect(reply.body.reply_to?.id).toBe(hello.body.id);
+
+    // The owner has one unread (the reply); their own message doesn't count.
+    const list = await owner.call<{ servers: Server[] }>("GET", "");
+    expect(list.body.servers[0]!.channels[0]!.unread).toBe(1);
+    await owner.call("POST", `/channels/${general}/read`, { last_id: reply.body.id });
+    expect((await owner.call<{ servers: Server[] }>("GET", "")).body.servers[0]!.channels[0]!.unread).toBe(0);
+
+    const reacted = await friend.call<Message>("POST", `/messages/${hello.body.id}/reactions`, { emoji: "🥝" });
+    expect(reacted.body.reactions).toEqual([{ emoji: "🥝", count: 1, me: true }]);
+    const unreacted = await friend.call<Message>("DELETE", `/messages/${hello.body.id}/reactions?emoji=${encodeURIComponent("🥝")}`);
+    expect(unreacted.body.reactions).toEqual([]);
+
+    expect((await friend.call("PATCH", `/messages/${hello.body.id}`, { content: "mine now" })).status).toBe(404);
+    const edited = await friend.call<Message>("PATCH", `/messages/${reply.body.id}`, { content: "Hello again" });
+    expect(edited.body.text).toBe("Hello again");
+    // The owner may remove anyone's message; others only their own.
+    expect((await friend.call("DELETE", `/messages/${hello.body.id}`)).status).toBe(403);
+    expect((await owner.call("DELETE", `/messages/${reply.body.id}`)).status).toBe(204);
+
+    const messages = await owner.call<{ messages: Message[] }>("GET", `/channels/${general}/messages`);
+    expect(messages.body.messages.map((m) => [m.text, m.deleted])).toEqual([
+      ["Kia ora https://example.org", false],
+      ["", true],
+    ]);
+  });
+
+  it("keeps a private server to people with an invite, and lets admins run it", async () => {
+    const owner = await person("privowner");
+    const server = (await owner.call<Server>("POST", "/servers", { name: "Whānau", slug: "whanau" })).body;
+    const stranger = await person("privstranger");
+    expect((await stranger.call("GET", `/servers/${server.id}`)).status).toBe(404);
+    expect((await stranger.call("POST", "/join", { query: "whanau@palm.test" })).status).toBe(403);
+
+    const invite = (await owner.call<{ code: string; url: string }>("POST", `/servers/${server.id}/invites`, { max_uses: 1 })).body;
+    expect(invite.url).toBe(`https://palm.test/chat/invite/${invite.code}`);
+    const preview = await worker.fetch(`${SITE}/api/federation/invites/${invite.code}`);
+    expect(await preview.json()).toMatchObject({ serverId: server.url, server: { name: "Whānau" } });
+    expect((await stranger.call<Server>("POST", "/join", { query: invite.url })).body.state).toBe("active");
+    // Used up.
+    const late = await person("privlate");
+    expect((await late.call("POST", "/join", { query: invite.url })).status).toBe(404);
+
+    expect((await stranger.call("POST", `/servers/${server.id}/channels`, { name: "random" })).status).toBe(403);
+    const channel = await owner.call<{ id: string; name: string }>("POST", `/servers/${server.id}/channels`, { name: "Dinner Plans" });
+    expect(channel.body.name).toBe("dinner-plans");
+
+    const kicked = await owner.call<Server>("POST", `/servers/${server.id}/members/${stranger.id}`, { action: "ban" });
+    expect(kicked.body.members.map((m) => m.account?.acct)).toEqual(["privowner"]);
+    expect((await stranger.call("GET", `/servers/${server.id}`)).status).toBe(404);
+
+    // Only the owner deletes it.
+    expect((await owner.call("DELETE", `/servers/${server.id}`)).status).toBe(204);
+    expect((await owner.call<{ servers: Server[] }>("GET", "")).body.servers.find((s) => s.id === server.id)).toBeUndefined();
+  });
+
+  it("publishes a server as a Harmony Group, with channels for readers only when it's private", async () => {
+    const owner = await person("groupowner");
+    const open = (await owner.call<Server>("POST", "/servers", { name: "Open", public: true })).body;
+    const closed = (await owner.call<Server>("POST", "/servers", { name: "Closed" })).body;
+
+    const group = await (await worker.fetch(open.url, AP)).json<Record<string, unknown>>();
+    expect(group).toMatchObject({ id: open.url, type: "Group", "harmony:type": "ChatServer", preferredUsername: "open", inbox: `${open.url}/inbox` });
+    expect((group.publicKey as { id: string }).id).toBe(`${open.url}#main-key`);
+    expect(group["harmony:channels"]).toEqual([expect.objectContaining({ type: "harmony:TextChannel", name: "general", id: open.channels[0]!.url })]);
+
+    const stub = await (await worker.fetch(closed.url, AP)).json<Record<string, unknown>>();
+    expect(stub["harmony:channels"]).toBeUndefined();
+    expect(stub.publicKey).toBeDefined();
+    expect((await worker.fetch(`${closed.url}/members`, AP)).status).toBe(404);
+
+    const finger = await (await worker.fetch(`${SITE}/.well-known/webfinger?resource=acct:open@palm.test`)).json<{ links: { href: string }[] }>();
+    expect(finger.links[0]!.href).toBe(open.url);
+    // A browser on the server's address gets the web app.
+    expect((await worker.fetch(open.url, { headers: { accept: "text/html" } })).headers.get("content-type")).toContain("text/html");
+  });
+});
+
+describe("chat over federation", () => {
+  it("lets someone from another instance join a server here and write in it", async () => {
+    const owner = await person("fedowner");
+    const server = (await owner.call<Server>("POST", "/servers", { name: "Fed", public: true })).body;
+    const general = server.channels[0]!;
+    const path = new URL(server.url).pathname + "/inbox";
+    const ann = await remotePerson("harmony.test", "ann");
+    const signer = { key: ann.key, keyId: ann.keyId };
+
+    expect((await deliver(path, { id: "https://harmony.test/joins/1", type: "Join", actor: ann.apId, object: server.url }, signer)).status).toBe(202);
+    const members = (await owner.call<Server>("GET", `/servers/${server.id}`)).body.members.map((m) => m.account?.acct);
+    expect(members).toContain("ann@harmony.test");
+
+    const note = {
+      id: "https://harmony.test/messages/aaaaaaaa-1111",
+      type: "Note",
+      attributedTo: ann.apId,
+      content: "<p>Hi from Harmony</p>",
+      "harmony:rawContent": "Hi from Harmony",
+      context: general.url,
+      "harmony:serverId": server.url,
+    };
+    expect((await deliver(path, { id: `${note.id}#create`, type: "Create", actor: ann.apId, object: note }, signer)).status).toBe(202);
+    // Someone else's name on it: dropped.
+    const forged = { ...note, id: "https://harmony.test/messages/bbbbbbbb-2222", attributedTo: "https://harmony.test/users/bob" };
+    await deliver(path, { type: "Create", actor: ann.apId, object: forged }, signer);
+    await deliver(path, { id: "https://harmony.test/likes/1", type: "Like", actor: ann.apId, object: note.id, content: "🎉" }, signer);
+
+    const messages = (await owner.call<{ messages: Message[] }>("GET", `/channels/${general.id}/messages`)).body.messages;
+    expect(messages.map((m) => [m.account?.acct, m.text, m.reactions.map((r) => r.emoji)])).toEqual([["ann@harmony.test", "Hi from Harmony", ["🎉"]]]);
+
+    await deliver(path, { type: "Undo", actor: ann.apId, object: { id: "https://harmony.test/likes/1", type: "Like" } }, signer);
+    await deliver(path, { type: "Delete", actor: "https://harmony.test/servers/x", object: note.id }, signer);
+    const after = (await owner.call<{ messages: Message[] }>("GET", `/channels/${general.id}/messages`)).body.messages;
+    expect(after.map((m) => [m.deleted, m.reactions.length])).toEqual([[true, 0]]);
+
+    // Unsigned deliveries are refused.
+    const unsigned = await worker.fetch(`${SITE}${path}`, { method: "POST", headers: { "content-type": "application/activity+json" }, body: JSON.stringify({ type: "Leave", actor: ann.apId, object: server.url }) });
+    expect(unsigned.status).toBe(401);
+  });
+
+  it("keeps a copy of a server elsewhere: its Accept, and the messages its Group relays", async () => {
+    const me = await person("copymember");
+    const group = await remotePerson("harmony.test", "group-copy");
+    const uuid = "c0ffee00-1234-4abc-8def-000000000001";
+    const groupId = `https://harmony.test/servers/${uuid}`;
+    // The Group's key, as palm would have it after fetching the Group.
+    await db.prepare("UPDATE remote_keys SET key_id = ?, owner = ? WHERE owner = ?").bind(`${groupId}#main-key`, groupId, group.apId).run();
+    const groupSigner = { key: group.key, keyId: `${groupId}#main-key` };
+    const now = Math.floor(Date.now() / 1000);
+    const serverId = (await db
+      .prepare(
+        "INSERT INTO chat_servers (uuid, ap_id, local, domain, slug, name, inbox, created_at, updated_at) VALUES (?, ?, 0, 'harmony.test', 'lounge', 'Lounge', ?, ?, ?) RETURNING id",
+      )
+      .bind(uuid, groupId, `${groupId}/inbox`, now, now)
+      .first<{ id: number }>())!.id;
+    const channelUrl = `${groupId}/channels/c0ffee00-0000-4000-8000-000000000002`;
+    const channelId = (await db
+      .prepare("INSERT INTO chat_channels (server_id, uuid, ap_id, name, created_at) VALUES (?, 'c0ffee00-0000-4000-8000-000000000002', ?, 'lounge', ?) RETURNING id")
+      .bind(serverId, channelUrl, now)
+      .first<{ id: number }>())!.id;
+    const joinId = "https://palm.test/users/copymember#chat-join/1";
+    await db.prepare("INSERT INTO chat_members (server_id, account_id, role, state, join_ap_id, joined_at) VALUES (?, ?, 'member', 'pending', ?, ?)").bind(serverId, me.id, joinId, now).run();
+
+    // The Accept comes to the person's own inbox.
+    expect((await deliver("/users/copymember/inbox", { type: "Accept", actor: groupId, object: joinId }, groupSigner)).status).toBe(202);
+    const listed = (await me.call<{ servers: Server[] }>("GET", "")).body.servers.find((s) => s.url === groupId);
+    expect(listed?.state).toBe("active");
+
+    const bea = await remotePerson("harmony.test", "bea");
+    const note = { id: "https://harmony.test/messages/dddddddd-3333", type: "Note", attributedTo: bea.apId, content: "<p>Welcome</p>", context: channelUrl, "harmony:serverId": groupId };
+    const relay = { id: `${groupId}/relays/1`, type: "Announce", actor: groupId, object: { type: "Create", actor: bea.apId, object: note } };
+    // Only the Group may relay.
+    await deliver(`/servers/${uuid}/inbox`, relay, { key: bea.key, keyId: bea.keyId });
+    expect((await me.call<{ messages: Message[] }>("GET", `/channels/${channelId}/messages`)).body.messages).toEqual([]);
+    expect((await deliver(`/servers/${uuid}/inbox`, relay, groupSigner)).status).toBe(202);
+    const messages = (await me.call<{ messages: Message[] }>("GET", `/channels/${channelId}/messages`)).body.messages;
+    expect(messages.map((m) => [m.account?.acct, m.text])).toEqual([["bea@harmony.test", "Welcome"]]);
+
+    // Writing there is stored here and sent to the Group.
+    const sent = await me.call<Message>("POST", `/channels/${channelId}/messages`, { content: "Thanks!" });
+    expect(sent.status).toBe(200);
+
+    // Removed by the Group: the copy goes from their list.
+    await deliver(`/servers/${uuid}/inbox`, { type: "Remove", actor: groupId, object: "https://palm.test/users/copymember", target: `${groupId}/members` }, groupSigner);
+    expect((await me.call<{ servers: Server[] }>("GET", "")).body.servers.find((s) => s.url === groupId)).toBeUndefined();
+  });
+});

@@ -1,7 +1,7 @@
 import { type Context } from "@fedify/fedify";
 import { Temporal } from "temporal-polyfill";
 import { Endpoints, Hashtag, Image, Link, PropertyValue, Object as APObject, Person, QuoteAuthorization, Tombstone } from "@fedify/fedify/vocab";
-import { nodeinfoVersion, presentationFor, urls, type RequestContext } from "@palm/core";
+import { HARMONY_COMPAT_VERSION, nodeinfoVersion, presentationFor, urls, type RequestContext } from "@palm/core";
 import {
   quoteAuthorization,
   featuredTags,
@@ -211,9 +211,16 @@ registerInbox(builder, "/users/{identifier}/inbox", "/inbox");
 // palm's version as build metadata ("0.19.9+palm.0.2.0"; see nodeinfoVersion).
 builder.setNodeInfoDispatcher("/nodeinfo/2.1", async (ctx) => ({
   software: {
-    ...(presentationFor(ctx.request.headers) === "lemmy"
-      ? { name: "lemmy", version: nodeinfoVersion(ctx.data.version) }
-      : { name: "palm", version: ctx.data.version }),
+    ...(() => {
+      switch (presentationFor(ctx.request.headers)) {
+        case "lemmy":
+          return { name: "lemmy", version: nodeinfoVersion(ctx.data.version) };
+        case "harmony":
+          return { name: "harmony", version: `${HARMONY_COMPAT_VERSION}+palm.${ctx.data.version}` };
+        default:
+          return { name: "palm", version: ctx.data.version };
+      }
+    })(),
     repository: new URL("https://github.com/jason-s13r/palm"),
     homepage: new URL("https://github.com/jason-s13r/palm"),
   },
@@ -224,7 +231,12 @@ builder.setNodeInfoDispatcher("/nodeinfo/2.1", async (ctx) => ({
     localPosts: await countLocalPosts(ctx.data.bindings.DB, ctx.data.domain.domain),
     localComments: 0,
   },
-  metadata: { nodeName: ctx.data.config.instance.name, palm: { version: ctx.data.version } },
+  // Harmony reads features to tell which instances host and join chat servers.
+  metadata: {
+    nodeName: ctx.data.config.instance.name,
+    palm: { version: ctx.data.version },
+    features: ["discord_like_servers", "emoji_reactions", "mastodon_compatible"],
+  },
 }));
 
 

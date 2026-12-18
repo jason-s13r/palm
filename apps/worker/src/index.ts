@@ -4,6 +4,8 @@ import { backfillRunnerJobs, handlePeerTube, queueAttachmentTranscodes, isPeerTu
 import {
   activitySink,
   handleFederation,
+  isChatPath,
+  serveChat,
   processQueueMessage,
   serveStory,
   serveVideoObject,
@@ -267,6 +269,12 @@ async function handleRequest(
         if (url.pathname.startsWith("/api/v3/") || url.pathname.startsWith("/pictrs/")) return handleLemmy(request, ctx);
         // palm's own API, for what no app's API covers (vouches).
         if (isPalmApiPath(url.pathname)) return handlePalmApi(request, ctx);
+        // Chat servers' Groups, their inboxes (and copies' of servers elsewhere),
+        // messages and invite previews. Browsers on these get the web app.
+        if (isChatPath(url.pathname)) {
+          const chat = await serveChat(request, ctx);
+          if (chat) return chat;
+        }
         // PeerTube's API shares /api/v1 with Mastodon's without overlapping
         // (its sections, and accounts by name rather than number).
         if (isPeerTubePath(url.pathname) || isPeerTubeLink(url.pathname)) return handlePeerTube(request, ctx);

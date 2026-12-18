@@ -1,6 +1,7 @@
 import type { RequestContext } from "@palm/core";
 import { accountById, addVouch, cachedServers, clearServerCache, busiestServers, covers, followedServers, humanDocs, knownSoftware, rememberSoftware, humanUrl, localVouches, MAX_VOUCHES, removeVouch, storeHumanDoc, tokenGrant, vouchersOf, vouchesOf, type Account } from "@palm/db";
 import { Hono, type Context } from "hono";
+import { chatApi } from "./chat.ts";
 
 /**
  * palm's own API, /api/palm/v1, for what no app's API covers. Signed in with
@@ -57,6 +58,9 @@ app.use("*", async (c, next) => {
   c.set("scopes", scopes);
   await next();
 });
+
+// Chat servers, their channels and messages (chat.ts).
+app.route("/chat", chatApi);
 
 // --- admins: the cache of other servers ------------------------------------------------
 

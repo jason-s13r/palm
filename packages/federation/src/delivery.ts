@@ -50,6 +50,7 @@ import { communitySenderKeys, contextsFor, federationsFor, localDomains, logProb
 import { personFor } from "./people.ts";
 import { importFollow } from "./imports.ts";
 import { isStoryTask, runStoryTask } from "./stories.ts";
+import { isChatTask, resolveChatServer, runChatTask } from "./chat.ts";
 import { runVideoTask } from "./videos.ts";
 
 const isLocal = (a: { apId: string | null }) => a.apId === null;
@@ -145,6 +146,7 @@ const voteId = (voter: Account, postId: number, score: number) =>
 /** Runs one federation task. */
 export async function runTask(ctx: RequestContext, task: FederationTask): Promise<void> {
   if (isStoryTask(task)) return runStoryTask(ctx, task);
+  if (isChatTask(task)) return runChatTask(ctx, task);
   if (task.kind === "video_published") return runVideoTask(ctx, task);
   const db = ctx.bindings.DB;
   const { people } = await contextsFor(ctx);
@@ -443,6 +445,9 @@ export function activitySink(ctx: RequestContext): ActivitySink {
     async resolve(query): Promise<Resolved | null> {
       const { people } = await contextsFor(ctx);
       return resolveRemote(people, query);
+    },
+    resolveChatServer(query, asAccountId) {
+      return resolveChatServer(ctx, query, asAccountId);
     },
     async backfillThread(postId) {
       const { people } = await contextsFor(ctx);

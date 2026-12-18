@@ -126,6 +126,12 @@ export interface ActivitySink {
    * someone here has opened. Does nothing if palm did so recently.
    */
   backfillThread(postId: number): Promise<void>;
+  /**
+   * Finds a chat server on another instance by its handle (`name@host`), its
+   * Group's URL or an invite link, and keeps a copy of it. `invite` is the
+   * code an invite link carried, for the Join.
+   */
+  resolveChatServer(query: string, asAccountId: number): Promise<{ serverId: number; invite: string | null } | null>;
 }
 
 /** What `resolve` found, by its ID in palm's tables. */
@@ -173,7 +179,21 @@ export type FederationTask =
   /** Someone here saw another server's story: its author is told (a View). */
   | { kind: "story_viewed"; storyId: number; accountId: number }
   /** Someone here answered another server's story (Story:Reply) or reacted to it (Story:Reaction). */
-  | { kind: "story_replied"; storyId: number; accountId: number; text: string; reaction: boolean };
+  | { kind: "story_replied"; storyId: number; accountId: number; text: string; reaction: boolean }
+  /** A chat message here, new, edited or deleted: to the host (a server elsewhere) or the member instances (one here). */
+  | { kind: "chat_message"; messageId: number; action: "create" | "update" | "delete" }
+  /** Someone here reacting to a chat message, or taking it back. */
+  | { kind: "chat_reaction"; messageId: number; accountId: number; emoji: string; apId: string; undo: boolean }
+  /** Someone here joining a server on another instance (a Join to its Group). */
+  | { kind: "chat_join"; serverId: number; accountId: number; invite: string | null }
+  /** Someone here leaving a server on another instance (a Leave). */
+  | { kind: "chat_leave"; serverId: number; accountId: number }
+  /** A server here changed (name, channels...): an Update of its Group to the member instances. */
+  | { kind: "chat_server_updated"; serverId: number }
+  /** A server here removed someone from another instance: a Remove to them. */
+  | { kind: "chat_member_removed"; serverId: number; accountId: number; reason: "kick" | "ban" }
+  /** A server here was deleted: a Delete of its Group to the instances that had members. */
+  | { kind: "chat_server_deleted"; apId: string; ownerId: number; hosts: string[]; memberIds: string[] };
 
 /**
  * ActivityPub IDs. These are permanent once another server has seen them, so
@@ -204,6 +224,10 @@ export const urls = {
   /** Another server's picture or video, fetched and cached through palm. */
   proxy: (domain: string, url: string) => `https://${domain}/proxy/media?url=${encodeURIComponent(url)}`,
   inbox: (domain: string) => `https://${domain}/inbox`,
+  /** A chat server hosted here: a Group at /servers/{uuid}, as Harmony names them. */
+  chatServer: (domain: string, uuid: string) => `https://${domain}/servers/${uuid}`,
+  /** A chat message written here, wherever its server is: /messages/{uuid}, as Harmony names them. */
+  chatMessage: (domain: string, uuid: string) => `https://${domain}/messages/${uuid}`,
   /**
    * The picture an account without one of its own gets: a pattern drawn from
    * its ActivityPub ID, so people look different from each other.
@@ -252,6 +276,9 @@ export function localPostId(pathname: string): number | null {
  * ">=0.19.0"), so it's a real Lemmy version.
  */
 export const LEMMY_COMPAT_VERSION = "0.19.9";
+
+/** The Harmony release palm's chat federation follows, for Harmony servers' nodeinfo checks. */
+export const HARMONY_COMPAT_VERSION = "1.7.9";
 
 /**
  * The version palm reports in nodeinfo to Lemmy apps (see presentation.ts):

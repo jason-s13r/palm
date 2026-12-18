@@ -10,6 +10,7 @@ import { trustedDelivery } from "./inbox-auth.ts";
 import { DEFERRED_HEADER, deferDelivery, receivedOf, shouldDefer } from "./defer.ts";
 import { federationsFor } from "./shared.ts";
 import { isStoryActivity, receiveStoryActivity } from "./stories.ts";
+import { chatWebFinger, isChatDelivery, receiveChat } from "./chat.ts";
 
 const isInboxPath = (path: string) =>
   path === "/inbox" || path === "/communities/inbox" || /^\/(users|c)\/[^/]+\/inbox$/.test(path);
@@ -37,6 +38,7 @@ export async function processQueueMessage(body: QueueBody, contextFor: (domain: 
 
 export { activitySink, runTask } from "./delivery.ts";
 export { serveStory } from "./stories.ts";
+export { isChatPath, serveChat } from "./chat.ts";
 export { serveVideoObject } from "./videos.ts";
 export { D1KvStore } from "./kv.ts";
 export { CloudflareMessageQueue } from "./queue.ts";
@@ -75,6 +77,9 @@ export async function handleFederation(
     // Pixelfed's stories: Fedify knows neither the Story type nor Story:Reply,
     // so they're checked and handled here.
     const parsed = parseJson(body);
+    // Chat servers (Harmony's Groups at /servers/{uuid}): what their Groups
+    // send people here and the shared inbox is handled in chat.ts.
+    if (parsed && isChatDelivery(parsed)) return receiveChat(ctx, request, body, parsed, null);
     if (parsed && isStoryActivity(parsed)) {
       const signer = await verifySignature(db, request, body).catch(() => null);
       if (signer) {
@@ -125,7 +130,11 @@ export async function handleFederation(
   };
   if (url.pathname.startsWith("/c/") || url.pathname === "/communities/inbox") return publicAddressing(await communities.fetch(request, options));
   if (url.pathname === "/.well-known/webfinger") {
-    return people.fetch(request, { ...options, onNotFound: (req) => communities.fetch(req, options) });
+    // People, then communities, then chat servers share one namespace.
+    return people.fetch(request, {
+      ...options,
+      onNotFound: (req) => communities.fetch(req, { ...options, onNotFound: async (r) => (await chatWebFinger(r, ctx)) ?? fallback(r) }),
+    });
   }
   return publicAddressing(await people.fetch(request, options));
 }
