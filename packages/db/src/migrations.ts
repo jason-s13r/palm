@@ -1259,6 +1259,65 @@ ALTER TABLE chat_messages ADD COLUMN author_avatar TEXT
 ALTER TABLE chat_messages ADD COLUMN webhook_id INTEGER
 `,
   },
+  {
+    version: 45,
+    name: "chat threads, polls, emoji and private channels",
+    // Threads (Harmony's ChatThread): a conversation of its own under one
+    // message; its messages carry thread_id and stay out of the channel.
+    // Polls: a message's options, counts and end, as JSON, and who voted for
+    // what. Custom emoji per group. Private channels, seen by the group's
+    // admins and the people added to them.
+    sql: `
+ALTER TABLE chat_messages ADD COLUMN thread_id INTEGER
+;
+CREATE INDEX IF NOT EXISTS chat_messages_thread ON chat_messages (thread_id, id) WHERE thread_id IS NOT NULL
+;
+CREATE TABLE IF NOT EXISTS chat_threads (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  server_id INTEGER NOT NULL,
+  channel_id INTEGER NOT NULL,
+  uuid TEXT NOT NULL,
+  ap_id TEXT NOT NULL UNIQUE,
+  parent_id INTEGER,
+  name TEXT NOT NULL,
+  created_by INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  archived INTEGER NOT NULL DEFAULT 0
+)
+;
+CREATE INDEX IF NOT EXISTS chat_threads_channel ON chat_threads (channel_id)
+;
+CREATE UNIQUE INDEX IF NOT EXISTS chat_threads_parent ON chat_threads (parent_id) WHERE parent_id IS NOT NULL
+;
+ALTER TABLE chat_messages ADD COLUMN poll TEXT
+;
+CREATE TABLE IF NOT EXISTS chat_poll_votes (
+  message_id INTEGER NOT NULL,
+  account_id INTEGER NOT NULL,
+  choice INTEGER NOT NULL,
+  ap_id TEXT,
+  PRIMARY KEY (message_id, account_id, choice)
+)
+;
+CREATE TABLE IF NOT EXISTS chat_emojis (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  server_id INTEGER NOT NULL,
+  shortcode TEXT NOT NULL,
+  url TEXT NOT NULL,
+  ap_id TEXT,
+  created_at INTEGER NOT NULL,
+  UNIQUE (server_id, shortcode)
+)
+;
+ALTER TABLE chat_channels ADD COLUMN private INTEGER NOT NULL DEFAULT 0
+;
+CREATE TABLE IF NOT EXISTS chat_channel_members (
+  channel_id INTEGER NOT NULL,
+  account_id INTEGER NOT NULL,
+  PRIMARY KEY (channel_id, account_id)
+)
+`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

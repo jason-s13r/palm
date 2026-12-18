@@ -2,12 +2,13 @@
   import { untrack } from "svelte";
   import Avatar from "../components/Avatar.svelte";
   import ChatDirect from "../components/ChatDirect.svelte";
+  import ChatGroupDirect from "../components/ChatGroupDirect.svelte";
   import ChatMessages from "../components/ChatMessages.svelte";
   import ChatSettings from "../components/ChatSettings.svelte";
   import Icon from "../components/Icon.svelte";
   import { ago, type MAccount } from "../lib/api.ts";
   import { auth } from "../lib/auth.svelte.ts";
-  import { chat, chatApi, chatHref, type ChatChannel, type ChatServer, type ChatServerFull } from "../lib/chat.svelte.ts";
+  import { chat, chatApi, chatHref, type ChatChannel, type ChatEmoji, type ChatServer, type ChatServerFull, type ChatThread } from "../lib/chat.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
 
   /**
@@ -16,7 +17,12 @@
    * conversation. On phones the rail and the list share the screen, and a
    * conversation opens over them.
    */
-  let { server: serverId, channel: channelId, dm }: { server?: string | undefined; channel?: string | undefined; dm?: string | undefined } = $props();
+  let {
+    server: serverId,
+    channel: channelId,
+    dm,
+    group,
+  }: { server?: string | undefined; channel?: string | undefined; dm?: string | undefined; group?: string | undefined } = $props();
 
   let filter = $state("");
   let dialog = $state<"" | "create" | "join" | "dm">("");
@@ -32,6 +38,9 @@
   let joinQuery = $state("");
   let peopleQuery = $state("");
   let people = $state<MAccount[]>([]);
+  // People picked for a new message: one opens a direct chat, several a group conversation.
+  let picked = $state<MAccount[]>([]);
+  let startWith = $state<MAccount[]>([]);
 
   $effect(() => {
     void auth.current;
@@ -44,7 +53,7 @@
   const texts = $derived(current?.channels.filter((c) => c.kind === "text") ?? []);
   const channel = $derived(current ? (texts.find((c) => c.id === channelId) ?? null) : null);
   /** Whether a conversation is open (on phones it covers the lists). */
-  const open = $derived(!!(dm || (current && channel)));
+  const open = $derived(!!(dm || group || (current && channel)));
 
   // On a wide screen, opening a server opens its first unread channel, or its first.
   $effect(() => {
@@ -74,6 +83,20 @@
         .then((s) => (visiting = s))
         .catch(() => (visiting = null));
     });
+  });
+
+  // The open group's custom emoji, and the thread open beside the channel.
+  let emojis = $state<ChatEmoji[]>([]);
+  let thread = $state<ChatThread | null>(null);
+  $effect(() => {
+    const id = current?.id;
+    emojis = [];
+    if (!id || !current?.state) return;
+    untrack(() => chatApi.emojis(id).then((e) => (emojis = e)).catch(() => undefined));
+  });
+  $effect(() => {
+    void channel?.id;
+    thread = null;
   });
 
   const unreadIn = (s: ChatServer) => s.channels.reduce((n, c) => n + (c.unread ?? 0), 0);
@@ -115,9 +138,10 @@
     const me = auth.current?.id;
     const q = filter.trim().toLowerCase();
     return chat.conversations
-      .filter((c) => c.accounts.length === 1)
+      .filter((c) => c.accounts.length >= 1)
       .map((c) => {
         const other = c.accounts[0]!;
+        const several = c.accounts.length > 1;
         // Inline tags (mention links) go without a gap, so "@jason" stays one word; blocks and breaks become spaces.
         const text = (c.last_status?.content ?? "")
           .replace(/<(br|\/p|\/div|\/li)\b[^>]*>/gi, " ")
@@ -128,13 +152,13 @@
           .trim();
         return {
           key: c.id,
-          href: `/chat/dm/${other.id}?c=${c.id}`,
-          name: other.display_name || other.username,
+          href: several ? `/chat/dm/c/${c.id}` : `/chat/dm/${other.id}?c=${c.id}`,
+          name: several ? c.accounts.map((a) => (a.display_name || a.username).split(" ")[0]).join(", ") : other.display_name || other.username,
           avatar: other.avatar,
           preview: `${c.last_status?.account.id === me ? "You: " : ""}${text || "Picture"}`,
           at: c.last_status?.created_at ?? null,
           unread: c.unread,
-          active: dm === other.id,
+          active: several ? group === c.id : dm === other.id,
         };
       })
       .filter((r) => !q || r.name.toLowerCase().includes(q))
@@ -200,6 +224,25 @@
   function close() {
     dialog = "";
     error = "";
+    picked = [];
+    peopleQuery = "";
+    people = [];
+  }
+
+  function pick(p: MAccount) {
+    picked = picked.some((x) => x.id === p.id) ? picked.filter((x) => x.id !== p.id) : [...picked, p];
+    peopleQuery = "";
+    people = [];
+  }
+
+  function startMessage() {
+    if (!picked.length) return;
+    if (picked.length === 1) router.go(`/chat/dm/${picked[0]!.id}`);
+    else {
+      startWith = picked;
+      router.go("/chat/dm/new");
+    }
+    close();
   }
 
   // The filter is per list.
@@ -262,7 +305,7 @@
             {#each g.channels as c (c.id)}
               {#if c.kind === "text"}
                 <a class="row channel" href={chatHref(current, c)} aria-current={c.id === channelId ? "page" : undefined} class:unread={(c.unread ?? 0) > 0}>
-                  <span class="hash"><Icon name="hash" size={18} /></span>
+                  <span class="hash"><Icon name={c.private ? "lock" : "hash"} size={18} /></span>
                   <span class="body">
                     <span class="line"><strong>{c.name}</strong>{#if c.last_message}<time>{ago(c.last_message.created_at)}</time>{/if}</span>
                     {#if preview(c)}<span class="line"><span class="preview">{preview(c)}</span>{#if c.mentions}<span class="count at" title="Mentions you">@</span>{/if}{#if c.unread}<span class="count">{c.unread > 98 ? "99+" : c.unread}</span>{/if}</span>{/if}
@@ -311,18 +354,33 @@
     </aside>
 
     <section class="pane">
-      {#if dm}
+      {#if group}
+        {#key group}<ChatGroupDirect conversationId={group === "new" ? null : group} to={startWith} />{/key}
+      {:else if dm}
         {#key dm}<ChatDirect accountId={dm} {conversationId} />{/key}
       {:else if current && channel}
         <header class="head">
           <a href={chatHref(current)} class="back" aria-label="Back to channels"><Icon name="back" size={22} /></a>
-          <span class="hash"><Icon name="hash" size={20} /></span>
+          <span class="hash"><Icon name={channel.private ? "lock" : "hash"} size={20} /></span>
           <span class="title"><strong>{channel.name}</strong>{#if channel.topic}<small>{channel.topic}</small>{:else}<small>{current.name}</small>{/if}</span>
           <span class="members"><Icon name="users" size={16} />{current.member_count}</span>
         </header>
         {#key channel.id}
-          <ChatMessages server={current} {channel} canWrite={current.state === "active"} canModerate={current.can_manage} />
+          <ChatMessages server={current} {channel} {emojis} canWrite={current.state === "active"} canModerate={current.can_manage} onthread={(t) => (thread = t)} />
         {/key}
+        {#if thread}
+          <div class="thread" role="complementary" aria-label="Thread">
+            <header class="head">
+              <button class="back" aria-label="Close thread" onclick={() => (thread = null)}><Icon name="back" size={22} /></button>
+              <span class="hash"><Icon name="chat" size={20} /></span>
+              <span class="title"><strong>{thread.name}</strong><small>Thread in #{channel.name}</small></span>
+              <button class="icon wide-only" aria-label="Close thread" onclick={() => (thread = null)}><Icon name="close" size={18} /></button>
+            </header>
+            {#key thread.id}
+              <ChatMessages server={current} {channel} {emojis} {thread} canWrite={current.state === "active"} canModerate={current.can_manage} />
+            {/key}
+          </div>
+        {/if}
       {:else}
         <div class="nothing">
           <Icon name="chat" size={40} />
@@ -366,12 +424,22 @@
         <div>
           <h2>New message</h2>
           <input bind:value={peopleQuery} oninput={findPeople} placeholder="Search people, or @name@instance" />
+          {#if picked.length}
+            <div class="picked">
+              {#each picked as p (p.id)}
+                <button type="button" class="chip" onclick={() => pick(p)} aria-label="Remove {p.display_name || p.username}"><Avatar src={p.avatar} name={p.display_name || p.username} size={20} />{p.display_name || p.username}<Icon name="close" size={12} /></button>
+              {/each}
+            </div>
+          {/if}
           <ul class="people">
             {#each people as p (p.id)}
-              <li><a href="/chat/dm/{p.id}" onclick={close}><Avatar src={p.avatar} name={p.display_name || p.username} size={32} /><span><strong>{p.display_name || p.username}</strong><small>@{p.acct}</small></span></a></li>
+              <li><button type="button" class="person" onclick={() => pick(p)}><Avatar src={p.avatar} name={p.display_name || p.username} size={32} /><span><strong>{p.display_name || p.username}</strong><small>@{p.acct}</small></span>{#if picked.some((x) => x.id === p.id)}<span class="tick">✓</span>{/if}</button></li>
             {/each}
           </ul>
-          <div class="actions"><button type="button" class="btn" onclick={close}>Cancel</button></div>
+          <div class="actions">
+            <button type="button" class="btn" onclick={close}>Cancel</button>
+            <button type="button" class="btn primary" disabled={!picked.length} onclick={startMessage}>{picked.length > 1 ? `Message ${picked.length} people` : "Message"}</button>
+          </div>
         </div>
       {/if}
     </div>
@@ -435,7 +503,12 @@
   .offline { margin: 0; padding: 6px 12px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line-soft); }
 
   /* The conversation. */
-  .pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--bg); }
+  .pane { position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--bg); }
+  /* A thread opens over the channel's right side, or over all of it on a phone. */
+  .thread { position: absolute; inset: 0 0 0 auto; width: min(440px, 100%); z-index: 5; display: flex; flex-direction: column; background: var(--bg); border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgb(0 0 0 / 0.08); }
+  .thread .head .back { display: flex; }
+  @media (min-width: 761px) { .thread .head .back { display: none; } }
+  @media (max-width: 760px) { .thread .wide-only { display: none; } }
   .pane > :global(*) { min-width: 0; }
   .head { display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 6px 12px; background: var(--surface); border-bottom: 1px solid var(--line); box-sizing: border-box; }
   .head .hash { color: var(--muted); display: flex; }
@@ -458,9 +531,12 @@
   .dialog input:not([type="checkbox"]) { width: 100%; box-sizing: border-box; min-width: 0; height: 38px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0 10px; background: var(--bg); color: var(--ink); font-size: 15px; }
   .actions { display: flex; justify-content: flex-end; gap: 8px; }
   .people { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow-y: auto; }
-  .people a { display: flex; align-items: center; gap: 10px; padding: 6px; border-radius: 8px; color: var(--ink); }
-  .people a:hover { background: var(--chip); text-decoration: none; }
+  .people .person { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px; border-radius: 8px; color: var(--ink); text-align: left; }
+  .people .person:hover { background: var(--chip); }
   .people span { display: flex; flex-direction: column; }
+  .people .tick { margin-left: auto; color: var(--accent); font-weight: 700; }
+  .picked { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px 3px 3px; border-radius: 999px; background: var(--chip); color: var(--ink); font-size: 13px; }
   .people small { color: var(--muted); }
   .dir { margin: 6px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); }
   .dir-row { display: flex; align-items: center; gap: 10px; padding: 6px; border-radius: 8px; color: var(--ink); width: 100%; text-align: left; }

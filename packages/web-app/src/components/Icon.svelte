@@ -40,6 +40,7 @@
     filter: "M4 6h16M7 12h10M10 18h4",
     // A person with a tick: vouched for as human.
     chat: "M4 5h16v11H10l-5 4v-4H4z",
+    poll: "M5 20V10M12 20V4M19 20v-7",
     mic: "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3",
     send: "M4 12 20 4l-4 16-4-7zM12 13l8-9",
     smile: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8.5 14.5c1.8 2 5.2 2 7 0M9 9.5v.5M15 9.5v.5",

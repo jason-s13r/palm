@@ -13,6 +13,21 @@ import {
   chatMemberHosts,
   chatMembers,
   chatMentionedIds,
+  addChatEmoji,
+  chatChannelMemberIds,
+  chatEmojis,
+  chatPollChoices,
+  chatThreadById,
+  chatThreadByParent,
+  chatThreadsFor,
+  createChatThread,
+  removeChatEmoji,
+  setChatChannelMember,
+  setChatChannelPrivate,
+  visibleChannelIds,
+  voteChatPoll,
+  type ChatPoll,
+  type ChatThread,
   chatWebhooksOf,
   createChatWebhook,
   deleteChatWebhook,
@@ -128,6 +143,7 @@ const channelView = (ch: ChatChannel, extra: { unread?: number; mentions?: numbe
   topic: ch.topic,
   category_id: ch.categoryId ? String(ch.categoryId) : null,
   position: ch.position,
+  private: ch.private,
   url: ch.apId,
   ...("unread" in extra ? { unread: extra.unread ?? 0, mentions: extra.mentions ?? 0, last_read_id: String(extra.last_read_id ?? 0) } : {}),
   ...("last" in extra ? { last_message: extra.last ?? null } : {}),
@@ -161,6 +177,8 @@ async function messageViews(c: C, messages: ChatMessage[]) {
   const authors = await accountsByIds(db, [...new Set([...messages.map((m) => m.accountId), ...[...replies.values()].map((r) => r.accountId)])]);
   const reactions = await chatReactionsFor(db, messages.map((m) => m.id), me.id);
   const mentioned = await chatMentionedIds(db, messages.map((m) => m.id));
+  const threads = await chatThreadsFor(db, messages.filter((m) => m.threadId === null).map((m) => m.id));
+  const choices = await chatPollChoices(db, messages.filter((m) => m.poll).map((m) => m.id), me.id);
   return messages.map((m) => {
     const author = authors.get(m.accountId);
     const reply = m.replyTo ? replies.get(m.replyTo) : undefined;
@@ -187,6 +205,9 @@ async function messageViews(c: C, messages: ChatMessage[]) {
         : null,
       reactions: reactions.get(m.id) ?? [],
       mentions_me: mentioned.get(m.id)?.includes(me.id) ?? false,
+      thread_id: m.threadId ? String(m.threadId) : null,
+      thread: threads.get(m.id) ? threadView(threads.get(m.id)!.thread, threads.get(m.id)!.count, threads.get(m.id)!.lastAt) : null,
+      poll: m.poll && !m.deleted ? pollView(m.poll, choices.get(m.id) ?? []) : null,
       pinned_at: iso(m.pinnedAt),
       created_at: iso(m.createdAt),
       edited_at: iso(m.editedAt),
@@ -195,6 +216,24 @@ async function messageViews(c: C, messages: ChatMessage[]) {
     };
   });
 }
+
+const threadView = (t: ChatThread, count: number, lastAt: number | null) => ({
+  id: String(t.id),
+  name: t.name,
+  channel_id: String(t.channelId),
+  parent_id: t.parentId ? String(t.parentId) : null,
+  count,
+  last_at: iso(lastAt),
+});
+
+const pollView = (p: ChatPoll, mine: number[]) => ({
+  options: p.options.map((o) => ({ title: o.title, votes: o.votes })),
+  multiple: p.multiple,
+  ends_at: iso(p.endsAt),
+  expired: p.endsAt !== null && p.endsAt * 1000 < Date.now(),
+  voters: p.voters,
+  voted: mine,
+});
 
 /** The server, if the signed-in person may see it, with their membership. */
 async function seen(c: C, id: number | null): Promise<{ server: ChatServer; member: ChatMember | null } | null> {
@@ -218,6 +257,28 @@ async function writable(c: C, channelId: number | null) {
   if (!channel || channel.removed || channel.kind !== "text") return null;
   const found = await seen(c, channel.serverId);
   if (!found || !active(found.member)) return null;
+  if (!(await canSeeChannel(c, channel, found.server, found.member))) return null;
+  return { channel, ...found };
+}
+
+/**
+ * Whether someone may see a channel: anyone in the group, or for a private
+ * one, its admins and the people added to it. A group elsewhere only sends
+ * its private channels to instances whose members may all see them.
+ */
+async function canSeeChannel(c: C, channel: ChatChannel, server: ChatServer, member: ChatMember | null): Promise<boolean> {
+  if (!channel.private || !server.local) return true;
+  if (member && (member.role === "owner" || member.role === "admin")) return true;
+  return (await chatChannelMemberIds(c.env.bindings.DB, channel.id)).includes(c.get("account").id);
+}
+
+/** A channel's messages (or a thread's), to read, if the signed-in person may. */
+async function readable(c: C, channelId: number | null) {
+  if (channelId === null) return null;
+  const channel = await chatChannelById(c.env.bindings.DB, channelId);
+  if (!channel || channel.removed) return null;
+  const found = await seen(c, channel.serverId);
+  if (!found || !(await canSeeChannel(c, channel, found.server, found.member))) return null;
   return { channel, ...found };
 }
 
@@ -278,7 +339,11 @@ chatApi.get("/", async (c) => {
   const me = c.get("account");
   const mine = await chatServersOf(db, me.id);
   const channelsBy = new Map<number, ChatChannel[]>();
-  for (const { server } of mine) channelsBy.set(server.id, await chatChannelsOf(db, server.id));
+  for (const { server, member } of mine) {
+    const all = await chatChannelsOf(db, server.id);
+    const visible = server.local ? await visibleChannelIds(db, me.id, all, member.role !== "member") : new Set(all.map((ch) => ch.id));
+    channelsBy.set(server.id, all.filter((ch) => visible.has(ch.id)));
+  }
   const textIds = [...channelsBy.values()].flat().filter((ch) => ch.kind === "text").map((ch) => ch.id);
   const [unread, last] = await Promise.all([chatUnread(db, me.id, textIds), lastChatMessages(db, textIds)]);
   const lastViews = new Map((await messageViews(c, [...last.values()])).map((v) => [v.channel_id, v]));
@@ -328,12 +393,15 @@ async function fullServer(c: C, id: number) {
   const db = c.env.bindings.DB;
   const found = (await seen(c, id))!;
   const { server, member } = found;
-  const channels = await chatChannelsOf(db, server.id);
+  const all = await chatChannelsOf(db, server.id);
+  const visible = server.local ? await visibleChannelIds(db, c.get("account").id, all, !!member && member.role !== "member") : new Set(all.map((ch) => ch.id));
+  const channels = all.filter((ch) => visible.has(ch.id));
   const members = await chatMembers(db, server.id, 200);
   const owners = await accountsByIds(db, members.map((m) => m.accountId));
   return {
     ...serverView(server, member),
     channels: channels.map((ch) => channelView(ch)),
+    emojis: (await chatEmojis(db, server.id)).map((e) => ({ shortcode: e.shortcode, url: e.url })),
     members: members.map((m) => ({ account: owners.get(m.accountId) ? accountView(c.env, owners.get(m.accountId)!) : null, role: m.role, joined_at: iso(m.joinedAt) })),
     invites: manages(server, member)
       ? (await chatInvitesOf(db, server.id)).filter(inviteUsable).map((i) => ({
@@ -511,13 +579,18 @@ chatApi.post("/servers/:id/channels", async (c) => {
   const found = await seen(c, num(c.req.param("id")));
   if (!found) return error(c, 404, "There's no such group here");
   if (!manages(found.server, found.member)) return error(c, 403, "Only the group's admins can add channels");
-  const input = await body<{ name: string; kind: string; topic: string }>(c);
+  const input = await body<{ name: string; kind: string; topic: string; private: boolean }>(c);
   const kind = input.kind === "category" ? "category" : "text";
   const name = kind === "category" ? (typeof input.name === "string" ? input.name.trim().slice(0, 50) : "") : channelName(input.name);
   if (!name) return error(c, 422, "A channel needs a name");
   const db = c.env.bindings.DB;
   if ((await chatChannelsOf(db, found.server.id)).length >= 200) return error(c, 422, "A group can have up to 200 channels");
-  const channel = await createChatChannel(db, found.server, { name, kind, topic: typeof input.topic === "string" ? input.topic.trim().slice(0, 300) || null : null });
+  const channel = await createChatChannel(db, found.server, {
+    name,
+    kind,
+    topic: typeof input.topic === "string" ? input.topic.trim().slice(0, 300) || null : null,
+    private: kind === "text" && input.private === true,
+  });
   await updateChatServer(db, found.server.id, {});
   c.env.activities.enqueue({ kind: "chat_server_updated", serverId: found.server.id });
   await changed(c, found.server.id, "server");
@@ -535,7 +608,8 @@ async function managedChannel(c: C) {
 chatApi.patch("/channels/:id", async (c) => {
   const found = await managedChannel(c);
   if (!found) return error(c, 404, "There's no such channel you can change");
-  const input = await body<{ name: string; topic: string | null; position: number }>(c);
+  const input = await body<{ name: string; topic: string | null; position: number; private: boolean }>(c);
+  if (typeof input.private === "boolean" && found.channel.kind === "text") await setChatChannelPrivate(c.env.bindings.DB, found.channel.id, input.private);
   const name = input.name === undefined ? undefined : found.channel.kind === "category" ? String(input.name).trim().slice(0, 50) : channelName(input.name);
   if (name === "") return error(c, 422, "A channel needs a name");
   await updateChatChannel(c.env.bindings.DB, found.channel.id, {
@@ -563,9 +637,8 @@ chatApi.delete("/channels/:id", async (c) => {
 
 chatApi.get("/channels/:id/messages", async (c) => {
   const db = c.env.bindings.DB;
-  const channel = await chatChannelById(db, num(c.req.param("id")) ?? -1);
-  if (!channel || channel.removed) return error(c, 404, "There's no such channel");
-  if (!(await seen(c, channel.serverId))) return error(c, 404, "There's no such channel");
+  const channel = (await readable(c, num(c.req.param("id"))))?.channel;
+  if (!channel) return error(c, 404, "There's no such channel");
   const before = num(c.req.query("before")) ?? undefined;
   const after = num(c.req.query("after")) ?? undefined;
   const limit = num(c.req.query("limit")) ?? 50;
@@ -587,14 +660,44 @@ async function attachmentsFrom(c: C, ids: unknown): Promise<ChatAttachment[] | n
 }
 
 chatApi.post("/channels/:id/messages", async (c) => {
-  const db = c.env.bindings.DB;
-  const me = c.get("account");
   const found = await writable(c, num(c.req.param("id")));
   if (!found) return error(c, 404, "You can't write in that channel");
-  const input = await body<{ content: string; reply_to: string; media_ids: string[] }>(c);
+  return send(c, found, null);
+});
+
+chatApi.post("/threads/:id/messages", async (c) => {
+  const thread = await chatThreadById(c.env.bindings.DB, num(c.req.param("id")) ?? -1);
+  const found = thread ? await writable(c, thread.channelId) : null;
+  if (!thread || !found) return error(c, 404, "You can't write in that thread");
+  if (thread.archived) return error(c, 422, "That thread is closed");
+  return send(c, found, thread);
+});
+
+/** A poll, as asked for: 2 to 10 options, for up to 30 days. */
+function pollFrom(input: unknown): ChatPoll | null | "invalid" {
+  if (input === undefined || input === null) return null;
+  const p = input as { options?: unknown; multiple?: unknown; expires_in?: unknown };
+  const options = Array.isArray(p.options) ? p.options.filter((o): o is string => typeof o === "string" && !!o.trim()).map((o) => o.trim().slice(0, 100)) : [];
+  if (options.length < 2 || options.length > 10) return "invalid";
+  const seconds = typeof p.expires_in === "number" && p.expires_in > 0 ? Math.min(p.expires_in, 30 * 86400) : null;
+  return {
+    options: options.map((title) => ({ title, votes: 0 })),
+    multiple: p.multiple === true,
+    endsAt: seconds ? Math.floor(Date.now() / 1000) + seconds : null,
+    voters: 0,
+  };
+}
+
+async function send(c: C, found: NonNullable<Awaited<ReturnType<typeof writable>>>, thread: ChatThread | null) {
+  const db = c.env.bindings.DB;
+  const me = c.get("account");
+  const input = await body<{ content: string; reply_to: string; media_ids: string[]; poll: unknown }>(c);
   const content = typeof input.content === "string" ? input.content.replace(/\s+$/, "").slice(0, MAX_MESSAGE) : "";
   const attachments = await attachmentsFrom(c, input.media_ids);
   if (attachments === null) return error(c, 422, "Those attachments can't be used");
+  const poll = pollFrom(input.poll);
+  if (poll === "invalid") return error(c, 422, "A poll needs 2 to 10 options");
+  if (poll && !content.trim()) return error(c, 422, "A poll needs a question");
   if (!content.trim() && !attachments.length) return error(c, 422, "A message needs some text or a picture");
   const reply = input.reply_to ? await chatMessageById(db, num(String(input.reply_to)) ?? -1) : null;
   const rendered = await render(c, content);
@@ -605,20 +708,22 @@ chatApi.post("/channels/:id/messages", async (c) => {
     accountId: me.id,
     source: content,
     contentHtml: rendered.html,
-    replyTo: reply && reply.channelId === found.channel.id ? reply.id : null,
+    replyTo: reply && reply.channelId === found.channel.id && reply.threadId === (thread?.id ?? null) ? reply.id : null,
     attachments,
+    threadId: thread?.id ?? null,
+    poll,
   });
   if (rendered.mentioned.length) await setChatMentions(db, message!.id, rendered.mentioned.map((a) => a.id));
-  await markChatRead(db, me.id, found.channel.id, message!.id);
+  if (!thread) await markChatRead(db, me.id, found.channel.id, message!.id);
   c.env.activities.sendNow({ kind: "chat_message", messageId: message!.id, action: "create" });
-  await changed(c, found.server.id, "message", { channelId: found.channel.id, messageId: message!.id });
+  await changed(c, found.server.id, thread ? "thread_message" : "message", { channelId: found.channel.id, messageId: message!.id });
   return c.json((await messageViews(c, [message!]))[0]);
-});
+}
 
 chatApi.post("/channels/:id/read", async (c) => {
   const db = c.env.bindings.DB;
-  const channel = await chatChannelById(db, num(c.req.param("id")) ?? -1);
-  if (!channel || !(await seen(c, channel.serverId))) return error(c, 404, "There's no such channel");
+  const channel = (await readable(c, num(c.req.param("id"))))?.channel;
+  if (!channel) return error(c, 404, "There's no such channel");
   const input = await body<{ last_id: string }>(c);
   const last = num(String(input.last_id ?? ""));
   if (last === null) return error(c, 422, "last_id is the newest message read");
@@ -632,6 +737,8 @@ async function ownMessage(c: C) {
   if (!message || message.deleted) return null;
   const found = await seen(c, message.serverId);
   if (!found || !active(found.member)) return null;
+  const channel = await chatChannelById(db, message.channelId);
+  if (!channel || !(await canSeeChannel(c, channel, found.server, found.member))) return null;
   return { message, ...found };
 }
 
@@ -693,8 +800,8 @@ chatApi.delete("/messages/:id/reactions", async (c) => {
 
 chatApi.get("/channels/:id/pins", async (c) => {
   const db = c.env.bindings.DB;
-  const channel = await chatChannelById(db, num(c.req.param("id")) ?? -1);
-  if (!channel || channel.removed || !(await seen(c, channel.serverId))) return error(c, 404, "There's no such channel");
+  const channel = (await readable(c, num(c.req.param("id"))))?.channel;
+  if (!channel) return error(c, 404, "There's no such channel");
   return c.json({ messages: await messageViews(c, await chatPins(db, channel.id)) });
 });
 
@@ -801,4 +908,118 @@ export async function handleChatWebhook(request: Request, ctx: RequestContext): 
   await emitChatEvent(db, { serverId: server.id, type: "message", channelId: channel.id, messageId: message!.id });
   if (url.searchParams.get("wait") === "true") return reply(200, { id: String(message!.id), channel_id: String(channel.id), content });
   return reply(204);
+}
+
+// --- threads ----------------------------------------------------------------------
+
+chatApi.post("/messages/:id/thread", async (c) => {
+  const db = c.env.bindings.DB;
+  const found = await ownMessage(c);
+  if (!found || found.message.threadId !== null) return error(c, 404, "There's no such message to start a thread from");
+  const existing = await chatThreadByParent(db, found.message.id);
+  if (existing) return c.json(threadView(existing, 0, null));
+  const input = await body<{ name: string }>(c);
+  const name = (typeof input.name === "string" && input.name.trim() ? input.name.trim() : found.message.source.split("\n")[0]!.trim() || "Thread").slice(0, 100);
+  const me = c.get("account");
+  const thread = await createChatThread(db, { serverId: found.server.id, channelId: found.message.channelId, parentId: found.message.id, name, createdBy: me.id, domain: me.domain });
+  c.env.activities.sendNow({ kind: "chat_thread", threadId: thread.id });
+  await changed(c, found.server.id, "thread", { channelId: thread.channelId, messageId: found.message.id });
+  return c.json(threadView(thread, 0, null));
+});
+
+chatApi.get("/threads/:id", async (c) => {
+  const db = c.env.bindings.DB;
+  const thread = await chatThreadById(db, num(c.req.param("id")) ?? -1);
+  if (!thread || !(await readable(c, thread.channelId))) return error(c, 404, "There's no such thread");
+  const parent = thread.parentId ? await chatMessageById(db, thread.parentId) : null;
+  return c.json({ ...threadView(thread, 0, null), parent: parent ? (await messageViews(c, [parent]))[0] : null });
+});
+
+chatApi.get("/threads/:id/messages", async (c) => {
+  const db = c.env.bindings.DB;
+  const thread = await chatThreadById(db, num(c.req.param("id")) ?? -1);
+  if (!thread || !(await readable(c, thread.channelId))) return error(c, 404, "There's no such thread");
+  const before = num(c.req.query("before")) ?? undefined;
+  const after = num(c.req.query("after")) ?? undefined;
+  const found = await chatMessagesIn(db, thread.channelId, { before, after, limit: num(c.req.query("limit")) ?? 50, threadId: thread.id });
+  return c.json({ messages: await messageViews(c, after !== undefined ? found : found.reverse()) });
+});
+
+// --- polls ------------------------------------------------------------------------
+
+chatApi.post("/messages/:id/votes", async (c) => {
+  const db = c.env.bindings.DB;
+  const found = await ownMessage(c);
+  const poll = found?.message.poll;
+  if (!found || !poll) return error(c, 404, "There's no such poll");
+  if (poll.endsAt !== null && poll.endsAt * 1000 < Date.now()) return error(c, 422, "That poll has ended");
+  const input = await body<{ choices: unknown[] }>(c);
+  const choices = [...new Set((Array.isArray(input.choices) ? input.choices : []).map(Number))].filter((n) => Number.isInteger(n) && n >= 0 && n < poll.options.length);
+  if (!choices.length || (!poll.multiple && choices.length > 1)) return error(c, 422, poll.multiple ? "Pick at least one option" : "Pick one option");
+  const me = c.get("account");
+  const apIds = choices.map(() => urls.chatMessage(me.domain, crypto.randomUUID()));
+  const updated = await voteChatPoll(db, found.message.id, me.id, choices, apIds);
+  c.env.activities.sendNow({ kind: "chat_poll_voted", messageId: found.message.id, accountId: me.id });
+  await changed(c, found.server.id, "message_updated", { channelId: found.message.channelId, messageId: found.message.id });
+  return c.json({ ...(await messageViews(c, [(await chatMessageById(db, found.message.id))!]))[0], poll: updated ? pollView(updated, choices) : null });
+});
+
+// --- custom emoji -----------------------------------------------------------------
+
+chatApi.get("/servers/:id/emojis", async (c) => {
+  const found = await seen(c, num(c.req.param("id")));
+  if (!found) return error(c, 404, "There's no such group here");
+  return c.json((await chatEmojis(c.env.bindings.DB, found.server.id)).map((e) => ({ shortcode: e.shortcode, url: e.url })));
+});
+
+chatApi.post("/servers/:id/emojis", async (c) => {
+  const db = c.env.bindings.DB;
+  const found = await seen(c, num(c.req.param("id")));
+  if (!found || !manages(found.server, found.member)) return error(c, 403, "Only the group's admins can add emoji");
+  const input = await body<{ shortcode: string; media_id: string }>(c);
+  const shortcode = typeof input.shortcode === "string" ? input.shortcode.trim().replace(/^:|:$/g, "").toLowerCase() : "";
+  if (!/^[a-z0-9_]{2,32}$/.test(shortcode)) return error(c, 422, "A shortcode is 2 to 32 letters, numbers or underscores");
+  const media = typeof input.media_id === "string" ? await mediaById(db, input.media_id) : null;
+  if (!media || media.accountId !== c.get("account").id || !media.contentType.startsWith("image/")) return error(c, 422, "Upload a picture for the emoji first");
+  if (media.size > 256 * 1024) return error(c, 422, "Emoji pictures can be up to 256 KB");
+  if ((await chatEmojis(db, found.server.id)).length >= 200) return error(c, 422, "A group can have up to 200 emoji");
+  if (!(await addChatEmoji(db, found.server.id, shortcode, urls.media(c.env.domain.domain, media.file)))) return error(c, 409, "That shortcode is taken");
+  await updateChatServer(db, found.server.id, {});
+  c.env.activities.enqueue({ kind: "chat_server_updated", serverId: found.server.id });
+  await changed(c, found.server.id, "server");
+  return c.json((await chatEmojis(db, found.server.id)).map((e) => ({ shortcode: e.shortcode, url: e.url })));
+});
+
+chatApi.delete("/servers/:id/emojis/:shortcode", async (c) => {
+  const db = c.env.bindings.DB;
+  const found = await seen(c, num(c.req.param("id")));
+  if (!found || !manages(found.server, found.member)) return error(c, 403, "Only the group's admins can remove emoji");
+  await removeChatEmoji(db, found.server.id, c.req.param("shortcode"));
+  c.env.activities.enqueue({ kind: "chat_server_updated", serverId: found.server.id });
+  await changed(c, found.server.id, "server");
+  return c.body(null, 204);
+});
+
+// --- private channels -------------------------------------------------------------
+
+chatApi.get("/channels/:id/members", async (c) => {
+  const found = await managedChannel(c);
+  if (!found) return error(c, 404, "There's no such channel you can change");
+  const ids = await chatChannelMemberIds(c.env.bindings.DB, found.channel.id);
+  const people = await accountsByIds(c.env.bindings.DB, ids);
+  return c.json([...people.values()].map((a) => accountView(c.env, a)));
+});
+
+for (const [method, on] of [["post", true], ["delete", false]] as const) {
+  chatApi[method]("/channels/:id/members/:account", async (c) => {
+    const db = c.env.bindings.DB;
+    const found = await managedChannel(c);
+    if (!found) return error(c, 404, "There's no such channel you can change");
+    const target = await accountById(db, num(c.req.param("account")) ?? -1);
+    if (!target || (on && !(await chatMember(db, found.server.id, target.id)))) return error(c, 404, "They're not in this group");
+    await setChatChannelMember(db, found.channel.id, target.id, on);
+    c.env.activities.enqueue({ kind: "chat_server_updated", serverId: found.server.id });
+    await changed(c, found.server.id, "server");
+    return c.body(null, 204);
+  });
 }

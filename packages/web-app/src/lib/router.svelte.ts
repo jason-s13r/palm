@@ -37,7 +37,7 @@ export type Route =
   | { name: "settings"; section: string }
   | { name: "login" }
   | { name: "callback" }
-  | { name: "chat"; server?: string; channel?: string; dm?: string }
+  | { name: "chat"; server?: string; channel?: string; dm?: string; group?: string }
   | { name: "chatInvite"; code: string }
   | { name: "chatServerUuid"; uuid: string }
   | { name: "notfound" };
@@ -93,6 +93,9 @@ export function match(path: string, search = ""): Route {
   if (p === "/chat") return { name: "chat" };
   m = /^\/chat\/invite\/([A-Za-z0-9_-]+)$/.exec(p);
   if (m) return { name: "chatInvite", code: m[1]! };
+  // A direct conversation with several people, or a new one.
+  m = /^\/chat\/dm\/(?:c\/(\d+)|(new))$/.exec(p);
+  if (m) return { name: "chat", group: m[1] ?? m[2]! };
   m = /^\/chat\/dm\/(\d+)$/.exec(p);
   if (m) return { name: "chat", dm: m[1]! };
   // /chat/{server}/{channel}, with the server's and channel's names after them to read (ignored).

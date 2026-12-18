@@ -33,10 +33,36 @@ export interface ChatMessage {
   /** Posted by a webhook (or bridge), under the name it gave. */
   webhook: boolean;
   pinned_at: string | null;
+  thread: ChatThread | null;
+  poll: ChatPoll | null;
   created_at: string;
   edited_at: string | null;
   deleted: boolean;
   mine: boolean;
+}
+
+export interface ChatThread {
+  id: string;
+  name: string;
+  channel_id: string;
+  parent_id: string | null;
+  count: number;
+  last_at: string | null;
+}
+
+export interface ChatPoll {
+  options: { title: string; votes: number }[];
+  multiple: boolean;
+  ends_at: string | null;
+  expired: boolean;
+  voters: number;
+  /** The options the signed-in person picked. */
+  voted: number[];
+}
+
+export interface ChatEmoji {
+  shortcode: string;
+  url: string;
 }
 
 export interface ChatChannel {
@@ -47,6 +73,8 @@ export interface ChatChannel {
   topic: string | null;
   category_id: string | null;
   position: number;
+  /** Only the group's admins and the people added can see it. */
+  private?: boolean;
   url: string;
   unread?: number;
   mentions?: number;
@@ -73,6 +101,7 @@ export interface ChatServer {
 }
 
 export interface ChatServerFull extends ChatServer {
+  emojis: ChatEmoji[];
   members: { account: ChatAccount | null; role: string; joined_at: string | null }[];
   invites: { code: string; url: string; uses: number; max_uses: number | null; expires_at: string | null }[];
 }
@@ -144,12 +173,23 @@ export const chatApi = {
   revokeInvite: (code: string) => call<null>("DELETE", `${BASE}/invites/${encodeURIComponent(code)}`),
   member: (id: string, accountId: string, action: "kick" | "ban" | "unban" | "admin" | "member") =>
     call<ChatServerFull>("POST", `${BASE}/servers/${id}/members/${accountId}`, { action }),
-  addChannel: (id: string, c: { name: string; kind?: "text" | "category"; topic?: string }) => call<ChatChannel>("POST", `${BASE}/servers/${id}/channels`, c),
-  editChannel: (id: string, c: { name?: string; topic?: string | null; position?: number }) => call<ChatChannel>("PATCH", `${BASE}/channels/${id}`, c),
+  addChannel: (id: string, c: { name: string; kind?: "text" | "category"; topic?: string; private?: boolean }) => call<ChatChannel>("POST", `${BASE}/servers/${id}/channels`, c),
+  editChannel: (id: string, c: { name?: string; topic?: string | null; position?: number; private?: boolean }) => call<ChatChannel>("PATCH", `${BASE}/channels/${id}`, c),
   removeChannel: (id: string) => call<null>("DELETE", `${BASE}/channels/${id}`),
   messages: (channel: string, q: { before?: string; after?: string; limit?: number } = {}) =>
     call<{ messages: ChatMessage[] }>("GET", `${BASE}/channels/${channel}/messages`, undefined, q),
-  send: (channel: string, m: { content: string; reply_to?: string; media_ids?: string[] }) => call<ChatMessage>("POST", `${BASE}/channels/${channel}/messages`, m),
+  send: (channel: string, m: NewMessage) => call<ChatMessage>("POST", `${BASE}/channels/${channel}/messages`, m),
+  startThread: (messageId: string, name?: string) => call<ChatThread>("POST", `${BASE}/messages/${messageId}/thread`, name ? { name } : {}),
+  threadInfo: (id: string) => call<ChatThread & { parent: ChatMessage | null }>("GET", `${BASE}/threads/${id}`),
+  threadMessages: (id: string, q: { before?: string; after?: string; limit?: number } = {}) =>
+    call<{ messages: ChatMessage[] }>("GET", `${BASE}/threads/${id}/messages`, undefined, q),
+  sendThread: (id: string, m: NewMessage) => call<ChatMessage>("POST", `${BASE}/threads/${id}/messages`, m),
+  vote: (messageId: string, choices: number[]) => call<ChatMessage>("POST", `${BASE}/messages/${messageId}/votes`, { choices }),
+  emojis: (id: string) => call<ChatEmoji[]>("GET", `${BASE}/servers/${id}/emojis`),
+  addEmoji: (id: string, shortcode: string, mediaId: string) => call<ChatEmoji[]>("POST", `${BASE}/servers/${id}/emojis`, { shortcode, media_id: mediaId }),
+  removeEmoji: (id: string, shortcode: string) => call<null>("DELETE", `${BASE}/servers/${id}/emojis/${encodeURIComponent(shortcode)}`),
+  channelMembers: (channel: string) => call<ChatAccount[]>("GET", `${BASE}/channels/${channel}/members`),
+  channelMember: (channel: string, accountId: string, on: boolean) => call<null>(on ? "POST" : "DELETE", `${BASE}/channels/${channel}/members/${accountId}`),
   read: (channel: string, lastId: string) => call<null>("POST", `${BASE}/channels/${channel}/read`, { last_id: lastId }),
   edit: (id: string, content: string) => call<ChatMessage>("PATCH", `${BASE}/messages/${id}`, { content }),
   del: (id: string) => call<null>("DELETE", `${BASE}/messages/${id}`),
@@ -169,6 +209,30 @@ export const chatApi = {
   deleteDirect: (id: string) => call<unknown>("DELETE", "/api/v1.1/direct/thread/message", undefined, { id }),
   findPeople: (q: string) => call<MAccount[]>("GET", "/api/v1/accounts/search", undefined, { q, limit: 8, resolve: "true" }),
 };
+
+export interface NewMessage {
+  content: string;
+  reply_to?: string;
+  media_ids?: string[];
+  poll?: { options: string[]; multiple?: boolean; expires_in?: number | null };
+}
+
+/** Puts a group's custom emoji (`:shortcode:`) into a message's HTML, outside code. */
+export function withEmoji(html: string, emojis: ChatEmoji[]): string {
+  if (!emojis.length || !html.includes(":")) return html;
+  const known = new Map(emojis.map((e) => [e.shortcode, e.url]));
+  return html
+    .split(/(<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>|<[^>]+>)/)
+    .map((part) =>
+      part.startsWith("<")
+        ? part
+        : part.replace(/:([A-Za-z0-9_]{2,32}):/g, (all, code: string) => {
+            const url = known.get(code);
+            return url ? `<img class="emoji" src="${url.replace(/"/g, "&quot;")}" alt=":${code}:" title=":${code}:">` : all;
+          }),
+    )
+    .join("");
+}
 
 class Chat {
   servers = $state<ChatServer[]>([]);

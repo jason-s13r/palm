@@ -192,6 +192,10 @@ export type FederationTask =
   | { kind: "chat_reaction"; messageId: number; accountId: number; emoji: string; apId: string; undo: boolean }
   /** A message pinned to (or taken from) its channel in a group here: to the member instances. */
   | { kind: "chat_pinned"; messageId: number; pinned: boolean }
+  /** A thread started here, in a group here or elsewhere. */
+  | { kind: "chat_thread"; threadId: number }
+  /** Someone here voting in a chat poll: to the poll's group (or, in a group here, its new counts to the member instances). */
+  | { kind: "chat_poll_voted"; messageId: number; accountId: number }
   /** Someone here joining a server on another instance (a Join to its Group). */
   | { kind: "chat_join"; serverId: number; accountId: number; invite: string | null }
   /** Someone here leaving a server on another instance (a Leave). */

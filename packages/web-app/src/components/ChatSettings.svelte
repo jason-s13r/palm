@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { router } from "../lib/router.svelte.ts";
-  import { chat, chatApi, type ChatServerFull } from "../lib/chat.svelte.ts";
+  import { mastodon } from "../lib/api.ts";
+  import { chat, chatApi, type ChatAccount, type ChatServerFull } from "../lib/chat.svelte.ts";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
 
@@ -18,6 +19,13 @@
   let hooks = $state<{ id: string; channel_id: string; name: string; url: string }[]>([]);
   let hookName = $state("");
   let hookChannel = $state("");
+  // Custom emoji being added.
+  let emojiCode = $state("");
+  let emojiFile = $state<HTMLInputElement>();
+  let emojiBusy = $state(false);
+  // A private channel's people, while its list is open.
+  let peopleOf = $state<string | null>(null);
+  let channelPeople = $state<ChatAccount[]>([]);
 
   async function load() {
     try {
@@ -66,6 +74,37 @@
   const topicFor = async (id: string, current: string | null) => {
     const next = prompt("What this channel is for", current ?? "");
     if (next !== null && (await run(() => chatApi.editChannel(id, { topic: next || null })))) await load();
+  };
+  const setPrivate = async (id: string, on: boolean) => {
+    if (await run(() => chatApi.editChannel(id, { private: on }), on ? "Only admins and the people you add can see it now" : "Everyone in the group can see it now")) await load();
+  };
+  const showPeople = async (id: string) => {
+    if (peopleOf === id) return void (peopleOf = null);
+    peopleOf = id;
+    channelPeople = (await run(() => chatApi.channelMembers(id))) ?? [];
+  };
+  const togglePerson = async (channelId: string, accountId: string, on: boolean) => {
+    if (await run(() => chatApi.channelMember(channelId, accountId, on))) channelPeople = (await chatApi.channelMembers(channelId).catch(() => channelPeople)) ?? [];
+  };
+  const addEmoji = async (e: Event) => {
+    e.preventDefault();
+    const file = emojiFile?.files?.[0];
+    const code = emojiCode.trim().replace(/^:|:$/g, "");
+    if (!file || !code) return void (error = "Pick a picture and a shortcode");
+    emojiBusy = true;
+    const done = await run(async () => {
+      const media = await mastodon.upload(file, `:${code}:`);
+      return chatApi.addEmoji(serverId, code, media.id);
+    }, `Added :${code}:`);
+    emojiBusy = false;
+    if (done) {
+      emojiCode = "";
+      if (emojiFile) emojiFile.value = "";
+      await load();
+    }
+  };
+  const dropEmoji = async (code: string) => {
+    if (confirm(`Remove :${code}:?`) && (await run(() => chatApi.removeEmoji(serverId, code)))) await load();
   };
   const dropChannel = async (id: string, label: string) => {
     if (confirm(`Delete #${label} and its messages?`) && (await run(() => chatApi.removeChannel(id)))) await load();
@@ -144,17 +183,51 @@
         <ul class="list">
           {#each server.channels as ch (ch.id)}
             <li>
-              <Icon name={ch.kind === "category" ? "menu" : "hash"} size={16} />
+              <Icon name={ch.kind === "category" ? "menu" : ch.private ? "lock" : "hash"} size={16} />
               <span class="grow">{ch.name}{#if ch.topic}<small>{ch.topic}</small>{/if}</span>
               {#if ch.kind === "text"}<button onclick={() => topicFor(ch.id, ch.topic)}>Topic</button>{/if}
+              {#if ch.kind === "text" && server.local}
+                <button onclick={() => setPrivate(ch.id, !ch.private)}>{ch.private ? "Make open" : "Make private"}</button>
+                {#if ch.private}<button onclick={() => showPeople(ch.id)}>People</button>{/if}
+              {/if}
               <button onclick={() => renameChannel(ch.id, ch.name)}>Rename</button>
               <button class="danger" onclick={() => dropChannel(ch.id, ch.name)}>Delete</button>
             </li>
+            {#if peopleOf === ch.id && ch.private}
+              <li class="people">
+                <p class="muted">Admins always see #{ch.name}. Tick who else can:</p>
+                {#each server.members.filter((m) => m.account && m.role === "member") as m (m.account!.id)}
+                  {@const on = channelPeople.some((p) => p.id === m.account!.id)}
+                  <label class="check"><input type="checkbox" checked={on} onchange={() => togglePerson(ch.id, m.account!.id, !on)} /> {m.account!.display_name} <small>@{m.account!.acct}</small></label>
+                {:else}
+                  <p class="muted">Everyone here is an admin.</p>
+                {/each}
+              </li>
+            {/if}
           {/each}
         </ul>
         <form class="inline" onsubmit={addChannel}>
           <input bind:value={newChannel} placeholder="new-channel" maxlength="50" />
           <button class="btn" type="submit">Add channel</button>
+        </form>
+      </section>
+    {/if}
+
+    {#if server.can_manage && server.local}
+      <section class="card">
+        <h3>Emoji</h3>
+        <p class="muted">Pictures people can use in messages and reactions as <code>:shortcode:</code>. Up to 256 KB each.</p>
+        {#if server.emojis.length}
+          <ul class="emojis">
+            {#each server.emojis as e (e.shortcode)}
+              <li><img src={e.url} alt=":{e.shortcode}:" /><span>:{e.shortcode}:</span><button class="danger" aria-label="Remove :{e.shortcode}:" onclick={() => dropEmoji(e.shortcode)}><Icon name="close" size={12} /></button></li>
+            {/each}
+          </ul>
+        {/if}
+        <form class="inline" onsubmit={addEmoji}>
+          <input bind:this={emojiFile} type="file" accept="image/png,image/gif,image/webp,image/jpeg" aria-label="Emoji picture" />
+          <input bind:value={emojiCode} placeholder="shortcode" maxlength="32" pattern="[A-Za-z0-9_:]+" />
+          <button class="btn" type="submit" disabled={emojiBusy}>{emojiBusy ? "Adding…" : "Add"}</button>
         </form>
       </section>
     {/if}
@@ -272,4 +345,11 @@
   .error { color: var(--danger); margin: 0; }
   .ok { color: var(--accent); margin: 0; }
   section { margin: 0; }
+  .list li.people { flex-direction: column; align-items: stretch; gap: 4px; padding-left: 24px; border-top: 0; }
+  .emojis { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+  .emojis li { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 6px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; color: var(--ink-2); }
+  .emojis img { width: 22px; height: 22px; object-fit: contain; }
+  .emojis button { padding: 2px; display: flex; }
+  .inline input[type="file"] { flex: 1 1 100%; font-size: 13px; border: 0; padding: 0; }
+  .inline:has(input[type="file"]) { flex-wrap: wrap; }
 </style>

@@ -1,13 +1,43 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { mastodon } from "../lib/api.ts";
-  import { chat, chatApi, type ChatAccount, type ChatChannel, type ChatMessage, type ChatServer } from "../lib/chat.svelte.ts";
+  import { chat, chatApi, withEmoji, type ChatAccount, type ChatChannel, type ChatEmoji, type ChatMessage, type ChatServer, type ChatThread, type NewMessage } from "../lib/chat.svelte.ts";
   import { auth } from "../lib/auth.svelte.ts";
   import { sanitize } from "../lib/sanitize.ts";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
 
-  let { server, channel, canWrite, canModerate }: { server: ChatServer; channel: ChatChannel; canWrite: boolean; canModerate: boolean } = $props();
+  let {
+    server,
+    channel,
+    canWrite,
+    canModerate,
+    emojis = [],
+    thread = null,
+    onthread,
+  }: {
+    server: ChatServer;
+    channel: ChatChannel;
+    canWrite: boolean;
+    canModerate: boolean;
+    emojis?: ChatEmoji[];
+    /** Shows a thread's messages, not the channel's. */
+    thread?: ChatThread | null;
+    onthread?: (t: ChatThread) => void;
+  } = $props();
+
+  // The channel's messages or the thread's, by the same calls.
+  const list = (q: { before?: string; after?: string; limit?: number }) => (thread ? chatApi.threadMessages(thread.id, q) : chatApi.messages(channel.id, q));
+  const post = (m: NewMessage) => (thread ? chatApi.sendThread(thread.id, m) : chatApi.send(channel.id, m));
+  let parent = $state<ChatMessage | null>(null);
+
+  // A poll being written.
+  let polling = $state(false);
+  let pollOptions = $state(["", ""]);
+  let pollMultiple = $state(false);
+  let pollFor = $state(86400);
+  let voting = $state<Record<string, number[]>>({});
+  const emojiUrl = (code: string) => /^:([A-Za-z0-9_]+):$/.test(code) ? emojis.find((e) => `:${e.shortcode}:` === code)?.url : undefined;
 
   const QUICK = ["👍", "❤️", "😂", "🎉", "😮", "😢", "🙏", "🔥"];
 
@@ -93,7 +123,8 @@
     loading = true;
     error = "";
     try {
-      const res = await chatApi.messages(channel.id, { limit: 50 });
+      if (thread) parent = (await chatApi.threadInfo(thread.id).catch(() => null))?.parent ?? null;
+      const res = await list({ limit: 50 });
       messages = res.messages;
       older = res.messages.length === 50;
       // Drawn first, then scrolled: the list only shows once loading is done.
@@ -112,7 +143,7 @@
     loadingOlder = true;
     const before = scroller ? scroller.scrollHeight - scroller.scrollTop : 0;
     try {
-      const res = await chatApi.messages(channel.id, { before: messages[0]!.id, limit: 50 });
+      const res = await list({ before: messages[0]!.id, limit: 50 });
       older = res.messages.length === 50;
       messages = [...res.messages, ...messages];
       await tick();
@@ -125,7 +156,7 @@
   /** New messages since the newest shown, and any shown that changed. */
   async function catchUp(changedId?: string) {
     const after = newest();
-    const res = await chatApi.messages(channel.id, after ? { after, limit: 100 } : { limit: 50 }).catch(() => null);
+    const res = await list(after ? { after, limit: 100 } : { limit: 50 }).catch(() => null);
     if (res?.messages.length) {
       const known = new Set(messages.map((m) => m.id));
       messages = [...messages, ...res.messages.filter((m) => !known.has(m.id))];
@@ -134,13 +165,23 @@
     }
     if (changedId && messages.some((m) => m.id === changedId)) {
       // An edit, deletion or reaction: read that stretch again.
-      const around = await chatApi.messages(channel.id, { before: String(Number(changedId) + 1), limit: 1 }).catch(() => null);
+      const around = await list({ before: String(Number(changedId) + 1), limit: 1 }).catch(() => null);
       const fresh = around?.messages[0];
       if (fresh) messages = messages.map((m) => (m.id === fresh.id ? fresh : m));
     }
   }
 
+  /** A thread changed somewhere in the channel: the newest stretch again, for its counts. */
+  async function refreshThreads() {
+    if (thread || !messages.some((m) => m.thread) ) return;
+    const res = await list({ limit: 50 }).catch(() => null);
+    if (!res) return;
+    const fresh = new Map(res.messages.map((m) => [m.id, m]));
+    messages = messages.map((m) => fresh.get(m.id) ?? m);
+  }
+
   function markRead() {
+    if (thread) return;
     const last = newest();
     if (last && document.visibilityState === "visible") chat.markRead(channel.id, last);
   }
@@ -164,6 +205,11 @@
     const tickTyping = setInterval(() => (now = Date.now()), 1000);
     const off = chat.on((e) => {
       if (e.channel_id !== channel.id) return;
+      if (e.type === "thread_message" || e.type === "thread") {
+        if (thread) void catchUp();
+        else void refreshThreads();
+        return;
+      }
       if (e.type === "typing") {
         if (e.by && e.by !== auth.current?.id) typers = { ...typers, [e.by]: Date.now() + 6000 };
         return;
@@ -199,11 +245,17 @@
         messages = messages.map((m) => (m.id === updated.id ? updated : m));
         editing = null;
       } else {
-        const sent = await chatApi.send(channel.id, {
+        const options = pollOptions.map((o) => o.trim()).filter(Boolean);
+        if (polling && options.length < 2) throw new Error("A poll needs at least two options");
+        const sent = await post({
           content,
           ...(replyTo ? { reply_to: replyTo.id } : {}),
           ...(files.length ? { media_ids: files.map((f) => f.id) } : {}),
+          ...(polling ? { poll: { options, multiple: pollMultiple, expires_in: pollFor || null } } : {}),
         });
+        polling = false;
+        pollOptions = ["", ""];
+        pollMultiple = false;
         if (!messages.some((m) => m.id === sent.id)) messages = [...messages, sent];
         replyTo = null;
         files = [];
@@ -301,7 +353,7 @@
       uploading = true;
       try {
         const media = await mastodon.upload(file, "Voice message");
-        const sent = await chatApi.send(channel.id, { content: "", media_ids: [media.id], ...(replyTo ? { reply_to: replyTo.id } : {}) });
+        const sent = await post({ content: "", media_ids: [media.id], ...(replyTo ? { reply_to: replyTo.id } : {}) });
         if (!messages.some((m) => m.id === sent.id)) messages = [...messages, sent];
         replyTo = null;
         await toBottom();
@@ -375,6 +427,49 @@
     }
   }
 
+  async function openThread(m: ChatMessage) {
+    selected = null;
+    if (m.thread) return onthread?.(m.thread);
+    const name = prompt("Name the thread", m.text.split("\n")[0]?.slice(0, 80) || "Thread");
+    if (name === null) return;
+    try {
+      const t = await chatApi.startThread(m.id, name.trim() || undefined);
+      messages = messages.map((x) => (x.id === m.id ? { ...x, thread: t } : x));
+      onthread?.(t);
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
+
+  async function vote(m: ChatMessage, choice: number) {
+    const poll = m.poll!;
+    if (poll.multiple) {
+      const now = voting[m.id] ?? poll.voted;
+      voting = { ...voting, [m.id]: now.includes(choice) ? now.filter((c) => c !== choice) : [...now, choice] };
+      return;
+    }
+    await castVote(m, [choice]);
+  }
+
+  async function castVote(m: ChatMessage, choices: number[]) {
+    if (!choices.length) return;
+    try {
+      const updated = await chatApi.vote(m.id, choices);
+      messages = messages.map((x) => (x.id === updated.id ? updated : x));
+      const { [m.id]: _, ...rest } = voting;
+      voting = rest;
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
+
+  const pollEnds = (iso: string) => {
+    const left = new Date(iso).getTime() - Date.now();
+    if (left <= 0) return "Closed";
+    const h = Math.round(left / 3_600_000);
+    return h < 1 ? "Closes within the hour" : h < 48 ? `${h} hours left` : `${Math.round(h / 24)} days left`;
+  };
+
   function jumpTo(id: string) {
     const el = document.getElementById(`m-${id}`);
     el?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -424,6 +519,16 @@
   {:else}
     {#if older}
       <button class="older" onclick={loadOlder} disabled={loadingOlder}>{loadingOlder ? "Loading…" : "Earlier messages"}</button>
+    {:else if thread}
+      <div class="start thread-start">
+        {#if parent}
+          <div class="parent">
+            <strong>{parent.account?.display_name ?? "Someone"}</strong>
+            {#if parent.content}<div class="text">{@html withEmoji(sanitize(parent.content), emojis)}</div>{:else}<em>{parent.deleted ? "Message deleted" : "Picture"}</em>{/if}
+          </div>
+        {/if}
+        <p>The start of the thread “{thread.name}”.</p>
+      </div>
     {:else}
       <div class="start">
         <span class="hash"><Icon name="hash" size={28} /></span>
@@ -470,22 +575,55 @@
                   <a class="file" href={a.url} target="_blank" rel="noopener"><Icon name="clip" size={16} />{a.description || "Attachment"}</a>
                 {/if}
               {/each}
-              {#if m.content}<div class="text">{@html sanitize(m.content)}</div>{/if}
+              {#if m.content}<div class="text">{@html withEmoji(sanitize(m.content), emojis)}</div>{/if}
+              {#if m.poll}
+                {@const p = m.poll}
+                {@const picked = voting[m.id] ?? p.voted}
+                {@const total = p.options.reduce((n, o) => n + o.votes, 0)}
+                {@const showResults = p.expired || p.voted.length > 0}
+                <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+                <div class="poll" onclick={(e) => e.stopPropagation()}>
+                  {#each p.options as o, n (n)}
+                    {#if showResults}
+                      <div class="option result" class:chosen={p.voted.includes(n)}>
+                        <span class="fill" style:width="{total ? Math.round((o.votes / total) * 100) : 0}%"></span>
+                        <span class="label">{#if p.voted.includes(n)}✓ {/if}{o.title}</span>
+                        <span class="pct">{total ? Math.round((o.votes / total) * 100) : 0}%</span>
+                      </div>
+                    {:else}
+                      <button class="option" class:chosen={picked.includes(n)} disabled={!canWrite} onclick={() => vote(m, n)}>
+                        <span class="box" class:round={!p.multiple}>{picked.includes(n) ? "✓" : ""}</span>{o.title}
+                      </button>
+                    {/if}
+                  {/each}
+                  <div class="poll-meta">
+                    {p.voters} {p.voters === 1 ? "person" : "people"}{#if p.ends_at} · {pollEnds(p.ends_at)}{/if}
+                    {#if p.multiple && !showResults && canWrite}<button class="vote" disabled={!picked.length} onclick={() => castVote(m, picked)}>Vote</button>{/if}
+                  </div>
+                </div>
+              {/if}
             {/if}
             <span class="meta">{#if m.pinned_at}📌 {/if}{#if m.edited_at}edited · {/if}{time(m.created_at)}</span>
           </div>
           {#if m.reactions.length}
             <div class="reactions">
               {#each m.reactions as r (r.emoji)}
-                <button class="reaction" class:me={r.me} onclick={() => toggle(m, r.emoji)} aria-pressed={r.me}>{r.emoji} <span>{r.count}</span></button>
+                <button class="reaction" class:me={r.me} onclick={() => toggle(m, r.emoji)} aria-pressed={r.me} title={r.emoji}>{#if emojiUrl(r.emoji)}<img class="emoji" src={emojiUrl(r.emoji)} alt={r.emoji} />{:else}{r.emoji}{/if} <span>{r.count}</span></button>
               {/each}
             </div>
+          {/if}
+          {#if m.thread && !thread}
+            <button class="thread-chip" onclick={() => onthread?.(m.thread!)}>
+              <Icon name="chat" size={14} /><strong>{m.thread.name}</strong>
+              <span>{m.thread.count ? `${m.thread.count} ${m.thread.count === 1 ? "reply" : "replies"}` : "No replies yet"}</span>
+            </button>
           {/if}
           {#if selected === m.id}
             <div class="actions" role="toolbar" aria-label="Message actions">
               {#each QUICK.slice(0, 5) as e (e)}<button class="emoji" onclick={() => toggle(m, e)} aria-label="React {e}">{e}</button>{/each}
               <button onclick={() => (picking = picking === m.id ? null : m.id)} aria-label="More reactions"><Icon name="smile" size={18} /></button>
               {#if canWrite}<button onclick={() => startReply(m)} aria-label="Reply"><Icon name="reply" size={18} /></button>{/if}
+              {#if !thread && (canWrite || m.thread)}<button onclick={() => openThread(m)} aria-label={m.thread ? "Open thread" : "Start a thread"} title={m.thread ? "Open thread" : "Start a thread"}><Icon name="chat" size={18} /></button>{/if}
               {#if m.mine}<button onclick={() => startEdit(m)} aria-label="Edit"><Icon name="edit" size={18} /></button>{/if}
               {#if canModerate && server.local}<button onclick={() => pin(m)} aria-label={m.pinned_at ? "Unpin" : "Pin"} title={m.pinned_at ? "Unpin" : "Pin"}>{m.pinned_at ? "📍" : "📌"}</button>{/if}
               {#if m.mine || canModerate}<button class="danger" onclick={() => remove(m)} aria-label="Delete"><Icon name="trash" size={18} /></button>{/if}
@@ -493,6 +631,7 @@
             {#if picking === m.id}
               <div class="picker">
                 {#each QUICK as e (e)}<button onclick={() => toggle(m, e)}>{e}</button>{/each}
+                {#each emojis as e (e.shortcode)}<button onclick={() => toggle(m, `:${e.shortcode}:`)} title=":{e.shortcode}:"><img class="emoji" src={e.url} alt=":{e.shortcode}:" /></button>{/each}
                 <button onclick={() => { const e = prompt("React with"); if (e?.trim()) void toggle(m, e.trim()); }}>…</button>
               </div>
             {/if}
@@ -524,6 +663,28 @@
         <button type="button" aria-label="Cancel" onclick={() => { if (editing) text = ""; replyTo = null; editing = null; }}><Icon name="close" size={16} /></button>
       </div>
     {/if}
+    {#if polling}
+      <div class="poll-form">
+        <strong>Poll</strong>
+        {#each pollOptions as _, n (n)}
+          <div class="poll-row">
+            <input bind:value={pollOptions[n]} placeholder="Option {n + 1}" maxlength="100" />
+            {#if pollOptions.length > 2}<button type="button" aria-label="Remove option {n + 1}" onclick={() => (pollOptions = pollOptions.filter((_, i) => i !== n))}><Icon name="close" size={14} /></button>{/if}
+          </div>
+        {/each}
+        <div class="poll-row opts">
+          {#if pollOptions.length < 10}<button type="button" class="link" onclick={() => (pollOptions = [...pollOptions, ""])}>Add option</button>{/if}
+          <label><input type="checkbox" bind:checked={pollMultiple} /> Several answers</label>
+          <select bind:value={pollFor} aria-label="Poll length">
+            <option value={3600}>1 hour</option>
+            <option value={86400}>1 day</option>
+            <option value={604800}>1 week</option>
+            <option value={0}>No end</option>
+          </select>
+          <button type="button" class="link" onclick={() => ((polling = false), (pollOptions = ["", ""]))}>Cancel</button>
+        </div>
+      </div>
+    {/if}
     {#if files.length}
       <div class="files">
         {#each files as f (f.id)}
@@ -535,13 +696,14 @@
       {#if !editing}
         <button type="button" class="tool" aria-label="Attach a picture" disabled={uploading || files.length >= 4} onclick={() => fileInput?.click()}><Icon name="clip" size={20} /></button>
         <input bind:this={fileInput} type="file" accept="image/*,video/*" multiple hidden onchange={attach} />
+        {#if !polling && !files.length}<button type="button" class="tool" aria-label="Make a poll" title="Poll" onclick={() => (polling = true)}><Icon name="poll" size={20} /></button>{/if}
       {/if}
       {#if recording}
         <div class="recording" role="status"><span class="dot-rec"></span>Recording {Math.floor(recordedFor / 60)}:{String(recordedFor % 60).padStart(2, "0")}<button type="button" class="cancel" onclick={() => stopRecording(false)}>Cancel</button></div>
       {:else}
-      <textarea bind:this={input} bind:value={text} rows="1" placeholder={uploading ? "Uploading…" : `Message #${channel.name}`} oninput={() => (resize(), typed(), findMention())} onclick={findMention} onkeydown={keydown} maxlength="4000"></textarea>
+      <textarea bind:this={input} bind:value={text} rows="1" placeholder={uploading ? "Uploading…" : polling ? "Ask a question" : thread ? `Reply in ${thread.name}` : `Message #${channel.name}`} oninput={() => (resize(), typed(), findMention())} onclick={findMention} onkeydown={keydown} maxlength="4000"></textarea>
       {/if}
-      {#if !editing && !text.trim() && !files.length}
+      {#if !editing && !text.trim() && !files.length && !polling}
         <button type="button" class="send" class:rec={recording} aria-label={recording ? "Send voice message" : "Record a voice message"} disabled={uploading} onclick={record}>{#if recording}<Icon name="send" size={20} />{:else}<Icon name="mic" size={20} />{/if}</button>
       {:else}
       <button class="send" type="submit" aria-label={editing ? "Save" : "Send"} disabled={sending || uploading || (!text.trim() && !files.length)}><Icon name={editing ? "edit" : "send"} size={20} /></button>
@@ -646,5 +808,34 @@
   @keyframes blink { 50% { opacity: 0.3; } }
   .recording .cancel { margin-left: auto; color: var(--danger); font-size: 13px; }
   .send.rec { background: var(--badge); }
+  .text :global(img.emoji), img.emoji { width: 1.4em; height: 1.4em; vertical-align: -0.3em; object-fit: contain; display: inline; margin: 0 1px; }
+  .reaction img.emoji { width: 18px; height: 18px; vertical-align: middle; }
+  .picker img.emoji { width: 22px; height: 22px; }
+  .thread-chip { display: inline-flex; align-items: center; gap: 6px; margin-top: 3px; padding: 4px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); font-size: 13px; color: var(--accent); max-width: 100%; }
+  .thread-chip strong { color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 160px; }
+  .thread-chip span { color: var(--muted); white-space: nowrap; }
+  .thread-start .parent { border-left: 3px solid var(--accent); padding: 4px 10px; margin-bottom: 8px; color: var(--ink); background: var(--surface); border-radius: 6px; }
+  .poll { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 2px; min-width: min(240px, 60vw); }
+  .option { position: relative; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); text-align: left; font-size: 14px; overflow: hidden; }
+  .option.chosen { border-color: var(--accent); }
+  .option .box { width: 16px; height: 16px; border: 1.5px solid var(--muted); border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; flex-shrink: 0; }
+  .option .box.round { border-radius: 50%; }
+  .option.result { border-color: transparent; background: var(--sunk); }
+  .option .fill { position: absolute; inset: 0 auto 0 0; background: var(--accent-soft); z-index: 0; }
+  .option.result.chosen .fill { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+  .option .label, .option .pct { position: relative; z-index: 1; }
+  .option .label { flex: 1; }
+  .option .pct { font-size: 12px; color: var(--ink-2); font-weight: 600; }
+  .poll-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+  .poll-meta .vote { margin-left: auto; padding: 3px 12px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 13px; }
+  .poll-meta .vote:disabled { opacity: 0.4; }
+  .poll-form { display: flex; flex-direction: column; gap: 6px; padding: 4px 2px 8px; }
+  .poll-form strong { font-size: 13px; color: var(--ink-2); }
+  .poll-row { display: flex; align-items: center; gap: 6px; }
+  .poll-row input:not([type]) { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: 14px; }
+  .poll-row.opts { flex-wrap: wrap; font-size: 13px; color: var(--ink-2); gap: 10px; }
+  .poll-row select { padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; font-size: 13px; }
+  .poll-row label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+  .link { color: var(--accent); font-size: 13px; white-space: nowrap; }
   .readonly { border-top: 1px solid var(--line); padding: 14px; text-align: center; color: var(--muted); background: var(--surface); }
 </style>

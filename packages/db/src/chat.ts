@@ -47,6 +47,8 @@ export interface ChatChannel {
   position: number;
   removed: boolean;
   createdAt: number;
+  /** Seen by the group's admins and the people added to it. */
+  private: boolean;
 }
 
 export interface ChatMember {
@@ -84,6 +86,38 @@ export interface ChatMessage {
   authorName: string | null;
   authorAvatar: string | null;
   webhookId: number | null;
+  /** The thread it's in, if any; a thread's messages stay out of the channel. */
+  threadId: number | null;
+  poll: ChatPoll | null;
+}
+
+export interface ChatPoll {
+  options: { title: string; votes: number }[];
+  multiple: boolean;
+  /** Unix seconds; null for no end. */
+  endsAt: number | null;
+  voters: number;
+}
+
+export interface ChatThread {
+  id: number;
+  serverId: number;
+  channelId: number;
+  uuid: string;
+  apId: string;
+  parentId: number | null;
+  name: string;
+  createdBy: number;
+  createdAt: number;
+  archived: boolean;
+}
+
+export interface ChatEmoji {
+  id: number;
+  serverId: number;
+  shortcode: string;
+  url: string;
+  apId: string | null;
 }
 
 export interface ChatWebhook {
@@ -173,6 +207,7 @@ interface ChannelRow {
   position: number;
   removed: number;
   created_at: number;
+  private: number;
 }
 
 const toChannel = (r: ChannelRow): ChatChannel => ({
@@ -187,6 +222,7 @@ const toChannel = (r: ChannelRow): ChatChannel => ({
   position: r.position,
   removed: r.removed === 1,
   createdAt: r.created_at,
+  private: r.private === 1,
 });
 
 interface MemberRow {
@@ -224,6 +260,8 @@ interface MessageRow {
   author_name: string | null;
   author_avatar: string | null;
   webhook_id: number | null;
+  thread_id: number | null;
+  poll: string | null;
 }
 
 const toMessage = (r: MessageRow): ChatMessage => ({
@@ -243,6 +281,8 @@ const toMessage = (r: MessageRow): ChatMessage => ({
   authorName: r.author_name ?? null,
   authorAvatar: r.author_avatar ?? null,
   webhookId: r.webhook_id ?? null,
+  threadId: r.thread_id ?? null,
+  poll: r.poll ? (JSON.parse(r.poll) as ChatPoll) : null,
 });
 
 interface InviteRow {
@@ -372,6 +412,7 @@ export interface RemoteChannel {
   /** The category's ActivityPub ID. */
   category: string | null;
   position: number;
+  private?: boolean;
 }
 
 export interface RemoteServer {
@@ -387,6 +428,8 @@ export interface RemoteServer {
   membersUrl: string | null;
   memberCount: number;
   channels: RemoteChannel[];
+  /** The group's custom emoji, when its Group lists them. */
+  emojis?: { shortcode: string; url: string; apId: string | null }[];
 }
 
 /** Keeps a copy of another instance's server, and its channels as its Group lists them. */
@@ -415,22 +458,23 @@ export async function upsertRemoteChatServer(db: D1Database, remote: RemoteServe
     const existing = known.get(c.apId);
     if (existing) {
       await db
-        .prepare("UPDATE chat_channels SET kind = ?, name = ?, topic = ?, category_id = ?, position = ?, removed = 0 WHERE id = ?")
-        .bind(c.kind, c.name, c.topic, categoryId, c.position, existing.id)
+        .prepare("UPDATE chat_channels SET kind = ?, name = ?, topic = ?, category_id = ?, position = ?, private = ?, removed = 0 WHERE id = ?")
+        .bind(c.kind, c.name, c.topic, categoryId, c.position, c.private ? 1 : 0, existing.id)
         .run();
       known.set(c.apId, { ...existing, kind: c.kind, name: c.name, topic: c.topic, categoryId, position: c.position, removed: false });
     } else {
       const created = await db
         .prepare(
-          `INSERT INTO chat_channels (server_id, uuid, ap_id, kind, name, topic, category_id, position, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (ap_id) DO NOTHING RETURNING *`,
+          `INSERT INTO chat_channels (server_id, uuid, ap_id, kind, name, topic, category_id, position, private, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (ap_id) DO NOTHING RETURNING *`,
         )
-        .bind(server.id, c.uuid, c.apId, c.kind, c.name, c.topic, categoryId, c.position, at)
+        .bind(server.id, c.uuid, c.apId, c.kind, c.name, c.topic, categoryId, c.position, c.private ? 1 : 0, at)
         .first<ChannelRow>();
       if (created) known.set(c.apId, toChannel(created));
     }
   }
   for (const [apId, c] of known) if (!seen.has(apId) && !c.removed) await db.prepare("UPDATE chat_channels SET removed = 1 WHERE id = ?").bind(c.id).run();
+  if (remote.emojis) await replaceChatEmojis(db, server.id, remote.emojis);
   return server;
 }
 
@@ -482,16 +526,16 @@ export async function chatChannelByApId(db: D1Database, apId: string): Promise<C
 export async function createChatChannel(
   db: D1Database,
   server: Pick<ChatServer, "id" | "apId">,
-  input: { name: string; kind?: ChannelKind; topic?: string | null; categoryId?: number | null },
+  input: { name: string; kind?: ChannelKind; topic?: string | null; categoryId?: number | null; private?: boolean },
 ): Promise<ChatChannel> {
   const uuid = crypto.randomUUID();
   const position = await db.prepare("SELECT COALESCE(MAX(position) + 1, 0) AS p FROM chat_channels WHERE server_id = ?").bind(server.id).first<{ p: number }>();
   const row = await db
     .prepare(
-      `INSERT INTO chat_channels (server_id, uuid, ap_id, kind, name, topic, category_id, position, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+      `INSERT INTO chat_channels (server_id, uuid, ap_id, kind, name, topic, category_id, position, private, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
     )
-    .bind(server.id, uuid, `${server.apId}/channels/${uuid}`, input.kind ?? "text", input.name, input.topic ?? null, input.categoryId ?? null, position?.p ?? 0, now())
+    .bind(server.id, uuid, `${server.apId}/channels/${uuid}`, input.kind ?? "text", input.name, input.topic ?? null, input.categoryId ?? null, position?.p ?? 0, input.private ? 1 : 0, now())
     .first<ChannelRow>();
   return toChannel(row!);
 }
@@ -718,14 +762,16 @@ export interface NewChatMessage {
   authorName?: string | null;
   authorAvatar?: string | null;
   webhookId?: number | null;
+  threadId?: number | null;
+  poll?: ChatPoll | null;
 }
 
 /** Stores a message; a second delivery of the same one returns null. */
 export async function createChatMessage(db: D1Database, m: NewChatMessage): Promise<ChatMessage | null> {
   const row = await db
     .prepare(
-      `INSERT INTO chat_messages (ap_id, server_id, channel_id, account_id, source, content_html, reply_to, attachments, created_at, author_name, author_avatar, webhook_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (ap_id) DO NOTHING RETURNING *`,
+      `INSERT INTO chat_messages (ap_id, server_id, channel_id, account_id, source, content_html, reply_to, attachments, created_at, author_name, author_avatar, webhook_id, thread_id, poll)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (ap_id) DO NOTHING RETURNING *`,
     )
     .bind(
       m.apId,
@@ -740,6 +786,8 @@ export async function createChatMessage(db: D1Database, m: NewChatMessage): Prom
       m.authorName ?? null,
       m.authorAvatar ?? null,
       m.webhookId ?? null,
+      m.threadId ?? null,
+      m.poll ? JSON.stringify(m.poll) : null,
     )
     .first<MessageRow>();
   return row ? toMessage(row) : null;
@@ -766,19 +814,22 @@ export async function chatMessagesByIds(db: D1Database, ids: number[]): Promise<
 export async function chatMessagesIn(
   db: D1Database,
   channelId: number,
-  options: { before?: number | undefined; after?: number | undefined; limit?: number | undefined } = {},
+  options: { before?: number | undefined; after?: number | undefined; limit?: number | undefined; threadId?: number | undefined } = {},
 ): Promise<ChatMessage[]> {
   const limit = Math.max(1, Math.min(options.limit ?? 50, 100));
+  // A channel's own messages, or one thread's.
+  const where = options.threadId !== undefined ? "thread_id = ?1" : "channel_id = ?1 AND thread_id IS NULL";
+  const scope = options.threadId ?? channelId;
   if (options.after !== undefined) {
     const { results } = await db
-      .prepare("SELECT * FROM chat_messages WHERE channel_id = ? AND id > ? ORDER BY id LIMIT ?")
-      .bind(channelId, options.after, limit)
+      .prepare(`SELECT * FROM chat_messages WHERE ${where} AND id > ?2 ORDER BY id LIMIT ?3`)
+      .bind(scope, options.after, limit)
       .all<MessageRow>();
     return results.map(toMessage);
   }
   const { results } = await db
-    .prepare("SELECT * FROM chat_messages WHERE channel_id = ? AND id < ? ORDER BY id DESC LIMIT ?")
-    .bind(channelId, options.before ?? Number.MAX_SAFE_INTEGER, limit)
+    .prepare(`SELECT * FROM chat_messages WHERE ${where} AND id < ?2 ORDER BY id DESC LIMIT ?3`)
+    .bind(scope, options.before ?? Number.MAX_SAFE_INTEGER, limit)
     .all<MessageRow>();
   return results.map(toMessage);
 }
@@ -804,7 +855,7 @@ export async function lastChatMessages(db: D1Database, channelIds: number[]): Pr
   const { results } = await db
     .prepare(
       `SELECT m.* FROM chat_messages m
-       JOIN (SELECT channel_id, MAX(id) AS id FROM chat_messages WHERE channel_id IN (${channelIds.map(() => "?").join(", ")}) GROUP BY channel_id) last
+       JOIN (SELECT channel_id, MAX(id) AS id FROM chat_messages WHERE thread_id IS NULL AND channel_id IN (${channelIds.map(() => "?").join(", ")}) GROUP BY channel_id) last
        ON last.id = m.id`,
     )
     .bind(...channelIds)
@@ -882,7 +933,7 @@ export async function chatUnread(
   const { results } = await db
     .prepare(
       `SELECT c.id AS channel_id, COALESCE(r.last_read_id, 0) AS last_read_id,
-         (SELECT COUNT(*) FROM (SELECT 1 FROM chat_messages m WHERE m.channel_id = c.id AND m.id > COALESCE(r.last_read_id, 0)
+         (SELECT COUNT(*) FROM (SELECT 1 FROM chat_messages m WHERE m.channel_id = c.id AND m.thread_id IS NULL AND m.id > COALESCE(r.last_read_id, 0)
             AND m.account_id != ?1 AND m.deleted = 0 LIMIT 99)) AS unread,
          (SELECT COUNT(*) FROM (SELECT 1 FROM chat_mentions x JOIN chat_messages m ON m.id = x.message_id
             WHERE x.account_id = ?1 AND m.channel_id = c.id AND m.id > COALESCE(r.last_read_id, 0) AND m.deleted = 0 LIMIT 99)) AS mentions
@@ -926,6 +977,194 @@ export async function chatPins(db: D1Database, channelId: number): Promise<ChatM
     .bind(channelId)
     .all<MessageRow>();
   return results.map(toMessage);
+}
+
+// --- threads --------------------------------------------------------------------
+
+interface ThreadRow {
+  id: number;
+  server_id: number;
+  channel_id: number;
+  uuid: string;
+  ap_id: string;
+  parent_id: number | null;
+  name: string;
+  created_by: number;
+  created_at: number;
+  archived: number;
+}
+
+const toThread = (r: ThreadRow): ChatThread => ({
+  id: r.id,
+  serverId: r.server_id,
+  channelId: r.channel_id,
+  uuid: r.uuid,
+  apId: r.ap_id,
+  parentId: r.parent_id,
+  name: r.name,
+  createdBy: r.created_by,
+  createdAt: r.created_at,
+  archived: r.archived === 1,
+});
+
+/** A thread under a message; one per message, so a second start returns the first. */
+export async function createChatThread(
+  db: D1Database,
+  t: { serverId: number; channelId: number; parentId: number | null; name: string; createdBy: number; apId?: string; domain: string; createdAt?: number },
+): Promise<ChatThread> {
+  const uuid = t.apId?.split("/").at(-1) ?? crypto.randomUUID();
+  const row = await db
+    .prepare(
+      `INSERT INTO chat_threads (server_id, channel_id, uuid, ap_id, parent_id, name, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING *`,
+    )
+    .bind(t.serverId, t.channelId, uuid, t.apId ?? `https://${t.domain}/threads/${uuid}`, t.parentId, t.name, t.createdBy, t.createdAt ?? now())
+    .first<ThreadRow>();
+  if (row) return toThread(row);
+  const existing = t.apId ? await chatThreadByApId(db, t.apId) : t.parentId !== null ? await chatThreadByParent(db, t.parentId) : null;
+  return existing!;
+}
+
+export async function chatThreadById(db: D1Database, id: number): Promise<ChatThread | null> {
+  const row = await db.prepare("SELECT * FROM chat_threads WHERE id = ?").bind(id).first<ThreadRow>();
+  return row ? toThread(row) : null;
+}
+
+export async function chatThreadByApId(db: D1Database, apId: string): Promise<ChatThread | null> {
+  const row = await db.prepare("SELECT * FROM chat_threads WHERE ap_id = ?").bind(apId).first<ThreadRow>();
+  return row ? toThread(row) : null;
+}
+
+export async function chatThreadByParent(db: D1Database, parentId: number): Promise<ChatThread | null> {
+  const row = await db.prepare("SELECT * FROM chat_threads WHERE parent_id = ?").bind(parentId).first<ThreadRow>();
+  return row ? toThread(row) : null;
+}
+
+/** The threads started from these messages, with how many messages each has and when the last came. */
+export async function chatThreadsFor(db: D1Database, parentIds: number[]): Promise<Map<number, { thread: ChatThread; count: number; lastAt: number | null }>> {
+  const out = new Map<number, { thread: ChatThread; count: number; lastAt: number | null }>();
+  if (!parentIds.length) return out;
+  const { results } = await db
+    .prepare(
+      `SELECT t.*, (SELECT COUNT(*) FROM chat_messages m WHERE m.thread_id = t.id AND m.deleted = 0) AS n,
+              (SELECT MAX(created_at) FROM chat_messages m WHERE m.thread_id = t.id) AS last_at
+       FROM chat_threads t WHERE t.parent_id IN (${parentIds.map(() => "?").join(", ")})`,
+    )
+    .bind(...parentIds)
+    .all<ThreadRow & { n: number; last_at: number | null }>();
+  for (const r of results) if (r.parent_id !== null) out.set(r.parent_id, { thread: toThread(r), count: r.n, lastAt: r.last_at });
+  return out;
+}
+
+// --- polls ----------------------------------------------------------------------
+
+/**
+ * A vote in a poll here: the person's choices replace any they made before,
+ * and the counts are worked out again. Returns the poll as it now stands.
+ */
+export async function voteChatPoll(db: D1Database, messageId: number, accountId: number, choices: number[], apIds: (string | null)[] = []): Promise<ChatPoll | null> {
+  const message = await chatMessageById(db, messageId);
+  if (!message?.poll) return null;
+  const statements = [db.prepare("DELETE FROM chat_poll_votes WHERE message_id = ? AND account_id = ?").bind(messageId, accountId)];
+  choices.forEach((choice, i) =>
+    statements.push(db.prepare("INSERT OR IGNORE INTO chat_poll_votes (message_id, account_id, choice, ap_id) VALUES (?, ?, ?, ?)").bind(messageId, accountId, choice, apIds[i] ?? null)),
+  );
+  await db.batch(statements);
+  return recountChatPoll(db, messageId);
+}
+
+export async function recountChatPoll(db: D1Database, messageId: number): Promise<ChatPoll | null> {
+  const message = await chatMessageById(db, messageId);
+  if (!message?.poll) return null;
+  const { results } = await db.prepare("SELECT choice, COUNT(*) AS n FROM chat_poll_votes WHERE message_id = ? GROUP BY choice").bind(messageId).all<{ choice: number; n: number }>();
+  const voters = await db.prepare("SELECT COUNT(DISTINCT account_id) AS n FROM chat_poll_votes WHERE message_id = ?").bind(messageId).first<{ n: number }>();
+  const poll: ChatPoll = {
+    ...message.poll,
+    options: message.poll.options.map((o, i) => ({ title: o.title, votes: results.find((r) => r.choice === i)?.n ?? 0 })),
+    voters: voters?.n ?? 0,
+  };
+  await setChatPoll(db, messageId, poll);
+  return poll;
+}
+
+/** A poll's counts as its host gives them (for a group elsewhere). */
+export async function setChatPoll(db: D1Database, messageId: number, poll: ChatPoll): Promise<void> {
+  await db.prepare("UPDATE chat_messages SET poll = ? WHERE id = ?").bind(JSON.stringify(poll), messageId).run();
+}
+
+/** Which options someone chose, in each of these polls. */
+export async function chatPollChoices(db: D1Database, messageIds: number[], accountId: number): Promise<Map<number, number[]>> {
+  const out = new Map<number, number[]>();
+  if (!messageIds.length) return out;
+  const { results } = await db
+    .prepare(`SELECT message_id, choice FROM chat_poll_votes WHERE account_id = ? AND message_id IN (${messageIds.map(() => "?").join(", ")})`)
+    .bind(accountId, ...messageIds)
+    .all<{ message_id: number; choice: number }>();
+  for (const r of results) out.set(r.message_id, [...(out.get(r.message_id) ?? []), r.choice]);
+  return out;
+}
+
+// --- custom emoji ---------------------------------------------------------------
+
+export async function chatEmojis(db: D1Database, serverId: number): Promise<ChatEmoji[]> {
+  const { results } = await db
+    .prepare("SELECT id, server_id, shortcode, url, ap_id FROM chat_emojis WHERE server_id = ? ORDER BY shortcode")
+    .bind(serverId)
+    .all<{ id: number; server_id: number; shortcode: string; url: string; ap_id: string | null }>();
+  return results.map((r) => ({ id: r.id, serverId: r.server_id, shortcode: r.shortcode, url: r.url, apId: r.ap_id }));
+}
+
+export async function addChatEmoji(db: D1Database, serverId: number, shortcode: string, url: string, apId: string | null = null): Promise<boolean> {
+  const result = await db
+    .prepare("INSERT OR IGNORE INTO chat_emojis (server_id, shortcode, url, ap_id, created_at) VALUES (?, ?, ?, ?, ?)")
+    .bind(serverId, shortcode, url, apId, now())
+    .run();
+  return (result.meta.changes ?? 0) > 0;
+}
+
+export async function removeChatEmoji(db: D1Database, serverId: number, shortcode: string): Promise<void> {
+  await db.prepare("DELETE FROM chat_emojis WHERE server_id = ? AND shortcode = ?").bind(serverId, shortcode).run();
+}
+
+/** A copy's emoji, as its host lists them. */
+export async function replaceChatEmojis(db: D1Database, serverId: number, emojis: { shortcode: string; url: string; apId: string | null }[]): Promise<void> {
+  const statements = [db.prepare("DELETE FROM chat_emojis WHERE server_id = ?").bind(serverId)];
+  for (const e of emojis.slice(0, 500)) {
+    statements.push(db.prepare("INSERT OR IGNORE INTO chat_emojis (server_id, shortcode, url, ap_id, created_at) VALUES (?, ?, ?, ?, ?)").bind(serverId, e.shortcode, e.url, e.apId, now()));
+  }
+  await db.batch(statements);
+}
+
+// --- private channels -----------------------------------------------------------
+
+export async function setChatChannelPrivate(db: D1Database, channelId: number, isPrivate: boolean): Promise<void> {
+  await db.prepare("UPDATE chat_channels SET private = ? WHERE id = ?").bind(isPrivate ? 1 : 0, channelId).run();
+}
+
+export async function chatChannelMemberIds(db: D1Database, channelId: number): Promise<number[]> {
+  const { results } = await db.prepare("SELECT account_id FROM chat_channel_members WHERE channel_id = ?").bind(channelId).all<{ account_id: number }>();
+  return results.map((r) => r.account_id);
+}
+
+export async function setChatChannelMember(db: D1Database, channelId: number, accountId: number, member: boolean): Promise<void> {
+  await db
+    .prepare(member ? "INSERT OR IGNORE INTO chat_channel_members (channel_id, account_id) VALUES (?, ?)" : "DELETE FROM chat_channel_members WHERE channel_id = ? AND account_id = ?")
+    .bind(channelId, accountId)
+    .run();
+}
+
+/** The private channels in these that someone may see: they're an admin, or were added. */
+export async function visibleChannelIds(db: D1Database, accountId: number, channels: ChatChannel[], isAdmin: boolean): Promise<Set<number>> {
+  const out = new Set(channels.filter((c) => !c.private || isAdmin).map((c) => c.id));
+  const closed = channels.filter((c) => c.private && !isAdmin).map((c) => c.id);
+  if (closed.length) {
+    const { results } = await db
+      .prepare(`SELECT channel_id FROM chat_channel_members WHERE account_id = ? AND channel_id IN (${closed.map(() => "?").join(", ")})`)
+      .bind(accountId, ...closed)
+      .all<{ channel_id: number }>();
+    for (const r of results) out.add(r.channel_id);
+  }
+  return out;
 }
 
 // --- webhooks -------------------------------------------------------------------

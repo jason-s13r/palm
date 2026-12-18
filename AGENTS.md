@@ -76,7 +76,12 @@ the actor behind every signing key to check it owns the key.
   activities aren't Fedify's: they're built, signed and checked in chat.ts,
   before Fedify sees a delivery. The web app reaches it through
   `/api/palm/v1/chat`, and hears about changes on the streaming object's
-  `palm:chat` stream. Voice and video aren't carried.
+  `palm:chat` stream. Threads (`ChatThread`), polls (`Question`, votes as
+  Notes naming an option), custom emoji (`harmony:emojis` on the Group) and
+  private channels (`harmony:private`, relayed only to instances whose members
+  may all see them) follow Harmony's shapes. Group DMs aren't chat: they're
+  direct posts that mention everyone, read through Mastodon's conversations.
+  Voice and video aren't carried.
 - `packages/web`: plain HTML pages for share links (profiles at `/@name`,
   posts at `/@name/id`, `/post/id` and `/comment/id`, communities at `/c/name`),
   with Open Graph tags, a few lines of CSS and no JavaScript. Browsers on an

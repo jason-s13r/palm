@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createAccount, db, giveKeys, mastodonToken, worker } from "./helpers.ts";
+import { createAccount, db, giveKeys, MASTODON, mastodonToken, worker } from "./helpers.ts";
 
 const SITE = "https://palm.test";
 const AP = { headers: { accept: "application/activity+json" } };
@@ -306,5 +306,135 @@ describe("chat webhooks", () => {
 
     expect((await owner.call("DELETE", `/webhooks/${hook.id}`)).status).toBe(204);
     expect((await post({ content: "gone" })).status).toBe(404);
+  });
+});
+
+describe("chat: threads, polls, emoji and private channels", () => {
+  interface Full extends Message {
+    uri: string;
+    thread: { id: string; name: string; count: number } | null;
+    poll: { options: { title: string; votes: number }[]; multiple: boolean; voters: number; voted: number[]; expired: boolean } | null;
+  }
+
+  it("keeps a thread's messages out of the channel and counts them on its first message", async () => {
+    const owner = await person("threadowner");
+    const server = (await owner.call<Server>("POST", "/servers", { name: "Threads", public: true })).body;
+    const general = server.channels[0]!.id;
+    const first = (await owner.call<Full>("POST", `/channels/${general}/messages`, { content: "Plans for Saturday" })).body;
+    const thread = await owner.call<{ id: string; name: string }>("POST", `/messages/${first.id}/thread`, { name: "Saturday" });
+    expect(thread.body.name).toBe("Saturday");
+    // Starting it again gives the same thread.
+    expect((await owner.call<{ id: string }>("POST", `/messages/${first.id}/thread`, {})).body.id).toBe(thread.body.id);
+
+    await owner.call("POST", `/threads/${thread.body.id}/messages`, { content: "Beach?" });
+    await owner.call("POST", `/threads/${thread.body.id}/messages`, { content: "Or the bush" });
+    const inThread = (await owner.call<{ messages: Full[] }>("GET", `/threads/${thread.body.id}/messages`)).body.messages;
+    expect(inThread.map((m) => m.text)).toEqual(["Beach?", "Or the bush"]);
+    const inChannel = (await owner.call<{ messages: Full[] }>("GET", `/channels/${general}/messages`)).body.messages;
+    expect(inChannel.map((m) => [m.text, m.thread?.count])).toEqual([["Plans for Saturday", 2]]);
+  });
+
+  it("takes votes in a poll, one each unless it allows several", async () => {
+    const owner = await person("pollowner");
+    const server = (await owner.call<Server>("POST", "/servers", { name: "Polls", public: true })).body;
+    const general = server.channels[0]!.id;
+    const friend = await person("pollfriend");
+    await friend.call("POST", "/join", { query: server.handle });
+
+    expect((await owner.call("POST", `/channels/${general}/messages`, { content: "Lunch?", poll: { options: ["Pies"] } })).status).toBe(422);
+    const poll = (await owner.call<Full>("POST", `/channels/${general}/messages`, { content: "Lunch?", poll: { options: ["Pies", "Sushi", "Fish and chips"] } })).body;
+    expect(poll.poll).toMatchObject({ multiple: false, voters: 0, voted: [] });
+
+    expect((await friend.call("POST", `/messages/${poll.id}/votes`, { choices: [0, 1] })).status).toBe(422);
+    await friend.call("POST", `/messages/${poll.id}/votes`, { choices: [1] });
+    // Voting again replaces the vote.
+    const changed = (await friend.call<Full>("POST", `/messages/${poll.id}/votes`, { choices: [2] })).body;
+    expect(changed.poll).toMatchObject({ voters: 1, voted: [2] });
+    await owner.call("POST", `/messages/${poll.id}/votes`, { choices: [2] });
+    const seen = (await owner.call<{ messages: Full[] }>("GET", `/channels/${general}/messages`)).body.messages[0]!;
+    expect(seen.poll!.options.map((o) => o.votes)).toEqual([0, 0, 2]);
+    expect(seen.poll!.voted).toEqual([2]);
+  });
+
+  it("lets admins add emoji, which the Group lists", async () => {
+    const owner = await person("emojiowner");
+    const server = (await owner.call<Server>("POST", "/servers", { name: "Emoji", public: true })).body;
+    const token = await mastodonToken(owner.id);
+    const form = new FormData();
+    form.append("file", new File([Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPj/HwADAgH/eL9GtQAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0))], "kiwi.png", { type: "image/png" }));
+    const media = await (await worker.fetch(`${MASTODON}/api/v2/media`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: form })).json<{ id: string }>();
+
+    expect((await owner.call("POST", `/servers/${server.id}/emojis`, { shortcode: "x", media_id: media.id })).status).toBe(422);
+    const added = await owner.call<{ shortcode: string; url: string }[]>("POST", `/servers/${server.id}/emojis`, { shortcode: ":kiwi:", media_id: media.id });
+    expect(added.body.map((e) => e.shortcode)).toEqual(["kiwi"]);
+    const friend = await person("emojifriend");
+    await friend.call("POST", "/join", { query: server.handle });
+    expect((await friend.call("POST", `/servers/${server.id}/emojis`, { shortcode: "mine", media_id: media.id })).status).toBe(403);
+
+    const group = await (await worker.fetch(server.url, AP)).json<Record<string, unknown>>();
+    expect(group["harmony:emojis"]).toEqual([expect.objectContaining({ type: "Emoji", name: ":kiwi:", icon: expect.objectContaining({ url: added.body[0]!.url }) })]);
+  });
+
+  it("shows a private channel to admins and the people added, and no one else", async () => {
+    const owner = await person("privchowner");
+    const server = (await owner.call<Server>("POST", "/servers", { name: "Private bits", public: true })).body;
+    const mods = (await owner.call<{ id: string }>("POST", `/servers/${server.id}/channels`, { name: "mods", private: true })).body;
+    const friend = await person("privchfriend");
+    const other = await person("privchother");
+    await friend.call("POST", "/join", { query: server.handle });
+    await other.call("POST", "/join", { query: server.handle });
+
+    await owner.call("POST", `/channels/${mods.id}/messages`, { content: "Secret plans" });
+    const names = async (who: typeof owner) => (await who.call<Server>("GET", `/servers/${server.id}`)).body.channels.map((c) => c.name);
+    expect(await names(friend)).toEqual(["general"]);
+    expect((await friend.call("GET", `/channels/${mods.id}/messages`)).status).toBe(404);
+    expect((await friend.call("POST", `/channels/${mods.id}/messages`, { content: "let me in" })).status).toBe(404);
+
+    expect((await owner.call("POST", `/channels/${mods.id}/members/${friend.id}`)).status).toBe(204);
+    expect(await names(friend)).toEqual(["general", "mods"]);
+    expect((await friend.call<{ messages: Message[] }>("GET", `/channels/${mods.id}/messages`)).body.messages.map((m) => m.text)).toEqual(["Secret plans"]);
+    expect(await names(other)).toEqual(["general"]);
+
+    const group = await (await worker.fetch(server.url, AP)).json<{ "harmony:channels": { name: string; "harmony:private"?: boolean }[] }>();
+    expect(group["harmony:channels"].find((c) => c.name === "mods")?.["harmony:private"]).toBe(true);
+  });
+
+  it("counts a vote from another instance and takes a thread started there", async () => {
+    const owner = await person("fedpollowner");
+    const server = (await owner.call<Server>("POST", "/servers", { name: "Fed polls", public: true })).body;
+    const general = server.channels[0]!;
+    const path = new URL(server.url).pathname + "/inbox";
+    const cam = await remotePerson("harmony.test", "cam");
+    const signer = { key: cam.key, keyId: cam.keyId };
+    await deliver(path, { id: "https://harmony.test/joins/2", type: "Join", actor: cam.apId, object: server.url }, signer);
+
+    const poll = (await owner.call<Full>("POST", `/channels/${general.id}/messages`, { content: "Tea or coffee?", poll: { options: ["Tea", "Coffee"] } })).body;
+    const vote = { id: "https://harmony.test/messages/eeeeeeee-4444", type: "Note", attributedTo: cam.apId, name: "Coffee", inReplyTo: poll.uri, to: [server.url] };
+    expect((await deliver(path, { id: `${vote.id}#create`, type: "Create", actor: cam.apId, object: vote }, signer)).status).toBe(202);
+    const counted = (await owner.call<{ messages: Full[] }>("GET", `/channels/${general.id}/messages`)).body.messages[0]!;
+    expect(counted.poll!.options.map((o) => o.votes)).toEqual([0, 1]);
+
+    const thread = {
+      id: "https://harmony.test/threads/ffffffff-5555",
+      type: "ChatThread",
+      name: "Brewing",
+      attributedTo: cam.apId,
+      context: general.url,
+      inReplyTo: poll.uri,
+      "harmony:serverId": server.url,
+    };
+    expect((await deliver(path, { id: `${thread.id}#create`, type: "Create", actor: cam.apId, object: thread }, signer)).status).toBe(202);
+    const note = {
+      id: "https://harmony.test/messages/ffffffff-6666",
+      type: "Note",
+      attributedTo: cam.apId,
+      content: "<p>Pour-over</p>",
+      context: general.url,
+      "harmony:serverId": server.url,
+      "harmony:threadId": thread.id,
+    };
+    await deliver(path, { id: `${note.id}#create`, type: "Create", actor: cam.apId, object: note }, signer);
+    const top = (await owner.call<{ messages: Full[] }>("GET", `/channels/${general.id}/messages`)).body.messages;
+    expect(top.map((m) => [m.text, m.thread?.name, m.thread?.count])).toEqual([["Tea or coffee?", "Brewing", 1]]);
   });
 });

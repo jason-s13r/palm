@@ -18,6 +18,16 @@ import {
   chatMemberHosts,
   chatMembers,
   chatMentionedIds,
+  chatChannelMemberIds,
+  chatEmojis,
+  chatThreadByApId,
+  chatThreadById,
+  createChatThread,
+  recountChatPoll,
+  replaceChatEmojis,
+  setChatPoll,
+  type ChatPoll,
+  type ChatThread,
   publicChatServers,
   setChatMentions,
   setChatPinned,
@@ -238,6 +248,7 @@ function channelObject(channel: ChatChannel, channels: ChatChannel[]): Json {
     categoryId: category?.uuid ?? null,
     description: channel.topic ?? "",
     channelType: channel.kind,
+    ...(channel.private ? { "harmony:private": true } : {}),
     ...(channel.kind === "category"
       ? {}
       : { "harmony:pins": { type: "OrderedCollection", id: `${channel.apId}/pins`, totalItems: 0 } }),
@@ -281,7 +292,12 @@ export async function groupObject(ctx: RequestContext, server: ChatServer, full:
     "harmony:polls": false,
     "harmony:channels": channels.map((c) => channelObject(c, channels)),
     "harmony:roles": [],
-    "harmony:emojis": [],
+    "harmony:emojis": (await chatEmojis(db, server.id)).map((e) => ({
+      type: "Emoji",
+      id: e.apId ?? `${server.apId}/emojis/${e.shortcode}`,
+      name: `:${e.shortcode}:`,
+      icon: { type: "Image", url: e.url },
+    })),
   };
 }
 
@@ -300,10 +316,15 @@ const attachmentObject = (a: ChatAttachment): Json => ({
 export async function noteObject(db: D1Database, message: ChatMessage, author: Account, server: ChatServer, channel: ChatChannel): Promise<Json> {
   const reply = message.replyTo ? await chatMessageById(db, message.replyTo) : null;
   const mentionedIds = (await chatMentionedIds(db, [message.id])).get(message.id) ?? [];
+  const thread = message.threadId ? await chatThreadById(db, message.threadId) : null;
+  const poll = message.poll;
   const mentioned = [...(await accountsByIds(db, mentionedIds)).values()];
   return {
     id: message.apId,
-    type: "Note",
+    // A poll is a Question, as Mastodon's and Harmony's are.
+    type: poll ? "Question" : "Note",
+    ...(poll ? pollFields(poll) : {}),
+    ...(thread ? { "harmony:threadId": thread.apId } : {}),
     attributedTo: author.apId ?? urls.user(author.domain, author.username),
     content: message.contentHtml,
     "harmony:rawContent": message.source,
@@ -332,6 +353,61 @@ export async function noteObject(db: D1Database, message: ChatMessage, author: A
     ...(message.authorName ? { "harmony:webhook": { name: message.authorName, ...(message.authorAvatar ? { avatar: message.authorAvatar } : {}) } } : {}),
   };
 }
+
+/** A poll's options and counts, as a Question carries them. */
+function pollFields(poll: ChatPoll): Json {
+  const options = poll.options.map((o) => ({ type: "Note", name: o.title, replies: { type: "Collection", totalItems: o.votes } }));
+  const ended = poll.endsAt !== null && poll.endsAt * 1000 < Date.now();
+  return {
+    [poll.multiple ? "anyOf" : "oneOf"]: options,
+    votersCount: poll.voters,
+    ...(poll.endsAt ? { endTime: new Date(poll.endsAt * 1000).toISOString() } : {}),
+    ...(ended ? { closed: new Date(poll.endsAt! * 1000).toISOString() } : {}),
+  };
+}
+
+/** A Question's options and counts, as palm keeps a poll. */
+function readPoll(note: Json): ChatPoll | null {
+  if (typeOf(note) !== "Question") return null;
+  const multiple = Array.isArray(note.anyOf);
+  const raw = (multiple ? note.anyOf : note.oneOf) as unknown;
+  const options = listOf(raw)
+    .filter(isObject)
+    .slice(0, 10)
+    .map((o) => ({ title: (str(o.name) ?? "").slice(0, 100), votes: isObject(o.replies) && typeof o.replies.totalItems === "number" ? o.replies.totalItems : 0 }));
+  if (options.length < 2) return null;
+  const ends = Date.parse(str(note.endTime) ?? str(note.closed) ?? "");
+  return { options, multiple, endsAt: Number.isFinite(ends) ? Math.floor(ends / 1000) : null, voters: typeof note.votersCount === "number" ? note.votersCount : 0 };
+}
+
+/** A thread as Harmony's ChatThread. */
+async function threadObject(db: D1Database, thread: ChatThread, server: ChatServer): Promise<Json | null> {
+  const [channel, parent, creator] = await Promise.all([
+    chatChannelById(db, thread.channelId),
+    thread.parentId ? chatMessageById(db, thread.parentId) : Promise.resolve(null),
+    accountById(db, thread.createdBy),
+  ]);
+  if (!channel || !creator) return null;
+  return {
+    id: thread.apId,
+    type: "ChatThread",
+    name: thread.name,
+    context: channel.apId,
+    ...(parent ? { inReplyTo: parent.apId } : {}),
+    attributedTo: creator.apId ?? urls.user(creator.domain, creator.username),
+    published: new Date(thread.createdAt * 1000).toISOString(),
+    archived: thread.archived,
+    locked: false,
+    "harmony:serverId": server.apId,
+    "harmony:channelId": channel.apId,
+    "harmony:channelName": channel.name,
+    to: [`${server.apId}/members`],
+  };
+}
+
+/** Whether a Note answers a poll: a vote, which names an option and says nothing else. */
+const isVote = (note: Json) => typeOf(note) === "Note" && !!str(note.name) && !!idOf(note.inReplyTo) && !str(note.content);
+const isMessageObject = (o: Json) => typeOf(o) === "Note" || typeOf(o) === "Question";
 
 // --- serving --------------------------------------------------------------------
 
@@ -533,7 +609,17 @@ async function readNote(
   db: D1Database,
   note: Json,
   localHosts: string[] = [],
-): Promise<{ source: string; html: string; attachments: ChatAttachment[]; replyTo: number | null; mentions: number[]; authorName: string | null; authorAvatar: string | null }> {
+): Promise<{
+  source: string;
+  html: string;
+  attachments: ChatAttachment[];
+  replyTo: number | null;
+  mentions: number[];
+  authorName: string | null;
+  authorAvatar: string | null;
+  threadId: number | null;
+  poll: ChatPoll | null;
+}> {
   const raw = str(h(note, "rawContent"));
   const content = str(note.content) ?? "";
   const html = content ? sanitizeHtml(content) : textToHtml(raw ?? "");
@@ -569,7 +655,9 @@ async function readNote(
   const hook = h(note, "webhook");
   const authorName = isObject(hook) && typeof hook.name === "string" ? hook.name.slice(0, 80) : null;
   const avatar = isObject(hook) && typeof hook.avatar === "string" && /^https:\/\//.test(hook.avatar) ? hook.avatar : null;
-  return { source, html, attachments, replyTo: reply?.id ?? null, mentions, authorName, authorAvatar: authorName ? avatar : null };
+  const threadApId = str(h(note, "threadId"));
+  const thread = threadApId ? await chatThreadByApId(db, threadApId) : null;
+  return { source, html, attachments, replyTo: reply?.id ?? null, mentions, authorName, authorAvatar: authorName ? avatar : null, threadId: thread?.id ?? null, poll: readPoll(note) };
 }
 
 const reactionEmoji = (activity: Json): string => {
@@ -640,14 +728,42 @@ async function asHost(ctx: RequestContext, server: ChatServer, activity: Json, s
     if (member?.state !== "active") return;
   }
 
+  if ((type === "Create" || type === "Update") && isObject(activity.object) && typeOf(activity.object) === "ChatThread") {
+    const object = activity.object;
+    if (type !== "Create" || idOf(object.attributedTo) !== actor || hostOf(idOf(object)) !== signerHost) return;
+    const stored = await threadFrom(db, server, object, person!.id);
+    if (!stored) return;
+    await emitChatEvent(db, { serverId: server.id, type: "thread", channelId: stored.channelId, ...(stored.parentId ? { messageId: stored.parentId } : {}) });
+    await relay(ctx, server, activity, signerHost, stored.channelId);
+    return;
+  }
+
+  // A vote in a poll here: counted, and the new counts go to every member instance.
+  if (type === "Create" && isObject(activity.object) && isVote(activity.object)) {
+    const vote = activity.object;
+    const poll = await chatMessageByApId(db, idOf(vote.inReplyTo)!);
+    if (!poll?.poll || poll.serverId !== server.id || (poll.poll.endsAt !== null && poll.poll.endsAt * 1000 < Date.now())) return;
+    const choice = poll.poll.options.findIndex((o) => o.title === str(vote.name));
+    if (choice < 0) return;
+    if (!poll.poll.multiple) await db.prepare("DELETE FROM chat_poll_votes WHERE message_id = ? AND account_id = ?").bind(poll.id, person!.id).run();
+    await db.prepare("INSERT OR IGNORE INTO chat_poll_votes (message_id, account_id, choice, ap_id) VALUES (?, ?, ?, ?)").bind(poll.id, person!.id, choice, idOf(vote)).run();
+    await recountChatPoll(db, poll.id);
+    await emitChatEvent(db, { serverId: server.id, type: "message_updated", channelId: poll.channelId, messageId: poll.id });
+    await sendPollCounts(ctx, server, poll.id);
+    return;
+  }
+
   if (type === "Create" || type === "Update") {
     const note = isObject(activity.object) ? activity.object : null;
-    if (!note || typeOf(note) !== "Note" || idOf(note.attributedTo) !== actor || hostOf(idOf(note)) !== signerHost) return;
+    if (!note || !isMessageObject(note) || idOf(note.attributedTo) !== actor || hostOf(idOf(note)) !== signerHost) return;
     const channel = await channelFor(db, server, note);
     if (!channel) return;
+    if (channel.private && !(await mayWriteIn(db, server, channel, person!.id))) return;
     const read = await readNote(db, note, ctx.config.domains.map((d) => d.domain.toLowerCase()));
     if (type === "Create") {
       const stored = await createChatMessage(db, {
+        threadId: read.threadId,
+        poll: read.poll ? { ...read.poll, options: read.poll.options.map((o) => ({ title: o.title, votes: 0 })), voters: 0 } : null,
         apId: idOf(note)!,
         serverId: server.id,
         channelId: channel.id,
@@ -667,9 +783,10 @@ async function asHost(ctx: RequestContext, server: ChatServer, activity: Json, s
       const existing = await chatMessageByApId(db, idOf(note)!);
       if (!existing || existing.accountId !== person!.id || existing.serverId !== server.id) return;
       await editChatMessage(db, existing.id, read.source, read.html, read.attachments);
+      await setChatMentions(db, existing.id, read.mentions);
       await emitChatEvent(db, { serverId: server.id, type: "message_updated", channelId: existing.channelId, messageId: existing.id });
     }
-    await relay(ctx, server, activity, signerHost);
+    await relay(ctx, server, activity, signerHost, channel.id);
     return;
   }
 
@@ -681,7 +798,7 @@ async function asHost(ctx: RequestContext, server: ChatServer, activity: Json, s
     if (!author?.apId || hostOf(author.apId) !== signerHost) return;
     await deleteChatMessage(db, existing.id);
     await emitChatEvent(db, { serverId: server.id, type: "message_deleted", channelId: existing.channelId, messageId: existing.id });
-    await relay(ctx, server, activity, signerHost);
+    await relay(ctx, server, activity, signerHost, existing.channelId);
     return;
   }
 
@@ -691,7 +808,7 @@ async function asHost(ctx: RequestContext, server: ChatServer, activity: Json, s
     if (!message || message.serverId !== server.id || message.deleted) return;
     if (!(await addChatReaction(db, message.id, person!.id, reactionEmoji(activity), idOf(activity)))) return;
     await emitChatEvent(db, { serverId: server.id, type: "reaction", channelId: message.channelId, messageId: message.id });
-    await relay(ctx, server, activity, signerHost);
+    await relay(ctx, server, activity, signerHost, message.channelId);
     return;
   }
 
@@ -704,8 +821,50 @@ async function asHost(ctx: RequestContext, server: ChatServer, activity: Json, s
     if (!message || message.serverId !== server.id) return;
     await removeChatReaction(db, reaction.messageId, reaction.accountId, reaction.emoji);
     await emitChatEvent(db, { serverId: server.id, type: "reaction", channelId: message.channelId, messageId: message.id });
-    await relay(ctx, server, activity, signerHost);
+    await relay(ctx, server, activity, signerHost, message.channelId);
   }
+}
+
+/** A ChatThread received, kept: its channel must be this group's, its parent message (if any) in it. */
+async function threadFrom(db: D1Database, server: ChatServer, object: Json, createdBy: number): Promise<ChatThread | null> {
+  const id = idOf(object);
+  if (!id) return null;
+  const known = await chatThreadByApId(db, id);
+  if (known) return known;
+  const channel = await channelFor(db, server, object);
+  if (!channel) return null;
+  const parent = idOf(object.inReplyTo) ? await chatMessageByApId(db, idOf(object.inReplyTo)!) : null;
+  if (parent && parent.channelId !== channel.id) return null;
+  return createChatThread(db, {
+    serverId: server.id,
+    channelId: channel.id,
+    parentId: parent?.id ?? null,
+    name: (str(object.name) ?? "Thread").slice(0, 100),
+    createdBy,
+    apId: id,
+    domain: server.domain,
+    createdAt: publishedOf(object),
+  });
+}
+
+/** Whether someone may write in a private channel of a group here: its admins, and the people added. */
+async function mayWriteIn(db: D1Database, server: ChatServer, channel: ChatChannel, accountId: number): Promise<boolean> {
+  if (!channel.private || !server.local) return true;
+  const member = await chatMember(db, server.id, accountId);
+  if (member?.role === "owner" || member?.role === "admin") return true;
+  return (await chatChannelMemberIds(db, channel.id)).includes(accountId);
+}
+
+/** A poll here's new counts: an Update of its Question to the member instances. */
+async function sendPollCounts(ctx: RequestContext, server: ChatServer, messageId: number): Promise<void> {
+  const db = ctx.bindings.DB;
+  const message = await chatMessageById(db, messageId);
+  if (!message || !server.local) return;
+  const [channel, author] = await Promise.all([chatChannelById(db, message.channelId), accountById(db, message.accountId)]);
+  if (!channel || !author) return;
+  const actor = author.apId ?? urls.user(author.domain, author.username);
+  const update = { id: `${message.apId}#votes/${Date.now()}`, type: "Update", actor, object: await noteObject(db, message, author, server, channel), to: [`${server.apId}/members`] };
+  await relay(ctx, server, update, null, channel.id);
 }
 
 const publishedOf = (note: Json) => {
@@ -724,9 +883,17 @@ async function channelFor(db: D1Database, server: ChatServer, note: Json): Promi
 }
 
 /** Passes a member's activity on to the other member instances, as an Announce from the Group. */
-async function relay(ctx: RequestContext, server: ChatServer, inner: Json, exceptHost: string | null): Promise<void> {
+async function relay(ctx: RequestContext, server: ChatServer, inner: Json, exceptHost: string | null, channelId?: number): Promise<void> {
   const db = ctx.bindings.DB;
-  const hosts = (await chatMemberHosts(db, server.id)).filter((host) => host !== exceptHost);
+  let hosts = (await chatMemberHosts(db, server.id)).filter((host) => host !== exceptHost);
+  // A private channel goes only to instances whose members here may all see it, as Harmony does.
+  const channel = channelId !== undefined ? await chatChannelById(db, channelId) : null;
+  if (channel?.private) {
+    const allowed = new Set(await chatChannelMemberIds(db, channel.id));
+    const members = await chatMembers(db, server.id, 1000);
+    for (const m of members) if (m.role !== "member") allowed.add(m.accountId);
+    hosts = hosts.filter((host) => members.filter((m) => m.apId && hostOf(m.apId) === host).every((m) => allowed.has(m.accountId)));
+  }
   if (!hosts.length) return;
   const signer = await groupSigner(db, server);
   if (!signer) return;
@@ -821,9 +988,19 @@ async function relayed(ctx: RequestContext, server: ChatServer, inner: Json): Pr
   const actor = idOf(inner.actor);
   if (!actor) return;
 
+  if (type === "Create" && isObject(inner.object) && typeOf(inner.object) === "ChatThread") {
+    const object = inner.object;
+    if (idOf(object.attributedTo) !== actor) return;
+    const creator = await personFor(ctx, actor);
+    if (!creator) return;
+    const stored = await threadFrom(db, server, object, creator.id);
+    if (stored) await emitChatEvent(db, { serverId: server.id, type: "thread", channelId: stored.channelId, ...(stored.parentId ? { messageId: stored.parentId } : {}) });
+    return;
+  }
+
   if (type === "Create" || type === "Update") {
     const note = isObject(inner.object) ? inner.object : null;
-    if (!note || typeOf(note) !== "Note" || idOf(note.attributedTo) !== actor || hostOf(idOf(note)) !== hostOf(actor)) return;
+    if (!note || !isMessageObject(note) || idOf(note.attributedTo) !== actor || hostOf(idOf(note)) !== hostOf(actor)) return;
     const serverId = str(h(note, "serverId"));
     if (serverId && serverId !== server.apId) return;
     let channel = await channelFor(db, server, note);
@@ -840,6 +1017,8 @@ async function relayed(ctx: RequestContext, server: ChatServer, inner: Json): Pr
       const read = await readNote(db, note, ctx.config.domains.map((d) => d.domain.toLowerCase()));
       await editChatMessage(db, existing.id, read.source, read.html, read.attachments);
       await setChatMentions(db, existing.id, read.mentions);
+      // A poll's counts, as its host has them.
+      if (read.poll && existing.poll) await setChatPoll(db, existing.id, read.poll);
       await emitChatEvent(db, { serverId: server.id, type: "message_updated", channelId: existing.channelId, messageId: existing.id });
       return;
     }
@@ -849,6 +1028,8 @@ async function relayed(ctx: RequestContext, server: ChatServer, inner: Json): Pr
     if (!author || author.banned) return;
     const read = await readNote(db, note, ctx.config.domains.map((d) => d.domain.toLowerCase()));
     const stored = await createChatMessage(db, {
+      threadId: read.threadId,
+      poll: read.poll,
       apId: idOf(note)!,
       serverId: server.id,
       channelId: channel.id,
@@ -947,12 +1128,23 @@ export function parseGroup(doc: Json): import("@palm/db").RemoteServer | null {
       topic: str(c.description) ?? str(c.summary),
       category: categoryApId,
       position: typeof c.position === "number" ? c.position : typeof c.order === "number" ? c.order : i,
+      private: h(c, "private") === true || c.isPrivate === true,
     });
   });
   const icon = isObject(doc.icon) ? (idOf(doc.icon.url) ?? str(doc.icon.url)) : str(doc.icon);
   const members = idOf(doc.members);
   const count = h(doc, "memberCount");
+  const emojis = listOf(h(doc, "emojis"))
+    .filter(isObject)
+    .map((e) => {
+      const shortcode = (str(e.name) ?? str(e.shortcode) ?? "").replace(/^:|:$/g, "");
+      const url = isObject(e.icon) ? str(e.icon.url) : str(e.url);
+      return { shortcode, url: url ?? "", apId: idOf(e) };
+    })
+    .filter((e) => /^[A-Za-z0-9_]{2,32}$/.test(e.shortcode) && /^https:\/\//.test(e.url))
+    .slice(0, 200);
   return {
+    emojis,
     apId,
     uuid,
     domain: host,
@@ -1054,7 +1246,7 @@ export async function resolveChatServer(ctx: RequestContext, query: string, asAc
 
 // --- sending --------------------------------------------------------------------
 
-const chatTasks = new Set<FederationTask["kind"]>(["chat_message", "chat_pinned", "chat_reaction", "chat_join", "chat_leave", "chat_server_updated", "chat_member_removed", "chat_server_deleted"]);
+const chatTasks = new Set<FederationTask["kind"]>(["chat_message", "chat_thread", "chat_poll_voted", "chat_pinned", "chat_reaction", "chat_join", "chat_leave", "chat_server_updated", "chat_member_removed", "chat_server_deleted"]);
 export const isChatTask = (task: FederationTask): task is Extract<FederationTask, { kind: `chat_${string}` }> => chatTasks.has(task.kind);
 
 export async function runChatTask(ctx: RequestContext, task: Extract<FederationTask, { kind: `chat_${string}` }>): Promise<void> {
@@ -1077,7 +1269,7 @@ async function runChatTaskOnce(ctx: RequestContext, task: Extract<FederationTask
         // An admin here removing someone else's message: the Group says so.
         if (task.action !== "delete" || !server.local) return;
         const del = { id: `${server.apId}#deletes/${crypto.randomUUID()}`, type: "Delete", actor: server.apId, object: { id: message.apId, type: "Tombstone", formerType: "Note" }, to: [`${server.apId}/members`] };
-        return relay(ctx, server, del, null);
+        return relay(ctx, server, del, null, channel.id);
       }
       const actor = urls.user(author.domain, author.username);
       const activity: Json =
@@ -1096,7 +1288,40 @@ async function runChatTaskOnce(ctx: RequestContext, task: Extract<FederationTask
               object: await noteObject(db, message, author, server, channel),
               to: [`${server.apId}/members`],
             };
-      return sendFromMember(ctx, server, author, activity);
+      return sendFromMember(ctx, server, author, activity, channel.id);
+    }
+    case "chat_thread": {
+      const thread = await chatThreadById(db, task.threadId);
+      const server = thread ? await chatServerById(db, thread.serverId) : null;
+      const creator = thread ? await accountById(db, thread.createdBy) : null;
+      if (!thread || !server || !creator || creator.apId) return;
+      const object = await threadObject(db, thread, server);
+      if (!object) return;
+      const activity = { id: `${thread.apId}#create`, type: "Create", actor: object.attributedTo, object, to: object.to };
+      return sendFromMember(ctx, server, creator, activity, thread.channelId);
+    }
+    case "chat_poll_voted": {
+      const message = await chatMessageById(db, task.messageId);
+      const server = message ? await chatServerById(db, message.serverId) : null;
+      const voter = await accountById(db, task.accountId);
+      if (!message?.poll || !server || !voter || voter.apId) return;
+      // A poll here: everyone gets the new counts. One elsewhere: each choice goes to its group, as a vote.
+      if (server.local) return sendPollCounts(ctx, server, message.id);
+      if (!server.inbox) return;
+      const signer = await personSigner(db, voter);
+      if (!signer) return;
+      const { results } = await db
+        .prepare("SELECT choice, ap_id FROM chat_poll_votes WHERE message_id = ? AND account_id = ?")
+        .bind(message.id, voter.id)
+        .all<{ choice: number; ap_id: string | null }>();
+      const actor = urls.user(voter.domain, voter.username);
+      for (const v of results) {
+        const title = message.poll.options[v.choice]?.title;
+        if (!title || !v.ap_id) continue;
+        const note = { id: v.ap_id, type: "Note", attributedTo: actor, name: title, inReplyTo: message.apId, to: [server.apId] };
+        await deliver(server.inbox, { id: `${v.ap_id}#create`, type: "Create", actor, object: note, to: [server.apId] }, signer);
+      }
+      return;
     }
     case "chat_pinned": {
       const message = await chatMessageById(db, task.messageId);
@@ -1124,7 +1349,7 @@ async function runChatTaskOnce(ctx: RequestContext, task: Extract<FederationTask
       const actor = urls.user(author.domain, author.username);
       const like = { id: task.apId, type: "Like", actor, object: message.apId, content: task.emoji, _misskey_reaction: task.emoji, to: [`${server.apId}/members`] };
       const activity = task.undo ? { id: `${task.apId}#undo`, type: "Undo", actor, object: like, to: like.to } : like;
-      return sendFromMember(ctx, server, author, activity);
+      return sendFromMember(ctx, server, author, activity, message.channelId);
     }
     case "chat_join":
     case "chat_leave": {
@@ -1196,8 +1421,8 @@ async function runChatTaskOnce(ctx: RequestContext, task: Extract<FederationTask
  * Sends a member's activity: to the Group when the server is elsewhere, or,
  * for a server hosted here, relayed straight to the member instances.
  */
-async function sendFromMember(ctx: RequestContext, server: ChatServer, author: Account, activity: Json): Promise<void> {
-  if (server.local) return relay(ctx, server, activity, null);
+async function sendFromMember(ctx: RequestContext, server: ChatServer, author: Account, activity: Json, channelId?: number): Promise<void> {
+  if (server.local) return relay(ctx, server, activity, null, channelId);
   if (!server.inbox) return;
   const signer = await personSigner(ctx.bindings.DB, author);
   if (signer) await deliver(server.inbox, activity, signer);

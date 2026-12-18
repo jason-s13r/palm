@@ -209,7 +209,7 @@
       {:else if r.name === "community"}
         <Community name={r.name_} />
       {:else if r.name === "chat"}
-        <Chat server={r.server} channel={r.channel} dm={r.dm} />
+        <Chat server={r.server} channel={r.channel} dm={r.dm} group={r.group} />
       {:else if r.name === "chatInvite"}
         <ChatInvite code={r.code} />
       {:else if r.name === "chatServerUuid"}
