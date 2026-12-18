@@ -95,7 +95,8 @@ export function match(path: string, search = ""): Route {
   if (m) return { name: "chatInvite", code: m[1]! };
   m = /^\/chat\/dm\/(\d+)$/.exec(p);
   if (m) return { name: "chat", dm: m[1]! };
-  m = /^\/chat\/(\d+)(?:\/(\d+))?$/.exec(p);
+  // /chat/{server}/{channel}, with the server's and channel's names after them to read (ignored).
+  m = /^\/chat\/(\d+)(?:\/(\d+))?(?:\/[^/]*){0,2}$/.exec(p);
   if (m) return m[2] ? { name: "chat", server: m[1]!, channel: m[2] } : { name: "chat", server: m[1]! };
   // A chat server's address (its Group's ID) opens it in Chat.
   m = /^\/servers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(p);

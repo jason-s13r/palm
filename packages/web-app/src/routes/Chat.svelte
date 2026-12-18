@@ -7,7 +7,7 @@
   import Icon from "../components/Icon.svelte";
   import { ago, type MAccount } from "../lib/api.ts";
   import { auth } from "../lib/auth.svelte.ts";
-  import { chat, chatApi, type ChatServer, type ChatServerFull } from "../lib/chat.svelte.ts";
+  import { chat, chatApi, chatHref, type ChatServer, type ChatServerFull } from "../lib/chat.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
 
   let { server: serverId, channel: channelId, dm }: { server?: string | undefined; channel?: string | undefined; dm?: string | undefined } = $props();
@@ -41,7 +41,14 @@
   $effect(() => {
     if (!current || channelId || !texts.length) return;
     const pick = texts.find((c) => (c.unread ?? 0) > 0) ?? texts[0]!;
-    untrack(() => router.go(`/chat/${current.id}/${pick.id}`, true));
+    untrack(() => router.go(chatHref(current, pick), true));
+  });
+
+  // The address carries the server's and channel's names, kept up to date as they're renamed.
+  $effect(() => {
+    if (!current || !channel) return;
+    const href = chatHref(current, channel);
+    if (decodeURIComponent(router.path) !== decodeURIComponent(href)) untrack(() => router.go(href + router.search, true));
   });
 
   // A server the person isn't in yet (opened by link): read it to show the join button.
@@ -84,7 +91,7 @@
       const last = lastIn(s);
       return {
         key: `s${s.id}`,
-        href: `/chat/${s.id}`,
+        href: chatHref(s),
         name: s.name,
         avatar: s.icon,
         preview: s.state === "pending" ? `Waiting for ${s.domain}…` : last ? `${last.mine ? "You" : (last.account?.display_name ?? "")}: ${last.deleted ? "deleted a message" : last.text || "📎 Attachment"}` : `${s.handle}`,
@@ -127,7 +134,7 @@
       await chat.refresh();
       dialog = "";
       newName = "";
-      router.go(`/chat/${made.id}`);
+      router.go(chatHref(made));
     } catch (err) {
       error = (err as Error).message;
     } finally {
@@ -145,7 +152,7 @@
       dialog = "";
       joinQuery = "";
       visiting = null;
-      router.go(`/chat/${joined.id}`);
+      router.go(chatHref(joined));
     } catch (err) {
       error = (err as Error).message;
     } finally {
@@ -231,7 +238,7 @@
               {#if c.kind === "category"}
                 <h3>{c.name}</h3>
               {:else if c.kind === "text"}
-                <a href="/chat/{current.id}/{c.id}" data-replace aria-current={c.id === channelId ? "page" : undefined} onclick={() => (channelsOpen = false)}>
+                <a href={chatHref(current, c)} data-replace aria-current={c.id === channelId ? "page" : undefined} onclick={() => (channelsOpen = false)}>
                   <Icon name="hash" size={16} /><span>{c.name}</span>{#if c.unread}<span class="count">{c.unread}</span>{/if}
                 </a>
               {:else}

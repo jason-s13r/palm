@@ -26,7 +26,7 @@ const APP_CSP = [
 ].join("; ");
 
 /** Pages that only the app has. */
-const APP_ONLY = /^\/(home|local|forums|communities|videos|explore|me|compose|notifications|saved|search|about|login(\/callback)?|settings(\/[a-z-]+)*|auth\/edit|filters|@[^/]+\/(followers|following|vouches|vouched-by)|tags\/[^/]+|resolve|servers\/[a-z0-9.-]+(\/about)?|creator|peertube-servers|lists|blocks|votes|admin|chat(\/[A-Za-z0-9_-]+){0,3})\/?$/i;
+const APP_ONLY = /^\/(home|local|forums|communities|videos|explore|me|compose|notifications|saved|search|about|login(\/callback)?|settings(\/[a-z-]+)*|auth\/edit|filters|@[^/]+\/(followers|following|vouches|vouched-by)|tags\/[^/]+|resolve|servers\/[a-z0-9.-]+(\/about)?|creator|peertube-servers|lists|blocks|votes|admin|chat(\/[^/]+){0,4})\/?$/i;
 /** Pages with a plain version too: the index, profiles, posts and communities. */
 const PUBLIC_PAGE = /^\/($|@[^/]+(\/\d+)?$|post\/\d+$|comment\/\d+$|c\/[^/]+$)/;
 

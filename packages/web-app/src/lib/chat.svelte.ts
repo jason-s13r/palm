@@ -285,3 +285,23 @@ class Chat {
 }
 
 export const chat = new Chat();
+
+/** A name as a readable path part: lowercase words joined by hyphens. */
+const pathName = (name: string) =>
+  name
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+
+/**
+ * A chat page's address: /chat/{server}/{channel}/{server-name}/{channel-name}.
+ * The IDs find it; the names are only there to read, and the app ignores them.
+ */
+export function chatHref(server: Pick<ChatServer, "id" | "name">, channel?: Pick<ChatChannel, "id" | "name"> | null): string {
+  const serverName = pathName(server.name) || "server";
+  if (!channel) return `/chat/${server.id}/${encodeURIComponent(serverName)}`;
+  return `/chat/${server.id}/${channel.id}/${encodeURIComponent(serverName)}/${encodeURIComponent(pathName(channel.name) || "channel")}`;
+}

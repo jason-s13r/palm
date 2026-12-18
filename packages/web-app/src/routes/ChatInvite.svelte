@@ -1,7 +1,7 @@
 <script lang="ts">
   import Avatar from "../components/Avatar.svelte";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
-  import { chat, chatApi, type ChatServer } from "../lib/chat.svelte.ts";
+  import { chat, chatApi, chatHref, type ChatServer } from "../lib/chat.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
 
   /** An invite link (`code`), or a server's own address (`uuid`). */
@@ -17,7 +17,7 @@
     work
       .then((s) => {
         // Already in it (or a public server): open it straight away.
-        if (s.state === "active" || (uuid && s.public)) router.go(`/chat/${s.id}`, true);
+        if (s.state === "active" || (uuid && s.public)) router.go(chatHref(s), true);
         else server = s;
       })
       .catch((e: Error) => (error = e.message));
@@ -29,7 +29,7 @@
     try {
       const joined = await chatApi.join(code ? location.href : `${location.origin}/servers/${uuid}`);
       await chat.refresh();
-      router.go(`/chat/${joined.id}`, true);
+      router.go(chatHref(joined), true);
     } catch (e) {
       error = (e as Error).message;
     } finally {
