@@ -168,15 +168,20 @@
           community = (await lemmy.follow(view!.community.id, community!.subscribed !== "Subscribed")).community_view;
         }}>{community.subscribed === "Subscribed" ? "Subscribed" : community.subscribed === "Pending" ? "Pending" : "Subscribe"}</button>
       {/if}
-      <span class="grow"></span>
-      <div class="seg rate">
-        <button aria-pressed={rating === "like"} onclick={() => rate("like")}>Like {count(video.likes + (rating === "like" && video.userRating !== "like" ? 1 : 0))}</button>
-        <button aria-pressed={rating === "dislike"} onclick={() => rate("dislike")}>Dislike</button>
-      </div>
-      <button class="btn" onclick={share}>Share</button>
     </div>
+    <footer class="actions video-actions">
+      <span class="votes">
+        <button class:on={rating === "like"} aria-pressed={rating === "like"} aria-label="Like" onclick={() => rate("like")}><Icon name="up" size={16} /></button>
+        <span class:on={rating === "like"} class:down={rating === "dislike"}>{count(video.likes + (rating === "like" && video.userRating !== "like" ? 1 : 0))}</span>
+        <button class:down={rating === "dislike"} aria-pressed={rating === "dislike"} aria-label="Dislike" onclick={() => rate("dislike")}><Icon name="down" size={16} /></button>
+      </span>
+      <span aria-label="{video.views} views"><Icon name="eye" size={16} />{count(video.views)}</span>
+      {#if view}<a href="#new-comment" aria-label="Comments, {view.counts.comments}"><Icon name="comments" size={16} />{count(view.counts.comments)}</a>{/if}
+      {#if view}<button class:on={view.saved} aria-pressed={view.saved} aria-label={view.saved ? "Saved" : "Save"} onclick={savePost}><Icon name="bookmark" size={16} /></button>{/if}
+      <button aria-label="Share" onclick={share}><Icon name="share" size={16} /></button>
+    </footer>
     <div class="desc card">
-      <div class="meta">{count(video.views)} views · {ago(video.publishedAt)} · on PeerTube{#if video.streamingPlaylists?.[0]} · {video.streamingPlaylists[0].files.map((f) => f.resolution.label).join(", ")}{/if}</div>
+      <div class="meta">{ago(video.publishedAt)} · on PeerTube{#if video.streamingPlaylists?.[0]} · {video.streamingPlaylists[0].files.map((f) => f.resolution.label).join(", ")}{/if}</div>
       {#if video.description}<div class="content">{@html markdown(video.description)}</div>{/if}
     </div>
     {#if upNext.length}
@@ -203,12 +208,16 @@
       </button>
     {/if}
     {#if view.post.body}<div class="content body">{@html markdown(view.post.body)}</div>{/if}
-    <div class="actions votes">
-      <button class:on={view.my_vote === 1} aria-pressed={view.my_vote === 1} onclick={() => votePost(1)}>▲ {count(view.counts.score)}</button>
-      <button class:down={view.my_vote === -1} aria-pressed={view.my_vote === -1} onclick={() => votePost(-1)}>▼</button>
-      <button class:on={view.saved} onclick={savePost}>{view.saved ? "saved" : "save"}</button>
-      <button onclick={share}>share</button>
-    </div>
+    <footer class="actions">
+      <span class="votes">
+        <button class:on={view.my_vote === 1} aria-pressed={view.my_vote === 1} aria-label="Upvote" onclick={() => votePost(1)}><Icon name="up" size={16} /></button>
+        <span class:on={view.my_vote === 1} class:down={view.my_vote === -1}>{count(view.counts.score)}</span>
+        <button class:down={view.my_vote === -1} aria-pressed={view.my_vote === -1} aria-label="Downvote" onclick={() => votePost(-1)}><Icon name="down" size={16} /></button>
+      </span>
+      <a href="#new-comment" aria-label="Comments, {view.counts.comments}"><Icon name="comments" size={16} />{count(view.counts.comments)}</a>
+      <button class:on={view.saved} aria-pressed={view.saved} aria-label={view.saved ? "Saved" : "Save"} onclick={savePost}><Icon name="bookmark" size={16} /></button>
+      <button aria-label="Share" onclick={share}><Icon name="share" size={16} /></button>
+    </footer>
   </article>
 {/if}
 
@@ -243,7 +252,8 @@
   .channel { display: flex; align-items: center; gap: 10px; color: var(--ink); }
   .channel > span { display: flex; flex-direction: column; line-height: 1.3; }
   .grow { flex: 1; }
-  .rate { min-width: 130px; }
+  .video-actions { margin: 4px 0 2px; }
+  .video-actions > span:not(.votes) { display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; min-height: 34px; }
   .desc { padding: var(--pad); background: var(--sunk); }
   .desc .content { margin-top: 6px; font-size: 14px; }
   .watch h2 { font-size: 16px; margin: 18px 0 8px; }

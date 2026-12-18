@@ -86,8 +86,8 @@
       {/if}
       <div class="actions">
         <button class:on={fav.on} aria-pressed={fav.on} aria-label="Favourite" onclick={() => favourite(s)}><Icon name="heart" size={14} />{count(fav.n)}</button>
-        <button onclick={() => (auth.current ? (replyingTo = replyingTo === s.id ? null : s.id) : beginSignIn())}><Icon name="reply" size={14} />reply</button>
-        <a href={statusHref(s)}>link</a>
+        <button onclick={() => (auth.current ? (replyingTo = replyingTo === s.id ? null : s.id) : beginSignIn())}><Icon name="reply" size={15} /></button>
+        <a href={statusHref(s)} aria-label="Link to this reply"><Icon name="link" size={15} /></a>
       </div>
       {#if replyingTo === s.id}
         <form class="form" onsubmit={(e) => (e.preventDefault(), send(s))}>

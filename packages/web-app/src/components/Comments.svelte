@@ -26,6 +26,7 @@
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { markdown } from "../lib/sanitize.ts";
   import Avatar from "./Avatar.svelte";
+  import Icon from "./Icon.svelte";
   import Comments from "./Comments.svelte";
 
   let { nodes, postId, opId, highlight, onreply }: { nodes: Node[]; postId: number; opId: number; highlight?: number | undefined; onreply: (view: LCommentView) => void } = $props();
@@ -74,7 +75,7 @@
       <Avatar src={v.creator.avatar} name={v.creator.name} size={20} />
       <a class="who" href="/@{acctOf(v.creator)}">{acctOf(v.creator)}</a>
       {#if v.creator.id === opId}<span class="op">op</span>{/if}
-      <span>· {count(sc.score)} pts · {ago(v.comment.published)}</span>
+      <span>· {ago(v.comment.published)}</span>
       {#if collapsed[v.comment.id] && node.children.length}<span>· {node.children.length} replies hidden</span>{/if}
     </div>
     {#if !collapsed[v.comment.id]}
@@ -82,10 +83,13 @@
         {#if v.comment.deleted}<p class="muted">[deleted]</p>{:else if v.comment.removed}<p class="muted">[removed]</p>{:else}{@html markdown(v.comment.content)}{/if}
       </div>
       <div class="actions">
-        <button class:on={sc.my === 1} aria-pressed={sc.my === 1} onclick={() => vote(v, 1)}>▲</button>
-        <button class:down={sc.my === -1} aria-pressed={sc.my === -1} onclick={() => vote(v, -1)}>▼</button>
-        <button onclick={() => (auth.current ? (replyingTo = replyingTo === v.comment.id ? null : v.comment.id) : beginSignIn())}>reply</button>
-        <a href="/comment/{v.comment.id}">link</a>
+        <span class="votes">
+          <button class:on={sc.my === 1} aria-pressed={sc.my === 1} aria-label="Upvote" onclick={() => vote(v, 1)}><Icon name="up" size={15} /></button>
+          <span class:on={sc.my === 1} class:down={sc.my === -1} aria-label="{sc.score} points">{count(sc.score)}</span>
+          <button class:down={sc.my === -1} aria-pressed={sc.my === -1} aria-label="Downvote" onclick={() => vote(v, -1)}><Icon name="down" size={15} /></button>
+        </span>
+        <button aria-label="Reply" aria-expanded={replyingTo === v.comment.id} onclick={() => (auth.current ? (replyingTo = replyingTo === v.comment.id ? null : v.comment.id) : beginSignIn())}><Icon name="reply" size={15} /></button>
+        <a href="/comment/{v.comment.id}" aria-label="Link to this comment"><Icon name="link" size={15} /></a>
       </div>
       {#if replyingTo === v.comment.id}
         <form class="reply" onsubmit={(e) => (e.preventDefault(), send(v))}>

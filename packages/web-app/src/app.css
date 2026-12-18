@@ -139,6 +139,10 @@ input, textarea, select { font: inherit; color: var(--ink); background: var(--su
   min-height: 34px; padding: 0 8px; display: inline-flex; align-items: center; gap: 5px; color: var(--muted);
 }
 .actions .on { color: var(--accent); font-weight: 600; }
+/* Up, score, down: one group, as on the cards. */
+.actions .votes { display: inline-flex; align-items: center; }
+.actions .votes button { padding: 0 6px; }
+.actions .down { color: var(--danger); font-weight: 600; }
 
 .content { overflow-wrap: anywhere; }
 .content p { margin: 0 0 0.6em; }
