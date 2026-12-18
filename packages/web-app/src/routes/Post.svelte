@@ -6,6 +6,7 @@
   import HumanBadge from "../components/HumanBadge.svelte";
   import Comments, { tree } from "../components/Comments.svelte";
   import Icon from "../components/Icon.svelte";
+  import ItemMenu from "../components/ItemMenu.svelte";
   import VideoCard from "../components/VideoCard.svelte";
   import { acctOf, ago, count, isImageLink, lemmy, peertube, type LCommentView, type LCommunityView, type LPostView, type PTVideo } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
@@ -301,6 +302,11 @@
       <button class:on={view.saved} aria-pressed={view.saved} aria-label={view.saved ? "Saved" : "Save"} onclick={savePost}><Icon name="bookmark" size={16} /></button>
       <a href={crossPostHref} aria-label="Cross-post to another community" title="Cross-post"><Icon name="boost" size={16} /></a>
       <button aria-label="Share" onclick={share}><Icon name="share" size={16} /></button>
+      {#if auth.current}<ItemMenu target={{ kind: "post", view }} onchange={(t) => {
+        if (t.kind !== "post") return;
+        if (t.view.post.deleted) return history.length > 1 ? history.back() : router.go("/", true);
+        view = t.view;
+      }} />{/if}
     </footer>
   </article>
 {/if}

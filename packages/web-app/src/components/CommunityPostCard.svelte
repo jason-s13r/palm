@@ -11,6 +11,7 @@
   import Avatar from "./Avatar.svelte";
   import HumanBadge from "./HumanBadge.svelte";
   import Icon from "./Icon.svelte";
+  import ItemMenu from "./ItemMenu.svelte";
   import { fromLemmyPost, lengthOf, player, videoSpot } from "../lib/player.svelte.ts";
   import { duration as clock } from "../lib/api.ts";
 
@@ -76,7 +77,7 @@
   }
 </script>
 
-<article class="card post" use:tapToOpen={detail ? null : href}>
+<article class="card post" class:gone={v.post.deleted} use:tapToOpen={detail ? null : href}>
   {#if crossed}
     <!-- A cross-post shows where it came from, as a boost shows who boosted it. -->
     <div class="crossed meta"><Icon name="boost" size={14} /> cross-posted from <a href={resolveHref(crossed.from)}>{crossed.label}</a></div>
@@ -131,10 +132,12 @@
     <a href={href} aria-label="Comments, {v.counts.comments}"><Icon name="comments" size={16} />{count(v.counts.comments)}</a>
     <button class:on={v.saved} aria-pressed={v.saved} aria-label="Save" onclick={save}><Icon name="bookmark" size={16} /></button>
     {#if playable}<button class:on={queued} aria-pressed={queued} aria-label={queued ? "Remove from the queue" : "Add to the queue"} onclick={() => (queued ? player.remove(playable.id) : player.enqueue({ ...playable, duration: Math.round(length) }))}><Icon name="queue" size={16} />{queued ? "queued" : "queue"}</button>{/if}
+    {#if !origin && auth.current}<ItemMenu target={{ kind: "post", view: v }} onchange={(t) => t.kind === "post" && (local = t.view)} />{/if}
   </footer>
 </article>
 
 <style>
+  .gone { display: none; }
   .post { padding: var(--pad) var(--pad) 2px; }
   header { display: flex; align-items: center; gap: 10px; }
   .who { flex-shrink: 0; }

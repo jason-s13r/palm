@@ -104,6 +104,9 @@ export interface MStatus {
   card: MCard | null;
   mentions?: { id: string; username: string; url: string; acct: string }[];
   tags?: { name: string; url: string }[];
+  edited_at?: string | null;
+  language?: string | null;
+  application?: { name: string; website?: string | null } | null;
 }
 
 export interface Story {
@@ -144,6 +147,12 @@ export const mastodon = {
   /** Everything palm has seen from other servers. */
   directory: (local: boolean, offset = 0) => get<MAccount[]>("/api/v1/directory", { local, order: "active", limit: 20, offset }),
   status: (id: string) => get<MStatus>(`/api/v1/statuses/${id}`),
+  deleteStatus: (id: string) => call<MStatus>("DELETE", `/api/v1/statuses/${id}`),
+  statusSource: (id: string) => get<{ id: string; text: string; spoiler_text: string }>(`/api/v1/statuses/${id}/source`),
+  editStatus: (id: string, status: string, spoiler_text = "") => put<MStatus>(`/api/v1/statuses/${id}`, { status, spoiler_text }),
+  favouritedBy: (id: string) => get<MAccount[]>(`/api/v1/statuses/${id}/favourited_by`, { limit: 80 }),
+  rebloggedBy: (id: string) => get<MAccount[]>(`/api/v1/statuses/${id}/reblogged_by`, { limit: 80 }),
+  reportStatus: (account_id: string, status_id: string, comment: string) => post<unknown>("/api/v1/reports", { account_id, status_ids: [status_id], comment }),
   context: (id: string) => get<{ ancestors: MStatus[]; descendants: MStatus[] }>(`/api/v1/statuses/${id}/context`),
   followers: (id: string, max_id?: string) => get<MAccount[]>(`/api/v1/accounts/${id}/followers`, { max_id, limit: 40 }),
   following: (id: string, max_id?: string) => get<MAccount[]>(`/api/v1/accounts/${id}/following`, { max_id, limit: 40 }),
@@ -240,9 +249,15 @@ export interface LPost {
   embed_title?: string;
   embed_description?: string;
   published: string;
+  updated?: string;
   nsfw: boolean;
   ap_id: string;
   local: boolean;
+  locked?: boolean;
+  featured_community?: boolean;
+  removed?: boolean;
+  deleted?: boolean;
+  community_id?: number;
 }
 
 export interface LPostView {
@@ -260,7 +275,7 @@ export interface LPostView {
 }
 
 export interface LCommentView {
-  comment: { id: number; content: string; published: string; path: string; deleted: boolean; removed: boolean; post_id: number; ap_id?: string };
+  comment: { id: number; content: string; published: string; updated?: string; path: string; deleted: boolean; removed: boolean; post_id: number; ap_id?: string };
   creator: LPerson;
   post: LPost;
   counts: { score: number; child_count: number };
@@ -324,7 +339,30 @@ export const lemmy = {
   reply: (post_id: number, content: string, parent_id?: number) =>
     post<{ comment_view: LCommentView }>("/api/v3/comment", { post_id, content, ...(parent_id ? { parent_id } : {}) }),
   createPost: (p: { community_id: number; name: string; url?: string; body?: string; nsfw?: boolean }) => post<{ post_view: LPostView }>("/api/v3/post", p),
+  // The ⋯ menus: your own posts and comments, reports, and moderation.
+  editPost: (p: { post_id: number; name?: string; body?: string; url?: string }) => put<{ post_view: LPostView }>("/api/v3/post", p),
+  editComment: (comment_id: number, content: string) => put<{ comment_view: LCommentView }>("/api/v3/comment", { comment_id, content }),
+  deleteItem: (kind: "post" | "comment", id: number, deleted: boolean) => post<unknown>(`/api/v3/${kind}/delete`, { [`${kind}_id`]: id, deleted }),
+  setRemoved: (kind: "post" | "comment", id: number, removed: boolean, reason?: string) =>
+    post<unknown>(`/api/v3/${kind}/remove`, { [`${kind}_id`]: id, removed, ...(reason ? { reason } : {}) }),
+  lock: (post_id: number, locked: boolean) => post<{ post_view: LPostView }>("/api/v3/post/lock", { post_id, locked }),
+  feature: (post_id: number, featured: boolean) => post<{ post_view: LPostView }>("/api/v3/post/feature", { post_id, featured, feature_type: "Community" }),
+  report: (kind: "post" | "comment", id: number, reason: string) => post<unknown>(`/api/v3/${kind}/report`, { [`${kind}_id`]: id, reason }),
+  banFromCommunity: (community_id: number, person_id: number, ban: boolean, reason?: string) =>
+    post<unknown>("/api/v3/community/ban_user", { community_id, person_id, ban, ...(reason ? { reason } : {}) }),
+  /** Who voted and which way: for the community's moderators and admins. */
+  votes: async (kind: "post" | "comment", id: number, page = 1) => {
+    const r = await get<{ post_likes?: LVote[]; comment_likes?: LVote[] }>(`/api/v3/${kind}/like/list`, { [`${kind}_id`]: id, page, limit: 50 });
+    return r.post_likes ?? r.comment_likes ?? [];
+  },
+  /** The communities the signed-in person moderates. */
+  moderates: async () => ((await get<{ my_user?: { moderates?: { community: LCommunity }[] } }>("/api/v3/site")).my_user?.moderates ?? []).map((m) => m.community.id),
 };
+
+export interface LVote {
+  creator: LPerson;
+  score: number;
+}
 
 // --- PeerTube -------------------------------------------------------------------
 

@@ -78,4 +78,30 @@ describe("Community moderation", () => {
     const report = await (await worker.fetch(`${MASTODON}/api/v1/reports`, { method: "POST", headers: auth, body: JSON.stringify({ account_id: String(other), status_ids: [post.id], comment: "spam" }) })).json<{ comment: string; status_ids: string[] }>();
     expect(report).toMatchObject({ comment: "spam", status_ids: [post.id] });
   });
+
+  it("lists who voted and which way, for the community's moderators", async () => {
+    const mod = await lemmyUser("votemod");
+    const voter = await lemmyUser("voter_a");
+    const other = await lemmyUser("voter_b");
+    await spareKeys();
+    const made = await (await mod.call("POST", "/community", { name: "votes_here", title: "Votes" })).json<{ community_view: { community: { id: number } } }>();
+    const communityId = made.community_view.community.id;
+    const site = await (await mod.call("GET", "/site")).json<{ my_user: { moderates: { community: { id: number } }[] } }>();
+    expect(site.my_user.moderates.map((m) => m.community.id)).toContain(communityId);
+
+    const post = (await (await voter.call("POST", "/post", { community_id: communityId, name: "vote on me" })).json<{ post_view: { post: { id: number } } }>()).post_view.post.id;
+    await voter.call("POST", "/post/like", { post_id: post, score: 1 });
+    await other.call("POST", "/post/like", { post_id: post, score: -1 });
+    await db.prepare("INSERT INTO remote_votes (post_id, actor, score, created_at) VALUES (?, ?, 1, 1)").bind(post, "https://far.test/u/remote_voter").run();
+
+    expect((await other.call("GET", `/post/like/list?post_id=${post}`)).status).toBe(403);
+    const list = await (await mod.call("GET", `/post/like/list?post_id=${post}`)).json<{ post_likes: { creator: { name: string; actor_id: string }; score: number }[] }>();
+    const byName = Object.fromEntries(list.post_likes.map((l) => [l.creator.name, l.score]));
+    expect(byName).toMatchObject({ voter_a: 1, voter_b: -1, remote_voter: 1 });
+
+    const comment = (await (await other.call("POST", "/comment", { post_id: post, content: "hi" })).json<{ comment_view: { comment: { id: number } } }>()).comment_view.comment.id;
+    await voter.call("POST", "/comment/like", { comment_id: comment, score: -1 });
+    const votes = await (await mod.call("GET", `/comment/like/list?comment_id=${comment}`)).json<{ comment_likes: { creator: { name: string }; score: number }[] }>();
+    expect(votes.comment_likes).toContainEqual(expect.objectContaining({ creator: expect.objectContaining({ name: "voter_a" }), score: -1 }));
+  });
 });

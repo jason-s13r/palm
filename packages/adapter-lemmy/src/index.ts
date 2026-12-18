@@ -1,6 +1,8 @@
 import { hashPassword, needsRehash, signJwt, verifyJwt, verifyPassword } from "@palm/auth";
 import { nodeinfoVersion, transcoderOf, uploadCacheKey, type RequestContext } from "@palm/core";
 import {
+  communitiesByIds,
+  moderatedCommunityIds,
   accountByHandle,
   accountById,
   accountForLogin,
@@ -207,6 +209,7 @@ app.get("/api/v3/site", async (c) => {
             auth.account,
             follows,
             ...(await Promise.all([blocksOf(c.env, auth.account.id), threadCounts(db, auth.account.id)])),
+            [...(await communitiesByIds(db, await moderatedCommunityIds(db, auth.account.id))).values()],
           ),
         }
       : {}),

@@ -11,6 +11,7 @@
   import CommunityPostCard from "./CommunityPostCard.svelte";
   import HumanBadge from "./HumanBadge.svelte";
   import Icon from "./Icon.svelte";
+  import ItemMenu from "./ItemMenu.svelte";
   import { fromAttachment, lengthOf, player, videoSpot } from "../lib/player.svelte.ts";
   import { duration as clock } from "../lib/api.ts";
 
@@ -143,7 +144,7 @@
   <div class="line short"></div>
 </div>
 {:else}
-<article class="card status" use:tapToOpen={detail ? null : href}>
+<article class="card status" class:gone={local?.content === "<p>[deleted]</p>"} use:tapToOpen={detail ? null : href}>
   {#if boostedBy}
     <div class="boosted meta"><Icon name="boost" size={14} /> <a href="/@{boostedBy.acct}">{boostedBy.display_name || boostedBy.username}</a> boosted</div>
   {/if}
@@ -234,11 +235,13 @@
     </span>
     <button class:on={s.bookmarked} aria-pressed={!!s.bookmarked} aria-label="Save" onclick={() => toggle("bookmark")}><Icon name="bookmark" size={16} /></button>
     {#if queueItem}<button class:on={inQueue} aria-pressed={inQueue} aria-label={inQueue ? "Remove from the queue" : "Add to the queue"} onclick={() => (inQueue ? player.remove(queueItem.id) : player.enqueue(queueItem))}><Icon name="queue" size={16} />{inQueue ? "queued" : "queue"}</button>{/if}
+    {#if !origin && auth.current}<ItemMenu target={{ kind: "status", status: s }} onchange={(t) => t.kind === "status" && (local = t.status)} />{/if}
   </footer>
 </article>
 {/if}
 
 <style>
+  .gone { display: none; }
   .reactions { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 0; }
   .reactions button { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); font-size: 14px; color: var(--ink); }
   .reactions button.me { border-color: var(--accent); background: var(--accent-soft); }

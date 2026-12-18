@@ -212,12 +212,13 @@ export function myUserInfo(
   follows: StoredCommunity[] = [],
   blocks: Blocks = { people: [], communities: [], domains: [] },
   counts?: PersonCounts,
+  moderates: StoredCommunity[] = [],
 ): MyUserInfo {
   const follower = person(ctx, account);
   return {
     local_user_view: localUserView(ctx, account, counts),
     follows: follows.map((c) => ({ community: community(ctx, c), follower })),
-    moderates: [],
+    moderates: moderates.map((c) => ({ community: community(ctx, c), moderator: follower })),
     community_blocks: blocks.communities.map((c) => ({ person: follower, community: community(ctx, c) })),
     instance_blocks: blocks.domains.map((domain) => ({ person: follower, instance: { id: instanceId(domain), domain, published: iso(0) } })),
     person_blocks: blocks.people.map((p) => ({ person: follower, target: person(ctx, p) })),

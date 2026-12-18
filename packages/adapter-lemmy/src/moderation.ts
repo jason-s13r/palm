@@ -1,4 +1,4 @@
-import type { RequestContext } from "@palm/core";
+import { urls, type RequestContext } from "@palm/core";
 import {
   accountById,
   accountsByIds,
@@ -423,3 +423,65 @@ moderationRoutes.get("/api/v3/modlog", async (c) => {
   }
   return c.json(out);
 });
+
+// Who voted, and which way (Lemmy 0.19's post/like/list and comment/like/list):
+// for the community's moderators and admins, as in Lemmy. palm's people are
+// accounts; other servers' voters on other servers' posts are kept only by
+// their ActivityPub ID (remote_votes), and shown as that.
+const VOTES_PAGE = 50;
+for (const [kind, field, key, comments] of [
+  ["post", "post_id", "post_likes", false],
+  ["comment", "comment_id", "comment_likes", true],
+] as const) {
+  moderationRoutes.get(`/api/v3/${kind}/like/list`, async (c) => {
+    const auth = c.get("auth");
+    if (!auth) return fail(c, "not_logged_in", 401);
+    const target = comments ? await threadComment(c, num(c.req.query(field))) : await threadPost(c, num(c.req.query(field)));
+    if (!target) return fail(c, comments ? "couldnt_find_comment" : "couldnt_find_post", 404);
+    let communityId = target.communityId;
+    if (communityId === null && target.rootId !== null) communityId = (await postByIdAny(c.env.bindings.DB, target.rootId))?.communityId ?? null;
+    if (!(await canModerate(c, auth.account, communityId))) return fail(c, "not_a_mod_or_admin", 403);
+    const page = Math.max(1, num(c.req.query("page")) > 0 ? num(c.req.query("page")) : 1);
+    const limit = Math.min(VOTES_PAGE, num(c.req.query("limit")) > 0 ? num(c.req.query("limit")) : VOTES_PAGE);
+    const { results } = await c.env.bindings.DB.prepare(
+      `SELECT account_id, NULL AS actor, score, created_at FROM votes WHERE post_id = ?1
+       UNION ALL SELECT NULL, actor, score, created_at FROM remote_votes WHERE post_id = ?1
+       ORDER BY created_at DESC LIMIT ?2 OFFSET ?3`,
+    )
+      .bind(target.id, limit, (page - 1) * limit)
+      .all<{ account_id: number | null; actor: string | null; score: number; created_at: number }>();
+    const people = await accountsByIds(c.env.bindings.DB, results.flatMap((r) => (r.account_id === null ? [] : [r.account_id])));
+    const likes = results.flatMap((r) => {
+      const account = r.account_id === null ? null : people.get(r.account_id);
+      const creator = account ? person(c.env, account) : r.actor ? actorOnly(c.env, r.actor, r.created_at) : null;
+      return creator ? [{ creator, score: r.score, creator_banned_from_community: false }] : [];
+    });
+    return c.json({ [key]: likes });
+  });
+}
+
+/** A voter palm knows only by ActivityPub ID: named from its URL. */
+function actorOnly(ctx: RequestContext, actor: string, at: number) {
+  let host = "";
+  let name = actor;
+  try {
+    const url = new URL(actor);
+    host = url.host;
+    name = decodeURIComponent(url.pathname.split("/").filter(Boolean).pop() ?? actor).replace(/^@/, "");
+  } catch {
+    // Not a URL: shown as it is.
+  }
+  return {
+    id: 0,
+    name,
+    avatar: urls.avatar(ctx.domain.domain, actor),
+    banned: false,
+    published: iso(at),
+    actor_id: actor,
+    local: false,
+    deleted: false,
+    bot_account: false,
+    instance_id: 0,
+    ...(host ? { display_name: `${name}@${host}` } : {}),
+  };
+}

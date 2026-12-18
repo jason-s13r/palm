@@ -28,6 +28,7 @@
   import { markdown } from "../lib/sanitize.ts";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
+  import ItemMenu from "./ItemMenu.svelte";
   import Comments from "./Comments.svelte";
 
   let { nodes, postId, opId, highlight, onreply }: { nodes: Node[]; postId: number; opId: number; highlight?: number | undefined; onreply: (view: LCommentView) => void } = $props();
@@ -93,6 +94,7 @@
         </span>
         <button aria-label="Reply" aria-expanded={replyingTo === v.comment.id} onclick={() => (auth.current ? (replyingTo = replyingTo === v.comment.id ? null : v.comment.id) : beginSignIn())}><Icon name="reply" size={15} /></button>
         <a href="/comment/{v.comment.id}" aria-label="Link to this comment"><Icon name="link" size={15} /></a>
+        {#if auth.current}<ItemMenu size={15} target={{ kind: "comment", view: v }} onchange={(t) => t.kind === "comment" && Object.assign(v, t.view)} />{/if}
       </div>
       {#if replyingTo === v.comment.id}
         <form class="reply" onsubmit={(e) => (e.preventDefault(), send(v))}>

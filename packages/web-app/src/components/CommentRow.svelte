@@ -2,13 +2,20 @@
   import Avatar from "./Avatar.svelte";
   import HumanBadge from "./HumanBadge.svelte";
   import Icon from "./Icon.svelte";
+  import ItemMenu from "./ItemMenu.svelte";
   import { acctOf, ago, count, lemmy, type LCommentView } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { markdown } from "../lib/sanitize.ts";
   import { tapToOpen } from "../lib/tap.ts";
 
   /** One comment out of its thread, as a profile or a vote list shows it: laid out as a status card is. */
-  let { view }: { view: LCommentView } = $props();
+  let { view: given }: { view: LCommentView } = $props();
+  let changed = $state<LCommentView | null>(null);
+  $effect(() => {
+    void given;
+    changed = null;
+  });
+  const view = $derived(changed ?? given);
   const href = $derived(`/comment/${view.comment.id}`);
   const who = $derived(view.creator.display_name || view.creator.name);
 
@@ -49,6 +56,7 @@
       <button class:down={sc.my === -1} aria-pressed={sc.my === -1} aria-label="Downvote" onclick={() => vote(-1)}><Icon name="down" size={16} /></button>
     </span>
     <a href={href} aria-label="Replies, {view.counts.child_count}"><Icon name="comments" size={16} />{count(view.counts.child_count)}</a>
+    {#if auth.current}<ItemMenu target={{ kind: "comment", view }} onchange={(t) => t.kind === "comment" && (changed = t.view)} />{/if}
   </footer>
 </article>
 
