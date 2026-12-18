@@ -1,5 +1,17 @@
 # Changelog
 
+## adapter-mastodon@0.16.0 (2026-12-18)
+
+### Features
+
+- chat messages in Markdown, with @mentions (autocomplete, badges, highlights), pinned messages, typing indicators and a public group directory
+
+### Dependencies
+
+- core: 1.10.0 -> 1.11.0
+- db: 0.16.0 -> 0.17.0
+
+
 ## adapter-mastodon@0.15.0 (2026-12-18)
 
 ### Features

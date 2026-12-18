@@ -1,5 +1,21 @@
 # Changelog
 
+## web@0.11.0 (2026-12-18)
+
+### Features
+
+- chat messages in Markdown, with @mentions (autocomplete, badges, highlights), pinned messages, typing indicators and a public group directory
+
+- chat calls them groups, not servers
+
+- chat messages, reactions, joins and leaves go out straight after the response, not through the queue, and are queued only to retry
+
+### Dependencies
+
+- core: 1.10.0 -> 1.11.0
+- db: 0.16.0 -> 0.17.0
+
+
 ## web@0.10.0 (2026-12-18)
 
 ### Features

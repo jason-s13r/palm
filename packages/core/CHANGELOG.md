@@ -1,5 +1,14 @@
 # Changelog
 
+## core@1.11.0 (2026-12-18)
+
+### Features
+
+- chat messages in Markdown, with @mentions (autocomplete, badges, highlights), pinned messages, typing indicators and a public group directory
+
+- chat messages, reactions, joins and leaves go out straight after the response, not through the queue, and are queued only to retry
+
+
 ## core@1.10.0 (2026-12-18)
 
 ### Features
