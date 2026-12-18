@@ -31,9 +31,17 @@
   import Icon from "./Icon.svelte";
   import Replies from "./Replies.svelte";
 
-  let { nodes, opId, onreply }: { nodes: ReplyNode[]; opId: string; onreply: (status: MStatus) => void } = $props();
+  /** openDepth: how many levels start open; deeper replies start collapsed. */
+  let {
+    nodes,
+    opId,
+    onreply,
+    openDepth = Infinity,
+  }: { nodes: ReplyNode[]; opId: string; onreply: (status: MStatus) => void; openDepth?: number } = $props();
 
-  let collapsed = $state<Record<string, boolean>>({});
+  // Set by hand once tapped; until then, open or collapsed by depth.
+  let folded = $state<Record<string, boolean>>({});
+  const isFolded = (id: string) => folded[id] ?? openDepth <= 0;
   let replyingTo = $state<string | null>(null);
   let draft = $state("");
   let sending = $state(false);
@@ -82,15 +90,15 @@
   {@const m = marksOf(s)}
   <div class="reply">
     <div class="head meta">
-      <button class="fold" aria-label={collapsed[s.id] ? "Expand thread" : "Collapse thread"} onclick={() => (collapsed[s.id] = !collapsed[s.id])}>[{collapsed[s.id] ? "+" : "−"}]</button>
+      <button class="fold" aria-label={isFolded(s.id) ? "Expand thread" : "Collapse thread"} onclick={() => (folded[s.id] = !isFolded(s.id))}>[{isFolded(s.id) ? "+" : "−"}]</button>
       <Avatar src={s.account.avatar} name={s.account.display_name || s.account.username} size={20} />
       <a class="who" href="/@{s.account.acct}">{s.account.display_name || s.account.username}</a><HumanBadge url={s.account.url} />
       {#if s.account.id === opId}<span class="op">op</span>{/if}
       <span>@{s.account.acct} · {ago(s.created_at)}</span>
       {#if s.visibility !== "public" && VISIBILITY[s.visibility]}<span class="vis" title={VISIBILITY[s.visibility]!.label} role="img" aria-label={VISIBILITY[s.visibility]!.label}><Icon name={VISIBILITY[s.visibility]!.icon} size={12} /></span>{/if}
-      {#if collapsed[s.id] && node.children.length}<span>· {node.children.length} replies hidden</span>{/if}
+      {#if isFolded(s.id) && node.children.length}<span>· {node.children.length} replies hidden</span>{/if}
     </div>
-    {#if !collapsed[s.id]}
+    {#if !isFolded(s.id)}
       <div class="content">{@html sanitize(s.content)}</div>
       {#if s.media_attachments.length}
         <div class="pics">
@@ -114,7 +122,7 @@
         </form>
       {/if}
       {#if node.children.length}
-        <div class="children"><Replies nodes={node.children} {opId} {onreply} /></div>
+        <div class="children"><Replies nodes={node.children} {opId} {onreply} openDepth={openDepth - 1} /></div>
       {/if}
     {/if}
   </div>

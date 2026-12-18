@@ -66,15 +66,12 @@
   // The rest of a thread when this is a reply in it: replies off the path from
   // its first post to this one, hidden until asked for.
   let others = $state<MStatus[]>([]);
-  /** Which hidden groups are open, by "before:id" or "after:id" of the path post they sit beside. */
-  let opened = $state<Record<string, boolean>>({});
 
   function show(s: MStatus, ctx: { ancestors: MStatus[]; descendants: MStatus[] }) {
         status = s;
         ancestors = ctx.ancestors.filter((a) => a.visibility !== "direct");
         descendants = ctx.descendants;
         others = [];
-        opened = {};
         const first = ancestors[0];
         if (first) {
           const shown = new Set([s.id, ...ancestors.map((a) => a.id), ...ctx.descendants.map((d) => d.id)]);
@@ -110,7 +107,6 @@
     return out;
   });
   const byTime = (a: MStatus, b: MStatus) => Date.parse(a.created_at) - Date.parse(b.created_at) || Number(a.id) - Number(b.id);
-  const sizeOf = (nodes: ReplyNode[]): number => nodes.reduce((n, x) => n + 1 + sizeOf(x.children), 0);
 
   async function reply(e: SubmitEvent) {
     e.preventDefault();
@@ -172,14 +168,9 @@
 {/if}
 
 {#snippet hidden(key: string, nodes: ReplyNode[], when: string, onPath: boolean)}
-  <!-- Replies off the path, where they fall in time: hidden until asked for. -->
-  <div class="aside" class:step={onPath}>
-    <button class="others meta" aria-expanded={!!opened[key]} onclick={() => (opened[key] = !opened[key])}>
-      {opened[key] ? "Hide" : "Show"} {sizeOf(nodes)} {when} {sizeOf(nodes) === 1 ? "reply" : "replies"}
-    </button>
-    {#if opened[key]}
-      <div class="card discussion"><Replies {nodes} opId={(ancestors[0] ?? status)!.account.id} onreply={(s) => (others = [...others, s])} /></div>
-    {/if}
+  <!-- Replies off the path, where they fall in time: the first level open, deeper ones collapsed. -->
+  <div class="aside" class:step={onPath} data-group={key} aria-label="{when} replies">
+    <div class="card discussion"><Replies {nodes} openDepth={1} opId={(ancestors[0] ?? status)!.account.id} onreply={(s) => (others = [...others, s])} /></div>
   </div>
 {/snippet}
 
@@ -191,8 +182,7 @@
     content: ""; position: absolute; left: calc(var(--pad) + 18px); bottom: calc(-1 * var(--gap));
     width: 2px; height: var(--gap); background: var(--line);
   }
-  .others { display: block; width: 100%; padding: 2px 0 2px calc(var(--pad) + 34px); background: none; border: 0; text-align: left; font: inherit; color: var(--accent); cursor: pointer; }
-  .aside { display: flex; flex-direction: column; gap: 6px; }
+  .aside { display: flex; flex-direction: column; }
   .aside.step::after { bottom: calc(-1 * var(--gap)); height: calc(100% + 2 * var(--gap)); z-index: 0; }
   /* An opened group's card sits over the line, which shows in the gaps around it. */
   .aside .card { position: relative; z-index: 1; }
