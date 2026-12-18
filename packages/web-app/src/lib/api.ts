@@ -68,7 +68,7 @@ export interface MMedia {
   preview_url: string | null;
   remote_url?: string | null;
   description: string | null;
-  meta?: { original?: { width?: number; height?: number; aspect?: number } };
+  meta?: { original?: { width?: number; height?: number; aspect?: number; duration?: number } };
 }
 
 export interface MCard {

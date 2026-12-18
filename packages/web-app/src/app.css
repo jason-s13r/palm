@@ -178,3 +178,7 @@ input, textarea, select { font: inherit; color: var(--ink); background: var(--su
 /* Cards that open their post on a tap anywhere that isn't a link of its own. */
 .tappable { cursor: pointer; }
 .tappable :is(h2, .content, .excerpt, p) { cursor: inherit; }
+
+/* Long titles, handles and links wrap rather than widen the page. */
+.card { min-width: 0; }
+.card h1, .card h2, .card h3 { overflow-wrap: anywhere; }

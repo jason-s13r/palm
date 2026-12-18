@@ -1,6 +1,12 @@
 <script lang="ts">
+  /**
+   * The one <video> for the whole app, so playback carries on while you
+   * browse. On the playing video's own page it's the page's player; anywhere
+   * else it floats as a small picture-in-picture window. The queue has its own
+   * button and sheet.
+   */
   import { duration } from "../lib/api.ts";
-  import { player, sourceOf } from "../lib/player.svelte.ts";
+  import { pageOf, player, sourceOf } from "../lib/player.svelte.ts";
   import { auth } from "../lib/auth.svelte.ts";
   import { prefs } from "../lib/prefs.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
@@ -9,10 +15,14 @@
   let el = $state<HTMLVideoElement>();
   let hls: { destroy(): void } | null = null;
   let loadedId: number | null = null;
+  let length = $state(0);
+  /** The mini player's controls show for a few seconds after a tap. */
+  let controls = $state(false);
+  let hideTimer: ReturnType<typeof setTimeout> | undefined;
 
   const v = $derived(player.current);
   // On the current video's own page the player is the page's big player.
-  const full = $derived(!!v && router.route.name === "post" && router.route.id === String(v.id));
+  const full = $derived(!!v && router.path.replace(/\/+$/, "") === pageOf(v));
 
   $effect(() => {
     const video = v;
@@ -67,12 +77,21 @@
     if (v && !full && !prefs.keepPlaying) player.close();
   });
 
+  function poke() {
+    controls = true;
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => (controls = false), 3000);
+  }
+
   const toggle = () => (el?.paused ? el.play() : el?.pause());
   const left = $derived(player.queue.length - player.index - 1);
+  const total = $derived(length || v?.duration || 0);
+  const progress = $derived(total ? Math.min(100, (player.time / total) * 100) : 0);
 </script>
 
 <section class="player" class:full class:mini={!full} class:nobar={!auth.current} hidden={!v} aria-label={full ? "Video player" : "Now playing"}>
-  <div class="frame">
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="frame" onclick={() => !full && poke()}>
     <!-- svelte-ignore a11y_media_has_caption -->
     <video
       bind:this={el}
@@ -81,70 +100,100 @@
       onplay={() => (player.playing = true)}
       onpause={() => (player.playing = false)}
       onended={() => player.next()}
+      onloadedmetadata={(e) => (length = Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
       ontimeupdate={(e) => (player.time = e.currentTarget.currentTime)}
       poster={v?.previewPath ?? v?.thumbnailPath ?? undefined}
     ></video>
     {#if !full && v}
-      <a class="expand" href="/post/{v.id}" aria-label="Open the video page"><Icon name="expand" size={16} /></a>
-      <button class="close" aria-label="Close player" onclick={() => player.close()}><Icon name="close" size={16} /></button>
+      <div class="overlay" class:shown={controls || !player.playing}>
+        <a class="corner tl" href={pageOf(v)} aria-label="Open {v.name}"><Icon name="expand" size={16} /></a>
+        <button class="corner tr" aria-label="Close player" onclick={(e) => (e.stopPropagation(), player.close())}><Icon name="close" size={16} /></button>
+        <div class="mid">
+          <button aria-label={player.playing ? "Pause" : "Play"} onclick={(e) => (e.stopPropagation(), toggle(), poke())}><Icon name={player.playing ? "pause" : "play"} size={26} /></button>
+          {#if left > 0}<button aria-label="Next in queue" onclick={(e) => (e.stopPropagation(), player.next(), poke())}><Icon name="next" size={22} /></button>{/if}
+        </div>
+        <span class="time mono">{duration(player.time)} / {duration(total)}</span>
+      </div>
+      <span class="progress" style:width="{progress}%"></span>
     {/if}
   </div>
-  {#if !full && v}
-    <div class="bar">
-      <a class="title" href="/post/{v.id}">
-        <strong>{v.name}</strong>
-        <span class="meta">{duration(player.time)} / {duration(v.duration)}{left > 0 ? ` · ${left} up next` : ""}</span>
-      </a>
-      <button aria-label={player.playing ? "Pause" : "Play"} onclick={toggle}><Icon name={player.playing ? "pause" : "play"} size={20} /></button>
-      <button aria-label="Next in queue" disabled={left <= 0} onclick={() => player.next()}><Icon name="next" size={20} /></button>
-      <button aria-label="Queue" aria-expanded={player.showQueue} onclick={() => (player.showQueue = !player.showQueue)}><Icon name="queue" size={20} /></button>
-    </div>
-    {#if player.showQueue}
-      <ol class="queue">
-        {#each player.queue as item, i (item.id)}
-          <li class:now={i === player.index} class:done={i < player.index}>
-            <button onclick={() => (player.index = i)}><span class="mono">{i === player.index ? "▶" : i + 1}</span><span class="name">{item.name}</span><span class="mono">{duration(item.duration)}</span></button>
-            <button class="rm" aria-label="Remove from queue" onclick={() => player.remove(item.id)}><Icon name="close" size={14} /></button>
-          </li>
-        {/each}
-      </ol>
-    {/if}
-  {/if}
 </section>
+
+{#if player.queue.length}
+  <button class="queue-btn" class:nobar={!auth.current} class:raised={!!v && !full} aria-label="Play queue, {player.queue.length} videos" aria-expanded={player.showQueue} onclick={() => (player.showQueue = !player.showQueue)}>
+    <Icon name="queue" size={20} /><span class="count mono">{player.queue.length}</span>
+  </button>
+{/if}
+
+{#if player.showQueue}
+  <button class="scrim" aria-label="Close the queue" onclick={() => (player.showQueue = false)}></button>
+  <section class="sheet" aria-label="Play queue">
+    <header>
+      <strong>Up next</strong>
+      <span class="meta">{player.queue.length} {player.queue.length === 1 ? "video" : "videos"}</span>
+      <span class="grow"></span>
+      {#if player.index > 0}<button class="btn quiet" onclick={() => player.clear(true)}>Clear played</button>{/if}
+      <button class="btn quiet" onclick={() => player.clear()}>Clear</button>
+      <button class="x" aria-label="Close" onclick={() => (player.showQueue = false)}><Icon name="close" size={18} /></button>
+    </header>
+    <ol>
+      {#each player.queue as item, i (item.id)}
+        <li class:now={i === player.index} class:done={i < player.index}>
+          <button class="item" onclick={() => (player.index = i)}>
+            <span class="thumb">{#if item.thumbnailPath}<img src={item.thumbnailPath} alt="" loading="lazy" />{/if}{#if i === player.index}<span class="playing"><Icon name={player.playing ? "pause" : "play"} size={14} /></span>{/if}</span>
+            <span class="info"><span class="name">{item.name}</span><span class="meta">{item.channel.displayName || item.channel.name}{item.duration ? ` · ${duration(item.duration)}` : ""}</span></span>
+          </button>
+          <button class="rm" aria-label="Remove {item.name} from the queue" onclick={() => player.remove(item.id)}><Icon name="close" size={14} /></button>
+        </li>
+      {/each}
+    </ol>
+  </section>
+{/if}
 
 <style>
   .player[hidden] { display: none; }
   .full { width: 100%; margin-bottom: var(--gap); }
   .full .frame { background: #000; border-radius: var(--radius); overflow: hidden; }
   .full video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; }
-  .mini {
-    position: fixed; z-index: 30; right: 16px; bottom: 16px; width: 340px;
-    background: #15161a; color: #f2f1ec; border-radius: 10px; overflow: hidden;
-    box-shadow: 0 10px 30px rgb(0 0 0 / 0.3);
-  }
+
+  /* The floating picture-in-picture window. */
+  .mini { position: fixed; z-index: 30; right: 16px; bottom: 16px; width: 320px; border-radius: 10px; overflow: hidden; background: #000; box-shadow: 0 10px 30px rgb(0 0 0 / 0.35); }
   .mini .frame { position: relative; }
   .mini video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; }
-  .expand, .close { position: absolute; top: 6px; width: 32px; height: 32px; border-radius: 6px; background: rgb(0 0 0 / 0.5); color: #fff; display: flex; align-items: center; justify-content: center; }
-  .expand { left: 6px; }
-  .close { right: 6px; }
-  .bar { display: flex; align-items: center; gap: 2px; padding: 6px 4px 6px 12px; }
-  .bar .title { flex: 1; min-width: 0; color: inherit; display: flex; flex-direction: column; line-height: 1.3; }
-  .bar .title strong { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .bar .meta { color: #a9abb0; }
-  .bar button { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; color: inherit; }
-  .queue { list-style: none; margin: 0; padding: 4px 0 6px; border-top: 1px solid #2c2e33; max-height: 200px; overflow-y: auto; font-size: 12px; }
-  .queue li { display: flex; align-items: center; }
-  .queue li > button:first-child { flex: 1; min-width: 0; display: flex; gap: 8px; padding: 5px 4px 5px 12px; text-align: left; }
-  .queue .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .queue .now { background: #23252a; font-weight: 600; }
-  .queue .done { color: #8a8c91; }
-  .queue .rm { width: 32px; height: 28px; display: flex; align-items: center; justify-content: center; color: #8a8c91; }
+  .overlay { position: absolute; inset: 0; background: rgb(0 0 0 / 0.4); color: #fff; opacity: 0; transition: opacity 0.15s; pointer-events: none; }
+  .overlay.shown { opacity: 1; pointer-events: auto; }
+  .corner { position: absolute; top: 4px; width: 32px; height: 32px; border-radius: 6px; display: flex; align-items: center; justify-content: center; color: #fff; }
+  .tl { left: 4px; }
+  .tr { right: 4px; }
+  .mid { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 14px; pointer-events: none; }
+  .mid button { pointer-events: auto; width: 44px; height: 44px; border-radius: 50%; background: rgb(0 0 0 / 0.45); color: #fff; display: flex; align-items: center; justify-content: center; }
+  .time { position: absolute; left: 8px; bottom: 6px; font-size: 11px; }
+  .progress { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent); }
+
+  /* The queue: its own round button, and a sheet. */
+  .queue-btn { position: fixed; z-index: 30; left: 16px; bottom: 16px; height: 44px; padding: 0 14px; border-radius: 22px; display: flex; align-items: center; gap: 6px; background: var(--ink); color: var(--surface); box-shadow: 0 6px 20px rgb(0 0 0 / 0.25); }
+  .queue-btn .count { font-size: 13px; font-weight: 600; }
+  .scrim { position: fixed; inset: 0; z-index: 40; background: rgb(0 0 0 / 0.35); }
+  .sheet { position: fixed; z-index: 41; left: 50%; bottom: 0; transform: translateX(-50%); width: min(560px, 100%); max-height: 70vh; display: flex; flex-direction: column; background: var(--surface); border-radius: 14px 14px 0 0; box-shadow: 0 -10px 40px rgb(0 0 0 / 0.25); padding-bottom: env(safe-area-inset-bottom); }
+  .sheet header { display: flex; align-items: center; gap: 8px; padding: 12px 10px 10px 16px; border-bottom: 1px solid var(--line-soft); }
+  .sheet .grow { flex: 1; }
+  .sheet .x { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; color: var(--ink-2); }
+  .sheet ol { list-style: none; margin: 0; padding: 6px 0; overflow-y: auto; }
+  .sheet li { display: flex; align-items: center; }
+  .sheet .item { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 16px; text-align: left; color: var(--ink); }
+  .sheet .thumb { position: relative; flex-shrink: 0; width: 88px; aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; background: var(--sunk); }
+  .sheet .thumb img { width: 100%; height: 100%; object-fit: cover; }
+  .sheet .playing { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgb(0 0 0 / 0.45); color: #fff; }
+  .sheet .info { min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+  .sheet .name { font-size: 14px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
+  .sheet .now .name { font-weight: 600; }
+  .sheet .done { opacity: 0.55; }
+  .sheet .rm { width: 40px; height: 40px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+
   @media (max-width: 760px) {
-    .mini { left: 0; right: 0; bottom: calc(58px + env(safe-area-inset-bottom)); width: auto; border-radius: 0; display: grid; grid-template-columns: 96px 1fr; }
-    .mini .frame { grid-row: 1; }
-    .mini .bar { grid-row: 1; }
-    .mini .queue { grid-column: 1 / -1; }
-    .mini .expand, .mini .close { display: none; }
-    .mini.nobar { bottom: env(safe-area-inset-bottom); }
+    .mini { width: 200px; right: 10px; bottom: calc(66px + env(safe-area-inset-bottom)); border-radius: 8px; }
+    .mini.nobar { bottom: calc(10px + env(safe-area-inset-bottom)); }
+    .queue-btn { left: 10px; bottom: calc(66px + env(safe-area-inset-bottom)); }
+    .queue-btn.nobar { bottom: calc(10px + env(safe-area-inset-bottom)); }
   }
 </style>

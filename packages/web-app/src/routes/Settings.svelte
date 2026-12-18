@@ -11,8 +11,8 @@
   const SECTIONS: [string, string][] = [
     ["profile", "Profile"],
     ["appearance", "Appearance"],
-    ["vouches", "Human vouches"],
-    ["account", "Account & sign-in"],
+    ["vouches", "Vouches"],
+    ["account", "Account"],
   ];
 
   let displayName = $state("");
@@ -76,8 +76,8 @@
   <div class="card pad"><p>Sign in to change your settings.</p><button class="btn primary" onclick={() => beginSignIn()}>Sign in</button></div>
 {:else}
   <div class="settings">
-    <nav class="chips" aria-label="Settings">
-      {#each SECTIONS as [id, label] (id)}<a class="chip" href="/settings/{id}" aria-current={section === id ? "page" : undefined}>{label}</a>{/each}
+    <nav class="tabs card" aria-label="Settings">
+      {#each SECTIONS as [id, label] (id)}<a href="/settings/{id}" data-replace aria-current={section === id ? "page" : undefined}>{label}</a>{/each}
     </nav>
 
     {#if section === "profile"}
@@ -165,6 +165,10 @@
 {/if}
 
 <style>
+  .tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); overflow: hidden; }
+  .tabs a { min-height: 44px; display: flex; align-items: center; justify-content: center; padding: 0 4px; color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tabs a:hover { color: var(--ink); text-decoration: none; }
+  .tabs a[aria-current="page"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
   .settings { display: flex; flex-direction: column; gap: var(--gap); }
   .pad { padding: var(--pad) calc(var(--pad) + 4px); }
   .stack { display: flex; flex-direction: column; gap: 14px; }

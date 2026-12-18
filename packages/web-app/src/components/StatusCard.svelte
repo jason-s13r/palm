@@ -11,6 +11,7 @@
   import CommunityPostCard from "./CommunityPostCard.svelte";
   import HumanBadge from "./HumanBadge.svelte";
   import Icon from "./Icon.svelte";
+  import { fromAttachment, player } from "../lib/player.svelte.ts";
 
   /** origin: the other server this came from, read from its own public timeline. */
   let { status: given, detail = false, origin }: { status: MStatus; detail?: boolean; origin?: string | undefined } = $props();
@@ -130,10 +131,20 @@
     </div>
   {/if}
   {#each videos as m (m.id)}
-    <div class="media">
-      <!-- svelte-ignore a11y_media_has_caption -->
-      <video src={m.url} poster={m.preview_url ?? undefined} controls preload="none"></video>
-    </div>
+    {#if m.type === "audio"}
+      <div class="media"><audio src={m.url} controls preload="none"></audio></div>
+    {:else}
+      <!-- Videos play in palm's player, so they keep going while you browse and can be queued. -->
+      {@const item = fromAttachment(m, s, href)}
+      {@const queued = player.queue.some((x) => x.id === item.id)}
+      <div class="media video">
+        <button class="still" aria-label="Play video{m.description ? `: ${m.description}` : ""}" onclick={() => player.play(item)}>
+          {#if m.preview_url}<img src={m.preview_url} alt={m.description ?? ""} loading="lazy" />{/if}
+          <span class="play" aria-hidden="true"><Icon name="play" size={28} /></span>
+        </button>
+        <button class="queue" aria-pressed={queued} aria-label={queued ? "Remove from the queue" : "Add to the queue"} onclick={() => (queued ? player.remove(item.id) : player.enqueue(item))}><Icon name="queue" size={16} />{queued ? "Queued" : "Queue"}</button>
+      </div>
+    {/if}
   {/each}
   {#if s.card && !images.length && !videos.length}
     <a class="link-card" href={s.card.url} target="_blank" rel="noopener">
@@ -166,7 +177,14 @@
   .body.detail { font-size: calc(var(--text) + 2px); }
   details summary { cursor: pointer; font-weight: 600; }
   .media { margin: 10px calc(var(--pad) * -1) 0; display: block; }
-  .media img, .media video { display: block; width: 100%; max-height: 640px; object-fit: cover; background: var(--sunk); }
+  .media.video { position: relative; aspect-ratio: 16 / 9; background: #26272a; overflow: hidden; }
+  .media.video .still { display: block; width: 100%; height: 100%; padding: 0; }
+  .media.video img { width: 100%; height: 100%; max-height: none; }
+  .media.video .play { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; filter: drop-shadow(0 1px 4px rgb(0 0 0 / 0.5)); }
+  .media.video .queue { position: absolute; left: 8px; bottom: 8px; height: 30px; padding: 0 10px; border-radius: 15px; display: flex; align-items: center; gap: 5px; background: rgb(0 0 0 / 0.6); color: #fff; font-size: 12px; font-weight: 600; }
+  .media.video .queue[aria-pressed="true"] { background: var(--accent); }
+  .media audio { width: 100%; }
+  .media img { display: block; width: 100%; max-height: 640px; object-fit: cover; background: var(--sunk); }
   .media.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
   .media.grid img { aspect-ratio: 1; height: 100%; }
   .pic { display: block; width: 100%; padding: 0; position: relative; cursor: zoom-in; }

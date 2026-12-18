@@ -10,6 +10,7 @@
   import Avatar from "./Avatar.svelte";
   import HumanBadge from "./HumanBadge.svelte";
   import Icon from "./Icon.svelte";
+  import { fromLemmyPost, player } from "../lib/player.svelte.ts";
 
   /** origin: the other server this came from, read from its own public timeline. */
   let { view: given, showCommunity = true, detail = false, origin }: { view: LPostView; showCommunity?: boolean; detail?: boolean; origin?: string | undefined } = $props();
@@ -33,6 +34,9 @@
   }
   const host = $derived(p.url ? hostOf(p.url) : null);
   // An image post shows its picture like a photo; a link shows a preview.
+  /** The video as the player takes it, when its file plays straight off. */
+  const playable = $derived(p.embed_video_url || p.url ? fromLemmyPost(p, v.creator, href, origin || !p.local ? undefined : p.id) : null);
+  const queued = $derived(!!playable && player.queue.some((x) => x.id === playable.id));
   const isImage = $derived(!!p.url && /\.(jpe?g|png|gif|webp|avif)(\?|$)/i.test(p.url));
   const excerpt = $derived(p.body ? textOf(markdown(p.body).replace(/<\/(p|li|h4|pre|blockquote)>/g, " </$1>")).replace(/\s+/g, " ").slice(0, 280) : "");
 
@@ -79,10 +83,20 @@
 
   {#if p.embed_video_url}
     <!-- A video (a PeerTube upload): its still, opening the watch page. -->
-    <a class="media video" href={href} aria-label="Watch {p.name}">
-      {#if p.thumbnail_url}<img src={p.thumbnail_url} alt="" loading="lazy" />{/if}
-      <span class="play" aria-hidden="true"><Icon name="play" size={28} /></span>
-    </a>
+    {#if playable}
+      <div class="media video">
+        <button class="still" aria-label="Play {p.name}" onclick={() => player.play(playable)}>
+          {#if p.thumbnail_url}<img src={p.thumbnail_url} alt="" loading="lazy" />{/if}
+          <span class="play" aria-hidden="true"><Icon name="play" size={28} /></span>
+        </button>
+        <button class="queue" aria-pressed={queued} aria-label={queued ? "Remove from the queue" : "Add to the queue"} onclick={() => (queued ? player.remove(playable.id) : player.enqueue(playable))}><Icon name="queue" size={16} />{queued ? "Queued" : "Queue"}</button>
+      </div>
+    {:else}
+      <a class="media video" href={href} aria-label="Watch {p.name}">
+        {#if p.thumbnail_url}<img src={p.thumbnail_url} alt="" loading="lazy" />{/if}
+        <span class="play" aria-hidden="true"><Icon name="play" size={28} /></span>
+      </a>
+    {/if}
   {:else if isImage}
     <button class="media" aria-label="View picture" onclick={() => lightbox.open([{ src: p.url!, alt: p.alt_text ?? p.name, original: p.url ?? null }])}>
       <img src={p.thumbnail_url ?? p.url} alt={p.alt_text ?? ""} loading="lazy" />
@@ -122,6 +136,9 @@
   .media { display: block; width: calc(100% + var(--pad) * 2); padding: 0; margin: 10px calc(var(--pad) * -1) 0; cursor: zoom-in; }
   .media.video { position: relative; aspect-ratio: 16 / 9; background: #26272a; overflow: hidden; }
   .media.video img { width: 100%; height: 100%; max-height: none; }
+  .media.video .still { display: block; width: 100%; height: 100%; padding: 0; }
+  .media.video .queue { position: absolute; left: 8px; bottom: 8px; height: 30px; padding: 0 10px; border-radius: 15px; display: flex; align-items: center; gap: 5px; background: rgb(0 0 0 / 0.6); color: #fff; font-size: 12px; font-weight: 600; }
+  .media.video .queue[aria-pressed="true"] { background: var(--accent); }
   .play { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; filter: drop-shadow(0 1px 4px rgb(0 0 0 / 0.5)); }
   .media img { display: block; width: 100%; max-height: 640px; object-fit: cover; background: var(--sunk); }
   :global(:root[data-density="compact"]) .media { margin: 8px 0 0; max-width: var(--media-max); }

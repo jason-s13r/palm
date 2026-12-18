@@ -80,7 +80,7 @@
     <div class="band"></div>
     <div class="body">
       <div class="top">
-        <div>
+        <div class="names">
           <h1>{community.community.title || community.community.name}</h1>
           <div class="meta">!{acctOf(community.community)}</div>
         </div>
@@ -110,6 +110,9 @@
   .band { height: 40px; background: var(--community); }
   .body { padding: var(--pad) calc(var(--pad) + 4px); }
   .top { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+  .top .names { flex: 1; min-width: 0; }
+  .top .names .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .top .btn { flex-shrink: 0; }
   h1 { margin: 0; font-size: 21px; }
   .desc { margin-top: 8px; font-size: 14px; }
   .stats { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 10px; }
