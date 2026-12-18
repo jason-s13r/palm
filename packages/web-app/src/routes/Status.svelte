@@ -63,16 +63,32 @@
     }
   }
 
+  // The rest of a thread when this is a reply in it: replies off the path from
+  // its first post to this one, hidden until asked for.
+  let others = $state<MStatus[]>([]);
+  let showOthers = $state(false);
+
   function show(s: MStatus, ctx: { ancestors: MStatus[]; descendants: MStatus[] }) {
         status = s;
         ancestors = ctx.ancestors.filter((a) => a.visibility !== "direct");
         descendants = ctx.descendants;
+        others = [];
+        showOthers = false;
+        const first = ancestors[0];
+        if (first) {
+          const shown = new Set([s.id, ...ancestors.map((a) => a.id), ...ctx.descendants.map((d) => d.id)]);
+          void mastodon
+            .context(first.id)
+            .then((all) => status?.id === s.id && (others = all.descendants.filter((d) => !shown.has(d.id) && d.visibility !== "direct")))
+            .catch(() => {});
+        }
         // The page's address shows the real author, whatever link led here.
         const right = `/@${s.account.acct}/${s.id}`;
         if (location.pathname !== right) history.replaceState(null, "", right);
   }
 
   const tree = $derived(status ? replyTree(status.id, descendants) : []);
+  const otherTree = $derived(ancestors[0] ? replyTree(ancestors[0].id, others) : []);
 
   async function reply(e: SubmitEvent) {
     e.preventDefault();
@@ -102,8 +118,9 @@
 {:else if error}
   <div class="error">{error}</div>
 {:else if status}
-  {#each ancestors as a (a.id)}<div class="ancestor"><StatusCard status={a} /></div>{/each}
-  <StatusCard {status} detail />
+  <!-- The path from the thread's first post to this one, joined by a line. -->
+  {#each ancestors as a (a.id)}<div class="step"><StatusCard status={a} /></div>{/each}
+  <div class:step-end={ancestors.length > 0}><StatusCard {status} detail /></div>
   <section class="card discussion">
     {#if auth.current}
       {#if writing || draft}
@@ -122,13 +139,35 @@
     <div class="bar meta">{descendants.length} replies</div>
     <Replies nodes={tree} opId={status.account.id} onreply={(s) => (descendants = [...descendants, s])} />
   </section>
+  {#if others.length}
+    <section class="card discussion">
+      <button class="others meta" aria-expanded={showOthers} onclick={() => (showOthers = !showOthers)}>
+        {showOthers ? "Hide" : "Show"} {others.length} other {others.length === 1 ? "reply" : "replies"} in this thread
+      </button>
+      {#if showOthers}
+        <Replies nodes={otherTree} opId={ancestors[0]!.account.id} onreply={(s) => (others = [...others, s])} />
+      {/if}
+    </section>
+  {/if}
 {:else}
   <div class="empty">Loading…</div>
 {/if}
 
 <style>
   .pad { padding: var(--pad) calc(var(--pad) + 4px); }
-  .ancestor { opacity: 0.85; }
+  /* The path, as Twitter draws it: a line from under each avatar, across the gap, into the next. */
+  .step, .step-end { position: relative; }
+  .step :global(.card), .step-end :global(.card) { position: relative; }
+  .step :global(.card)::before, .step-end :global(.card)::before {
+    content: ""; position: absolute; left: calc(var(--pad) + 17px); width: 2px; background: var(--line);
+  }
+  .step :global(.card)::before { top: calc(var(--pad) + 42px); bottom: 0; }
+  .step-end :global(.card)::before { top: 0; height: calc(var(--pad) - 4px); }
+  .step::after {
+    content: ""; position: absolute; left: calc(var(--pad) + 18px); bottom: calc(-1 * var(--gap));
+    width: 2px; height: var(--gap); background: var(--line);
+  }
+  .others { display: block; width: 100%; padding: 4px 0; background: none; border: 0; text-align: left; font: inherit; color: var(--accent); cursor: pointer; }
   .discussion { padding: var(--pad) calc(var(--pad) + 4px) calc(var(--pad) + 4px); }
   .new { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
   .bar { padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
