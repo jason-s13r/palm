@@ -132,3 +132,18 @@ describe("Replies to direct messages", () => {
     expect((await eve.get(`/api/v1/statuses/${reply.id}`)).status).toBe(404);
   });
 });
+
+describe("Replies with no visibility", () => {
+  it("take their parent's", async () => {
+    const amy = await signedIn("visamy");
+    const quiet = await (await amy.post({ status: "followers only", visibility: "private" })).json<Status>();
+    const loud = await (await amy.post({ status: "for everyone" })).json<Status>();
+    const toLoud = await (await amy.post({ status: "still public", in_reply_to_id: loud.id })).json<Status>();
+    expect(toLoud.visibility).toBe("public");
+    const toQuiet = await (await amy.post({ status: "still followers only", in_reply_to_id: quiet.id })).json<Status>();
+    expect(toQuiet.visibility).toBe("private");
+    // Asking for a visibility is still respected.
+    const asked = await (await amy.post({ status: "unlisted on purpose", in_reply_to_id: loud.id, visibility: "unlisted" })).json<Status>();
+    expect(asked.visibility).toBe("unlisted");
+  });
+});

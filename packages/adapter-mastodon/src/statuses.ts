@@ -665,6 +665,9 @@ statusRoutes.post("/api/v1/statuses", async (c) => {
   }
   const parentAuthor = parent ? await accountById(db, parent.accountId) : null;
 
+  // A reply with no visibility of its own takes its parent's, so it's seen
+  // by no more people than what it answers (the Pixelfed app's comments send none).
+  if (parent && !text(params.visibility)) visibility = parent.visibility;
   const mentions = await resolveMentions(c, source);
   // A reply to a direct message stays one, between the same people. Apps that
   // send no visibility with a reply (the Pixelfed app's comments) would
