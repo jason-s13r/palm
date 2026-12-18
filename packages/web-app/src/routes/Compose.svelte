@@ -366,7 +366,8 @@
 
 <style>
   .pad { padding: var(--pad) calc(var(--pad) + 4px); }
-  .compose { display: flex; flex-direction: column; gap: 12px; }
+  /* Visible: the destination list hangs below the box, past the card's edge if it must. */
+  .compose { display: flex; flex-direction: column; gap: 12px; overflow: visible; }
   .who { display: flex; align-items: center; gap: 10px; }
   .me { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; flex: none; }
   .tool.vis { position: relative; width: auto; padding: 0 10px; gap: 6px; font-size: 14px; }
