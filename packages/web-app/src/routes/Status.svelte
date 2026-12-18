@@ -173,7 +173,7 @@
 
 {#snippet hidden(key: string, nodes: ReplyNode[], when: string, onPath: boolean)}
   <!-- Replies off the path, where they fall in time: hidden until asked for. -->
-  <div class="aside" class:step={onPath && !opened[key]}>
+  <div class="aside" class:step={onPath}>
     <button class="others meta" aria-expanded={!!opened[key]} onclick={() => (opened[key] = !opened[key])}>
       {opened[key] ? "Hide" : "Show"} {sizeOf(nodes)} {when} {sizeOf(nodes) === 1 ? "reply" : "replies"}
     </button>
@@ -193,7 +193,9 @@
   }
   .others { display: block; width: 100%; padding: 2px 0 2px calc(var(--pad) + 34px); background: none; border: 0; text-align: left; font: inherit; color: var(--accent); cursor: pointer; }
   .aside { display: flex; flex-direction: column; gap: 6px; }
-  .aside.step::after { bottom: calc(-1 * var(--gap)); height: calc(100% + 2 * var(--gap)); }
+  .aside.step::after { bottom: calc(-1 * var(--gap)); height: calc(100% + 2 * var(--gap)); z-index: 0; }
+  /* An opened group's card sits over the line, which shows in the gaps around it. */
+  .aside .card { position: relative; z-index: 1; }
   .discussion { padding: var(--pad) calc(var(--pad) + 4px) calc(var(--pad) + 4px); }
   .new { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
   .bar { padding: 0 0 6px; border-bottom: 1px solid var(--line-soft); }
