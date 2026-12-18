@@ -11,7 +11,8 @@
   import CommunityPostCard from "./CommunityPostCard.svelte";
   import HumanBadge from "./HumanBadge.svelte";
   import Icon from "./Icon.svelte";
-  import { fromAttachment, player } from "../lib/player.svelte.ts";
+  import { fromAttachment, lengthOf, player } from "../lib/player.svelte.ts";
+  import { duration as clock } from "../lib/api.ts";
 
   /** origin: the other server this came from, read from its own public timeline. */
   let { status: given, detail = false, origin }: { status: MStatus; detail?: boolean; origin?: string | undefined } = $props();
@@ -41,6 +42,18 @@
   const hidden = $derived(s.sensitive && !revealed);
   const images = $derived(s.media_attachments.filter((m) => m.type === "image" || m.type === "gifv"));
   const videos = $derived(s.media_attachments.filter((m) => m.type === "video" || m.type === "audio"));
+  // The first video goes in the queue from the actions row; each has its length on its still.
+  let lengths = $state<Record<string, number>>({});
+  $effect(() => {
+    for (const m of videos) {
+      if (m.type !== "video" || m.meta?.original?.duration) continue;
+      void lengthOf(m.url).then((n) => n && (lengths = { ...lengths, [m.url]: n }));
+    }
+  });
+  const lengthFor = (m: (typeof s.media_attachments)[number]) => m.meta?.original?.duration ?? lengths[m.url] ?? 0;
+  const firstVideo = $derived(videos.find((m) => m.type === "video"));
+  const queueItem = $derived(firstVideo ? { ...fromAttachment(firstVideo, s, href), duration: Math.round(lengthFor(firstVideo)) } : null);
+  const inQueue = $derived(!!queueItem && player.queue.some((x) => x.id === queueItem.id));
 
   const view = (i: number) =>
     lightbox.open(images.map((m) => ({ src: m.url, alt: m.description, original: m.remote_url ?? m.url })), i);
@@ -135,14 +148,13 @@
       <div class="media"><audio src={m.url} controls preload="none"></audio></div>
     {:else}
       <!-- Videos play in palm's player, so they keep going while you browse and can be queued. -->
-      {@const item = fromAttachment(m, s, href)}
-      {@const queued = player.queue.some((x) => x.id === item.id)}
+      {@const item = { ...fromAttachment(m, s, href), duration: Math.round(lengthFor(m)) }}
       <div class="media video">
         <button class="still" aria-label="Play video{m.description ? `: ${m.description}` : ""}" onclick={() => player.play(item)}>
           {#if m.preview_url}<img src={m.preview_url} alt={m.description ?? ""} loading="lazy" />{/if}
           <span class="play" aria-hidden="true"><Icon name="play" size={28} /></span>
+          {#if lengthFor(m)}<span class="dur mono">{clock(lengthFor(m))}</span>{/if}
         </button>
-        <button class="queue" aria-pressed={queued} aria-label={queued ? "Remove from the queue" : "Add to the queue"} onclick={() => (queued ? player.remove(item.id) : player.enqueue(item))}><Icon name="queue" size={16} />{queued ? "Queued" : "Queue"}</button>
       </div>
     {/if}
   {/each}
@@ -158,6 +170,7 @@
     <button class:on={s.reblogged} aria-pressed={!!s.reblogged} aria-label="Boost" onclick={() => toggle("reblog")}><Icon name="boost" size={16} />{count(s.reblogs_count)}</button>
     <button class:on={s.favourited} aria-pressed={!!s.favourited} aria-label="Favourite" onclick={() => toggle("favourite")}><Icon name="heart" size={16} />{count(s.favourites_count)}</button>
     <button class:on={s.bookmarked} aria-pressed={!!s.bookmarked} aria-label="Save" onclick={() => toggle("bookmark")}><Icon name="bookmark" size={16} /></button>
+    {#if queueItem}<button class:on={inQueue} aria-pressed={inQueue} aria-label={inQueue ? "Remove from the queue" : "Add to the queue"} onclick={() => (inQueue ? player.remove(queueItem.id) : player.enqueue(queueItem))}><Icon name="queue" size={16} />{inQueue ? "queued" : "queue"}</button>{/if}
   </footer>
 </article>
 {/if}
@@ -178,11 +191,10 @@
   details summary { cursor: pointer; font-weight: 600; }
   .media { margin: 10px calc(var(--pad) * -1) 0; display: block; }
   .media.video { position: relative; aspect-ratio: 16 / 9; background: #26272a; overflow: hidden; }
+  .dur { position: absolute; right: 8px; bottom: 8px; background: rgb(0 0 0 / 0.8); color: #fff; font-size: 12px; padding: 1px 5px; border-radius: 4px; }
   .media.video .still { display: block; width: 100%; height: 100%; padding: 0; }
   .media.video img { width: 100%; height: 100%; max-height: none; }
   .media.video .play { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; filter: drop-shadow(0 1px 4px rgb(0 0 0 / 0.5)); }
-  .media.video .queue { position: absolute; left: 8px; bottom: 8px; height: 30px; padding: 0 10px; border-radius: 15px; display: flex; align-items: center; gap: 5px; background: rgb(0 0 0 / 0.6); color: #fff; font-size: 12px; font-weight: 600; }
-  .media.video .queue[aria-pressed="true"] { background: var(--accent); }
   .media audio { width: 100%; }
   .media img { display: block; width: 100%; max-height: 640px; object-fit: cover; background: var(--sunk); }
   .media.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }

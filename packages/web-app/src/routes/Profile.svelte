@@ -22,6 +22,19 @@
   let tab = $state<"posts" | "media" | "comments">("posts");
   let comments = $state<LCommentView[]>([]);
   let commentPage = $state(1);
+  /** Replies tab: Lemmy comments and Mastodon replies together, newest first. */
+  let replies = $state<MStatus[]>([]);
+  let repliesFrom = $state<string | undefined>(undefined);
+  let commentsDone = $state(false);
+  let repliesDone = $state(false);
+  type Reply = { key: string; at: string; comment?: LCommentView; status?: MStatus };
+  const replyItems = $derived.by((): Reply[] => {
+    const seen = new Set(comments.map((c) => c.comment.ap_id).filter(Boolean));
+    return [
+      ...comments.map((c) => ({ key: `c${c.comment.id}`, at: c.comment.published, comment: c })),
+      ...replies.filter((r) => !seen.has(r.uri ?? "")).map((r) => ({ key: `s${r.id}`, at: r.created_at, status: r })),
+    ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  });
   let more = $state(false);
   let lists = $state<MList[]>([]);
   let error = $state("");
@@ -60,12 +73,24 @@
     loading = true;
     try {
       if (tab === "comments") {
-        // A Lemmy profile's comments, newest first.
+        // Lemmy comments and Mastodon replies: each source pages on its own.
+        const id = account.id;
         const at = reset ? 1 : commentPage + 1;
-        const got = (await lemmy.personComments(account.acct, at).catch(() => ({ comments: [] }))).comments;
-        comments = appendUnique(reset ? [] : comments, got, (c) => c.comment.id);
-        commentPage = at;
-        done = got.length < 20;
+        const [gotComments, gotStatuses] = await Promise.all([
+          !reset && commentsDone ? Promise.resolve(null) : lemmy.personComments(account.acct, at).then((x) => x.comments, () => [] as LCommentView[]),
+          !reset && repliesDone ? Promise.resolve(null) : mastodon.accountPostsAndReplies(id, reset ? undefined : repliesFrom).catch(() => [] as MStatus[]),
+        ]);
+        if (gotComments) {
+          comments = appendUnique(reset ? [] : comments, gotComments, (c) => c.comment.id);
+          commentPage = at;
+          commentsDone = gotComments.length < 20;
+        }
+        if (gotStatuses) {
+          replies = appendUnique(reset ? [] : replies, gotStatuses.filter((x) => x.in_reply_to_id), (x) => x.id);
+          repliesFrom = gotStatuses.at(-1)?.id ?? repliesFrom;
+          repliesDone = gotStatuses.length === 0;
+        }
+        done = commentsDone && repliesDone;
         return;
       }
       const max = reset ? undefined : statuses.at(-1)?.id;
@@ -191,13 +216,15 @@
     <nav class="tabs" aria-label="Profile sections">
       <button aria-pressed={tab === "posts"} onclick={() => (tab = "posts")}>Posts</button>
       <button aria-pressed={tab === "media"} onclick={() => (tab = "media")}>Media</button>
-      <button aria-pressed={tab === "comments"} onclick={() => (tab = "comments")}>Comments</button>
+      <button aria-pressed={tab === "comments"} onclick={() => (tab = "comments")}>Replies</button>
     </nav>
   </section>
   {#if tab === "comments"}
-    {#each comments as c (c.comment.id)}<CommentRow view={c} />{/each}
-    {#if !loading && !comments.length}<div class="empty">No comments yet.</div>{/if}
-    {#if comments.length && !done}<button class="btn quiet more" disabled={loading} onclick={() => load()}>{loading ? "Loading…" : "Load more"}</button>{/if}
+    {#each replyItems as r (r.key)}
+      {#if r.comment}<CommentRow view={r.comment} />{:else if r.status}<StatusCard status={r.status} />{/if}
+    {/each}
+    {#if !loading && !replyItems.length}<div class="empty">No replies yet.</div>{/if}
+    {#if replyItems.length && !done}<button class="btn quiet more" disabled={loading} onclick={() => load()}>{loading ? "Loading…" : "Load more"}</button>{/if}
   {:else if tab === "media"}
     <!-- Pixelfed's grid: the first picture of each post, square. -->
     <div class="grid">

@@ -147,6 +147,8 @@ export const mastodon = {
   lookup: (acct: string) => get<MAccount>("/api/v1/accounts/lookup", { acct }),
   accountStatuses: (id: string, max_id?: string, only_media = false) =>
     get<MStatus[]>(`/api/v1/accounts/${id}/statuses`, { max_id, limit: 20, exclude_replies: true, only_media: only_media || undefined }),
+  /** Someone's posts with their replies, for picking the replies out. */
+  accountPostsAndReplies: (id: string, max_id?: string) => get<MStatus[]>(`/api/v1/accounts/${id}/statuses`, { max_id, limit: 40 }),
   lists: () => get<MList[]>("/api/v1/lists"),
   createList: (title: string) => post<MList>("/api/v1/lists", { title }),
   renameList: (id: string, title: string) => put<MList>(`/api/v1/lists/${id}`, { title }),
@@ -240,7 +242,7 @@ export interface LPostView {
 }
 
 export interface LCommentView {
-  comment: { id: number; content: string; published: string; path: string; deleted: boolean; removed: boolean; post_id: number };
+  comment: { id: number; content: string; published: string; path: string; deleted: boolean; removed: boolean; post_id: number; ap_id?: string };
   creator: LPerson;
   post: LPost;
   counts: { score: number; child_count: number };

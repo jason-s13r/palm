@@ -4,6 +4,7 @@
   import Icon from "./components/Icon.svelte";
   import Menu from "./components/Menu.svelte";
   import Lightbox from "./components/Lightbox.svelte";
+  import HumanCard from "./components/HumanCard.svelte";
   import PlayerHost from "./components/PlayerHost.svelte";
   import { acctOf, lemmy, mastodon, type LCommunityView, type MList } from "./lib/api.ts";
   import { prefs } from "./lib/prefs.svelte.ts";
@@ -146,6 +147,7 @@
   <div class="column">
     <PlayerHost />
     <Lightbox />
+    <HumanCard />
     <main>
       <BackBar />
       {#if r.name === "home"}

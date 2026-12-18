@@ -153,3 +153,31 @@ export function sourceOf(video: Playable): { hls?: string; file?: string } {
   const files = [...(video.files ?? [])].sort((a, b) => b.resolution.id - a.resolution.id);
   return { ...(hls ? { hls } : {}), ...(files[0] ? { file: files[0].fileUrl } : {}) };
 }
+
+const lengths = new Map<string, Promise<number>>();
+
+/**
+ * A video file's length, read from its header by a <video> that loads only
+ * that much, for stills whose post doesn't say. Kept for the visit.
+ */
+export function lengthOf(url: string): Promise<number> {
+  let found = lengths.get(url);
+  if (!found) {
+    found = new Promise<number>((resolve) => {
+      const v = document.createElement("video");
+      v.preload = "metadata";
+      v.muted = true;
+      const done = (n: number) => {
+        resolve(Number.isFinite(n) ? n : 0);
+        v.removeAttribute("src");
+        v.load();
+      };
+      v.onloadedmetadata = () => done(v.duration);
+      v.onerror = () => done(0);
+      setTimeout(() => done(0), 15000);
+      v.src = url;
+    });
+    lengths.set(url, found);
+  }
+  return found;
+}

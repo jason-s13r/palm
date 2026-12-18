@@ -1,5 +1,6 @@
 <script lang="ts">
   import { humans } from "../lib/humans.svelte.ts";
+  import { humanCard } from "../lib/human-card.svelte.ts";
   import Icon from "./Icon.svelte";
 
   let { url, size = 15 }: { url: string | null | undefined; size?: number } = $props();
@@ -18,14 +19,24 @@
 </script>
 
 {#if human}
-  <span class="human hop-{Math.min(human.hops, 3)}" {title} role="img" aria-label={title}>
+  <!-- Inside name links, so a span that acts as a button rather than a nested <button>. -->
+  <span
+    class="human hop-{Math.min(human.hops, 3)}"
+    {title}
+    role="button"
+    tabindex="0"
+    aria-label="{title}. What this means"
+    data-no-open
+    onclick={(e) => (e.preventDefault(), e.stopPropagation(), url && humanCard.show(url, human))}
+    onkeydown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), e.stopPropagation(), url && humanCard.show(url, human))}
+  >
     <Icon name="human" size={size - 3} />
     {#if human.hops >= 2}<span class="n">{human.hops}</span>{/if}
   </span>
 {/if}
 
 <style>
-  .human { display: inline-flex; align-items: center; gap: 1px; height: 17px; min-width: 17px; padding: 0 3px; border-radius: 9px; vertical-align: -3px; margin-left: 4px; font-size: 10px; font-weight: 700; line-height: 1; flex-shrink: 0; }
+  .human { cursor: pointer; display: inline-flex; align-items: center; gap: 1px; height: 17px; min-width: 17px; padding: 0 3px; border-radius: 9px; vertical-align: -3px; margin-left: 4px; font-size: 10px; font-weight: 700; line-height: 1; flex-shrink: 0; }
   .human :global(svg) { stroke-width: 2.4; }
   .hop-0 { background: var(--ink); color: var(--bg); }
   .hop-1 { background: var(--accent); color: var(--accent-ink); }
