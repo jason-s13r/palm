@@ -45,7 +45,7 @@
    * back-and-forth stays flat; one that came later steps in under it.
    */
   const rows = $derived.by(() => {
-    if (!threaded) return messages.map((m, i) => ({ m, depth: 0, pull: null as "left" | "right" | null, prev: messages[i - 1] }));
+    if (!threaded) return messages.map((m, i) => ({ m, depth: 0, pull: null as "left" | "right" | null, far: 0, prev: messages[i - 1] }));
     const kids = new Map<string, DirectMessage[]>();
     const roots: DirectMessage[] = [];
     for (const m of messages) {
@@ -54,17 +54,30 @@
       else roots.push(m);
     }
     // pull: the side of the message a sub-thread answers, which the sub-thread sits against.
-    const out: { m: DirectMessage; depth: number; pull: "left" | "right" | null; prev: DirectMessage | undefined }[] = [];
+    const out: { m: DirectMessage; depth: number; pull: "left" | "right" | null; far: number; prev: DirectMessage | undefined }[] = [];
     const walk = (m: DirectMessage, depth: number, pull: "left" | "right" | null) => {
-      out.push({ m, depth, pull, prev: out.at(-1)?.m });
+      out.push({ m, depth, pull, far: 0, prev: out.at(-1)?.m });
       const answers = kids.get(m.id) ?? [];
       const next = messages[messages.indexOf(m) + 1];
       for (const a of answers) {
         if (answers.length === 1 && a === next) walk(a, depth, pull);
-        else walk(a, Math.min(depth + 1, 3), m.isAuthor ? "right" : "left");
+        // A sub-thread keeps the side its first step took; deeper levels step in further on it.
+        else walk(a, Math.min(depth + 1, 4), pull ?? (m.isAuthor ? "right" : "left"));
       }
     };
     for (const m of roots) walk(m, 0, null);
+    // Each sub-thread starts narrow and widens with how deep it goes: a 60% box, 12% more a level.
+    for (let i = 0; i < out.length; ) {
+      if (out[i]!.depth === 0) {
+        i++;
+        continue;
+      }
+      let j = i;
+      while (j < out.length && out[j]!.depth > 0) j++;
+      const deepest = Math.max(...out.slice(i, j).map((x) => x.depth));
+      for (let k = i; k < j; k++) out[k]!.far = Math.max(0, 40 - (deepest - 1) * 12);
+      i = j;
+    }
     return out;
   });
 
@@ -181,12 +194,12 @@
 <div class="messages" bind:this={scroller} onscroll={() => scroller && scroller.scrollTop < 120 && void loadOlder()}>
   {#if error}<p class="error">{error}</p>{/if}
   {#if thread && !older}<p class="start">Direct messages with {thread.name}. Only the two of you see them, as with any direct post.</p>{/if}
-  {#each rows as { m, depth, pull, prev } (m.id)}
+  {#each rows as { m, depth, pull, far, prev } (m.id)}
     {#if !threaded && (!prev || dayOf(prev.created_at) !== dayOf(m.created_at))}
       <div class="day"><span>{new Date(m.created_at).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}</span></div>
     {/if}
     {@const q = quoted(m, prev)}
-    <div class="row" class:mine={m.isAuthor} class:lit={lit === m.id} class:threaded class:nested={threaded && depth > 0} class:pull-right={pull === "right"} style={threaded && depth > 0 ? `--in: ${depth * 16}px; --narrow: ${depth * 44}px` : undefined} id="dm-{m.id}">
+    <div class="row" class:mine={m.isAuthor} class:lit={lit === m.id} class:threaded class:nested={threaded && depth > 0} class:pull-right={pull === "right"} style={threaded && depth > 0 ? `--in: ${12 + (depth - 1) * 16}px; --narrow: ${far}%` : undefined} id="dm-{m.id}">
       <div class="bubble" tabindex="-1">
         {#if q}
           <button class="quote" onclick={() => jumpTo(q.id)} title="Go to the message it answers">
