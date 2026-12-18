@@ -147,28 +147,25 @@
     {#if i < ancestors.length}
       <div class="step"><StatusCard status={a} /></div>
     {:else}
-      <div class:step-end={ancestors.length > 0}><StatusCard {status} detail /></div>
+      <div class:step-end={ancestors.length > 0}><StatusCard {status} detail onreply={() => (auth.current ? (writing = true) : beginSignIn())} /></div>
     {/if}
     {#if aside?.after.length && i < ancestors.length}{@render hidden(`after:${a.id}`, aside.after, "later", true)}{/if}
   {/each}
-  <section class="card discussion">
-    {#if auth.current}
-      {#if writing || draft}
+  {#if writing || draft}
+    <section class="card discussion">
       <form class="new" onsubmit={reply}>
-        <label class="meta" for="reply">reply as {auth.current.acct}</label>
+        <label class="meta" for="reply">reply as {auth.current?.acct}</label>
         <Editor id="reply" autofocus bind:value={draft} placeholder="Write a reply" />
         <div class="row"><button class="btn primary" disabled={sending || !draft.trim()}>Reply</button><button type="button" class="btn quiet" onclick={() => ((writing = false), (draft = ""))}>Cancel</button></div>
       </form>
-      {:else}
-        <!-- The box opens when wanted, so the thread starts sooner. -->
-        <button class="open-box" onclick={() => (writing = true)}>Write a reply…</button>
-      {/if}
-    {:else}
-      <p class="muted">Sign in to reply. <button class="btn" onclick={() => beginSignIn()}>Sign in</button></p>
-    {/if}
-    <div class="bar meta">{descendants.length} replies</div>
+    </section>
+  {/if}
+  {#if tree.length}
+  <section class="card discussion">
+    <div class="bar meta">{descendants.length} {descendants.length === 1 ? "reply" : "replies"}</div>
     <Replies nodes={tree} opId={status.account.id} onreply={(s) => (descendants = [...descendants, s])} />
   </section>
+  {/if}
   {#if status && asides.get(status.id)?.after.length}{@render hidden(`after:${status.id}`, asides.get(status.id)!.after, "later", false)}{/if}
 {:else}
   <div class="empty">Loading…</div>
@@ -199,7 +196,6 @@
   .aside.step::after { bottom: calc(-1 * var(--gap)); height: calc(100% + 2 * var(--gap)); }
   .discussion { padding: var(--pad) calc(var(--pad) + 4px) calc(var(--pad) + 4px); }
   .new { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
-  .bar { padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
-  .open-box { display: block; width: 100%; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--card, transparent); color: var(--muted); font: inherit; }
+  .bar { padding: 0 0 6px; border-bottom: 1px solid var(--line-soft); }
   .new .row { display: flex; gap: 8px; }
 </style>

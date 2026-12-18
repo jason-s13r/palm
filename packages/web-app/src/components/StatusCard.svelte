@@ -18,7 +18,12 @@
   import { duration as clock } from "../lib/api.ts";
 
   /** origin: the other server this came from, read from its own public timeline. */
-  let { status: given, detail = false, origin }: { status: MStatus; detail?: boolean; origin?: string | undefined } = $props();
+  let {
+    status: given,
+    detail = false,
+    origin,
+    onreply,
+  }: { status: MStatus; detail?: boolean; origin?: string | undefined; onreply?: (() => void) | undefined } = $props();
 
   const boostedBy = $derived(given.reblog ? given.account : null);
   let local = $state<MStatus | null>(null);
@@ -225,7 +230,11 @@
     </div>
   {/if}
   <footer class="actions">
-    <a href={href} aria-label="Replies, {s.replies_count}"><Icon name="reply" size={16} />{count(s.replies_count)}</a>
+    {#if onreply}
+      <button aria-label="Reply ({s.replies_count} so far)" onclick={(e) => (e.stopPropagation(), onreply())}><Icon name="reply" size={16} />{count(s.replies_count)}</button>
+    {:else}
+      <a href={href} aria-label="Replies, {s.replies_count}"><Icon name="reply" size={16} />{count(s.replies_count)}</a>
+    {/if}
     <button class:on={s.reblogged} aria-pressed={!!s.reblogged} aria-label="Boost" onclick={() => toggle("reblog")}><Icon name="boost" size={16} />{count(s.reblogs_count)}</button>
     <button class:on={s.favourited} aria-pressed={!!s.favourited} aria-label="Favourite" onclick={() => toggle("favourite")}><Icon name="heart" size={16} />{count(s.favourites_count)}</button>
     <span class="react-wrap">
