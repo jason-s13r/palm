@@ -34,19 +34,28 @@
   let replyingTo = $state<string | null>(null);
   let draft = $state("");
   let sending = $state(false);
-  let favs = $state<Record<string, { on: boolean; n: number }>>({});
+  /** Each reply's favourite, boost and save, as changed here (the thread isn't reloaded). */
+  type Marks = { favourited: boolean; favourites_count: number; reblogged: boolean; reblogs_count: number; bookmarked: boolean };
+  let marks = $state<Record<string, Marks>>({});
+  const marksOf = (s: MStatus): Marks =>
+    marks[s.id] ?? { favourited: !!s.favourited, favourites_count: s.favourites_count, reblogged: !!s.reblogged, reblogs_count: s.reblogs_count, bookmarked: !!s.bookmarked };
 
-  const favOf = (s: MStatus) => favs[s.id] ?? { on: !!s.favourited, n: s.favourites_count };
-
-  async function favourite(s: MStatus) {
+  async function toggle(s: MStatus, kind: "favourite" | "reblog" | "bookmark") {
     if (!auth.current) return beginSignIn();
-    const was = favOf(s);
-    favs[s.id] = { on: !was.on, n: was.n + (was.on ? -1 : 1) };
+    const was = marksOf(s);
+    const next = { ...was };
+    if (kind === "favourite") (next.favourited = !was.favourited), (next.favourites_count += was.favourited ? -1 : 1);
+    if (kind === "reblog") (next.reblogged = !was.reblogged), (next.reblogs_count += was.reblogged ? -1 : 1);
+    if (kind === "bookmark") next.bookmarked = !was.bookmarked;
+    marks[s.id] = next;
     try {
-      const updated = await mastodon.favourite(s.id, !was.on);
-      favs[s.id] = { on: !!updated.favourited, n: updated.favourites_count };
+      const on = kind === "favourite" ? next.favourited : kind === "reblog" ? next.reblogged : next.bookmarked;
+      const updated = await mastodon[kind](s.id, on);
+      // A boost answers with the boost; the post it boosted carries the counts.
+      const u = kind === "reblog" && updated.reblog ? updated.reblog : updated;
+      marks[s.id] = { favourited: !!u.favourited, favourites_count: u.favourites_count, reblogged: !!u.reblogged, reblogs_count: u.reblogs_count, bookmarked: !!u.bookmarked };
     } catch {
-      favs[s.id] = was;
+      marks[s.id] = was;
     }
   }
 
@@ -67,7 +76,7 @@
 
 {#each nodes as node (node.status.id)}
   {@const s = node.status}
-  {@const fav = favOf(s)}
+  {@const m = marksOf(s)}
   <div class="reply">
     <div class="head meta">
       <button class="fold" aria-label={collapsed[s.id] ? "Expand thread" : "Collapse thread"} onclick={() => (collapsed[s.id] = !collapsed[s.id])}>[{collapsed[s.id] ? "+" : "−"}]</button>
@@ -85,8 +94,12 @@
         </div>
       {/if}
       <div class="actions">
-        <button class:on={fav.on} aria-pressed={fav.on} aria-label="Favourite" onclick={() => favourite(s)}><Icon name="heart" size={14} />{count(fav.n)}</button>
-        <button onclick={() => (auth.current ? (replyingTo = replyingTo === s.id ? null : s.id) : beginSignIn())}><Icon name="reply" size={15} /></button>
+        <button aria-label="Reply, {s.replies_count}" aria-expanded={replyingTo === s.id} onclick={() => (auth.current ? (replyingTo = replyingTo === s.id ? null : s.id) : beginSignIn())}><Icon name="reply" size={15} />{count(s.replies_count)}</button>
+        {#if s.visibility === "public" || s.visibility === "unlisted"}
+          <button class:on={m.reblogged} aria-pressed={m.reblogged} aria-label="Boost" onclick={() => toggle(s, "reblog")}><Icon name="boost" size={15} />{count(m.reblogs_count)}</button>
+        {/if}
+        <button class:on={m.favourited} aria-pressed={m.favourited} aria-label="Favourite" onclick={() => toggle(s, "favourite")}><Icon name="heart" size={15} />{count(m.favourites_count)}</button>
+        <button class:on={m.bookmarked} aria-pressed={m.bookmarked} aria-label="Save" onclick={() => toggle(s, "bookmark")}><Icon name="bookmark" size={15} /></button>
         <a href={statusHref(s)} aria-label="Link to this reply"><Icon name="link" size={15} /></a>
       </div>
       {#if replyingTo === s.id}
