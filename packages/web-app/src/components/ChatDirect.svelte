@@ -40,9 +40,9 @@
 
   const byIdMap = $derived(new Map(messages.map((m) => [m.id, m])));
   /**
-   * The rows to show. Threaded: replies under what they answer; a reply that's
-   * the only answer carries on at the same level, so a back-and-forth stays
-   * flat and only a branch steps in.
+   * The rows to show. Threaded: replies under what they answer. A reply that
+   * came straight after what it answers carries on at the same level, so a
+   * back-and-forth stays flat; one that came later steps in under it.
    */
   const rows = $derived.by(() => {
     if (!threaded) return messages.map((m, i) => ({ m, depth: 0, prev: messages[i - 1] }));
@@ -57,7 +57,8 @@
     const walk = (m: DirectMessage, depth: number) => {
       out.push({ m, depth, prev: out.at(-1)?.m });
       const answers = kids.get(m.id) ?? [];
-      for (const a of answers) walk(a, answers.length > 1 ? Math.min(depth + 1, 4) : depth);
+      const next = messages[messages.indexOf(m) + 1];
+      for (const a of answers) walk(a, answers.length === 1 && a === next ? depth : Math.min(depth + 1, 4));
     };
     for (const m of roots) walk(m, 0);
     return out;
@@ -181,7 +182,7 @@
       <div class="day"><span>{new Date(m.created_at).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}</span></div>
     {/if}
     {@const q = quoted(m, prev)}
-    <div class="row" class:mine={m.isAuthor} class:lit={lit === m.id} class:nested={depth > 0} style:--depth={depth} id="dm-{m.id}">
+    <div class="row" class:mine={m.isAuthor} class:lit={lit === m.id} class:threaded class:nested={threaded && depth > 0} style="margin-left: {threaded ? depth * 24 : 0}px" id="dm-{m.id}">
       <div class="bubble" tabindex="-1">
         {#if q}
           <button class="quote" onclick={() => jumpTo(q.id)} title="Go to the message it answers">
@@ -244,7 +245,11 @@
   .bubble:hover .acts, .bubble:focus-within .acts, .bubble:focus .acts { visibility: visible; }
   .quote { display: flex; align-items: center; gap: 4px; width: 100%; margin: 0 0 4px; padding: 3px 8px; border: 0; border-left: 3px solid var(--accent); border-radius: 6px; background: var(--sunk); color: var(--ink-2); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
   .quote span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .row.nested { margin-left: calc(var(--depth) * 14px); padding-left: 8px; border-left: 2px solid var(--line); }
+  /* Threaded: everyone's messages from the left, each answer stepped in under what it answers. */
+  .row.threaded { justify-content: flex-start; }
+  .row.nested { position: relative; padding-left: 12px; }
+  .row.nested::before { content: ""; position: absolute; left: 0; top: -3px; bottom: 50%; width: 10px; border-left: 2px solid var(--line); border-bottom: 2px solid var(--line); border-bottom-left-radius: 8px; }
+  .row.threaded .bubble { max-width: min(86%, 520px); }
   .row.lit .bubble { box-shadow: 0 0 0 2px var(--accent); transition: box-shadow 0.3s; }
   .view { margin-left: auto; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; color: var(--ink-2); background: none; }
   .view[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
