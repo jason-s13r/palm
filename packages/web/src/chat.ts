@@ -26,6 +26,29 @@ import {
   setChatChannelPrivate,
   visibleChannelIds,
   voteChatPoll,
+  voteRemoteChatPoll,
+  chatChannelAccessIds,
+  chatRoles,
+  chatRoleById,
+  createChatRole,
+  updateChatRole,
+  deleteChatRole,
+  chatMemberRoleIds,
+  setChatMemberRoles,
+  chatChannelRoleIds,
+  setChatChannelRole,
+  setChatChannelEncrypted,
+  registerChatDevice,
+  chatDevicesOf,
+  chatDevicesByIds,
+  chatDeviceByUuid,
+  revokeChatDevice,
+  putChatKeyShares,
+  chatKeySharesFor,
+  requestChatKeys,
+  chatKeyRequestsFor,
+  type ChatDevice,
+  type ChatGroupRole,
   type ChatPoll,
   type ChatThread,
   chatWebhooksOf,
@@ -144,6 +167,8 @@ const channelView = (ch: ChatChannel, extra: { unread?: number; mentions?: numbe
   category_id: ch.categoryId ? String(ch.categoryId) : null,
   position: ch.position,
   private: ch.private,
+  encrypted: ch.encrypted,
+  voice_encrypted: ch.voiceEncrypted,
   url: ch.apId,
   ...("unread" in extra ? { unread: extra.unread ?? 0, mentions: extra.mentions ?? 0, last_read_id: String(extra.last_read_id ?? 0) } : {}),
   ...("last" in extra ? { last_message: extra.last ?? null } : {}),
@@ -183,7 +208,12 @@ async function messageViews(c: C, messages: ChatMessage[]) {
     const author = authors.get(m.accountId);
     const reply = m.replyTo ? replies.get(m.replyTo) : undefined;
     const replyAuthor = reply ? authors.get(reply.accountId) : undefined;
-    const shown = author ? accountView(ctx, author) : null;
+    // A message its group sent itself (a bot's or webhook's elsewhere) has no account here.
+    const shown = author
+      ? accountView(ctx, author)
+      : m.authorName
+        ? { id: "0", username: m.authorName, acct: m.authorName, display_name: m.authorName, avatar: m.authorAvatar ?? urls.avatar(ctx.host, m.apId), url: null }
+        : null;
     return {
       id: String(m.id),
       channel_id: String(m.channelId),
@@ -192,14 +222,18 @@ async function messageViews(c: C, messages: ChatMessage[]) {
       // A webhook's message shows under the name and picture its sender gave.
       account: shown && m.authorName ? { ...shown, display_name: m.authorName, avatar: m.authorAvatar ?? shown.avatar } : shown,
       webhook: m.webhookId !== null || m.authorName !== null,
-      content: m.deleted ? "" : m.contentHtml,
-      text: m.deleted ? "" : m.source,
+      content: m.deleted || m.encrypted ? "" : m.contentHtml,
+      text: m.deleted || m.encrypted ? "" : m.source,
+      // End-to-end encrypted: the envelope browsers here decrypt; null when it came from another instance (unreadable).
+      encrypted: m.encrypted,
+      envelope: m.encrypted && !m.deleted ? envelopeOf(m.source) : null,
       attachments: m.deleted ? [] : m.attachments.map((a) => ({ url: a.url, type: a.mediaType, description: a.name, width: a.width ?? null, height: a.height ?? null })),
       reply_to: reply
         ? {
             id: String(reply.id),
             account: replyAuthor ? { acct: accountView(ctx, replyAuthor).acct, display_name: replyAuthor.displayName || replyAuthor.username } : null,
-            text: reply.deleted ? "" : reply.source.slice(0, 140),
+            text: reply.deleted || reply.encrypted ? "" : reply.source.slice(0, 140),
+            encrypted: reply.encrypted,
             deleted: reply.deleted,
           }
         : null,
@@ -215,6 +249,44 @@ async function messageViews(c: C, messages: ChatMessage[]) {
       mine: m.accountId === me.id,
     };
   });
+}
+
+/** An encrypted message's envelope, as its sender's browser made it. */
+interface Envelope {
+  v: 1;
+  /** The sender's session (its key is shared per device). */
+  s: string;
+  /** The message's index in the session. */
+  n: number;
+  /** The sending device. */
+  d: number;
+  iv: string;
+  ct: string;
+  sig: string;
+}
+
+const B64 = /^[A-Za-z0-9+/_-]+={0,2}$/;
+
+/** An envelope as sent, checked for shape and size; palm can't read inside it. */
+function envelopeFrom(v: unknown): Envelope | null {
+  if (typeof v !== "object" || v === null) return null;
+  const e = v as Record<string, unknown>;
+  const ok =
+    typeof e.s === "string" && /^[0-9A-Za-z-]{8,64}$/.test(e.s) &&
+    Number.isInteger(e.n) && (e.n as number) >= 0 && (e.n as number) < 1_000_000 &&
+    Number.isInteger(e.d) && (e.d as number) > 0 &&
+    typeof e.iv === "string" && B64.test(e.iv) && e.iv.length <= 32 &&
+    typeof e.ct === "string" && B64.test(e.ct) && e.ct.length <= 24_000 &&
+    typeof e.sig === "string" && B64.test(e.sig) && e.sig.length <= 200;
+  return ok ? { v: 1, s: e.s as string, n: e.n as number, d: e.d as number, iv: e.iv as string, ct: e.ct as string, sig: e.sig as string } : null;
+}
+
+function envelopeOf(source: string): Envelope | null {
+  try {
+    return envelopeFrom(JSON.parse(source));
+  } catch {
+    return null;
+  }
 }
 
 const threadView = (t: ChatThread, count: number, lastAt: number | null) => ({
@@ -269,7 +341,7 @@ async function writable(c: C, channelId: number | null) {
 async function canSeeChannel(c: C, channel: ChatChannel, server: ChatServer, member: ChatMember | null): Promise<boolean> {
   if (!channel.private || !server.local) return true;
   if (member && (member.role === "owner" || member.role === "admin")) return true;
-  return (await chatChannelMemberIds(c.env.bindings.DB, channel.id)).includes(c.get("account").id);
+  return (await chatChannelAccessIds(c.env.bindings.DB, channel.id)).includes(c.get("account").id);
 }
 
 /** A channel's messages (or a thread's), to read, if the signed-in person may. */
@@ -398,11 +470,20 @@ async function fullServer(c: C, id: number) {
   const channels = all.filter((ch) => visible.has(ch.id));
   const members = await chatMembers(db, server.id, 200);
   const owners = await accountsByIds(db, members.map((m) => m.accountId));
+  const roles = await chatRoles(db, server.id);
+  const held = await chatMemberRoleIds(db, server.id);
+  const channelRoles = new Map(await Promise.all(channels.filter((ch) => ch.private).map(async (ch) => [ch.id, await chatChannelRoleIds(db, ch.id)] as const)));
   return {
     ...serverView(server, member),
-    channels: channels.map((ch) => channelView(ch)),
+    channels: channels.map((ch) => ({ ...channelView(ch), role_ids: (channelRoles.get(ch.id) ?? []).map(String) })),
+    roles: roles.map(roleView),
     emojis: (await chatEmojis(db, server.id)).map((e) => ({ shortcode: e.shortcode, url: e.url })),
-    members: members.map((m) => ({ account: owners.get(m.accountId) ? accountView(c.env, owners.get(m.accountId)!) : null, role: m.role, joined_at: iso(m.joinedAt) })),
+    members: members.map((m) => ({
+      account: owners.get(m.accountId) ? accountView(c.env, owners.get(m.accountId)!) : null,
+      role: m.role,
+      role_ids: (held.get(m.accountId) ?? []).map(String),
+      joined_at: iso(m.joinedAt),
+    })),
     invites: manages(server, member)
       ? (await chatInvitesOf(db, server.id)).filter(inviteUsable).map((i) => ({
           code: i.code,
@@ -579,7 +660,7 @@ chatApi.post("/servers/:id/channels", async (c) => {
   const found = await seen(c, num(c.req.param("id")));
   if (!found) return error(c, 404, "There's no such group here");
   if (!manages(found.server, found.member)) return error(c, 403, "Only the group's admins can add channels");
-  const input = await body<{ name: string; kind: string; topic: string; private: boolean }>(c);
+  const input = await body<{ name: string; kind: string; topic: string; private: boolean; encrypted: boolean }>(c);
   const kind = input.kind === "category" ? "category" : "text";
   const name = kind === "category" ? (typeof input.name === "string" ? input.name.trim().slice(0, 50) : "") : channelName(input.name);
   if (!name) return error(c, 422, "A channel needs a name");
@@ -591,10 +672,11 @@ chatApi.post("/servers/:id/channels", async (c) => {
     topic: typeof input.topic === "string" ? input.topic.trim().slice(0, 300) || null : null,
     private: kind === "text" && input.private === true,
   });
+  if (kind === "text" && input.encrypted === true) await setChatChannelEncrypted(db, channel.id, true);
   await updateChatServer(db, found.server.id, {});
   c.env.activities.enqueue({ kind: "chat_server_updated", serverId: found.server.id });
   await changed(c, found.server.id, "server");
-  return c.json(channelView(channel));
+  return c.json(channelView((await chatChannelById(db, channel.id))!));
 });
 
 async function managedChannel(c: C) {
@@ -608,8 +690,10 @@ async function managedChannel(c: C) {
 chatApi.patch("/channels/:id", async (c) => {
   const found = await managedChannel(c);
   if (!found) return error(c, 404, "There's no such channel you can change");
-  const input = await body<{ name: string; topic: string | null; position: number; private: boolean }>(c);
+  const input = await body<{ name: string; topic: string | null; position: number; private: boolean; encrypted: boolean }>(c);
   if (typeof input.private === "boolean" && found.channel.kind === "text") await setChatChannelPrivate(c.env.bindings.DB, found.channel.id, input.private);
+  // End-to-end encryption, from now on: messages already sent stay as they are.
+  if (typeof input.encrypted === "boolean" && found.channel.kind === "text") await setChatChannelEncrypted(c.env.bindings.DB, found.channel.id, input.encrypted);
   const name = input.name === undefined ? undefined : found.channel.kind === "category" ? String(input.name).trim().slice(0, 50) : channelName(input.name);
   if (name === "") return error(c, 422, "A channel needs a name");
   await updateChatChannel(c.env.bindings.DB, found.channel.id, {
@@ -617,7 +701,8 @@ chatApi.patch("/channels/:id", async (c) => {
     topic: input.topic === null ? null : typeof input.topic === "string" ? input.topic.trim().slice(0, 300) || null : undefined,
     position: typeof input.position === "number" ? Math.max(0, Math.floor(input.position)) : undefined,
   });
-  c.env.activities.enqueue({ kind: "chat_server_updated", serverId: found.server.id });
+  await updateChatServer(c.env.bindings.DB, found.server.id, {});
+  c.env.activities.enqueue({ kind: "chat_server_updated", serverId: found.server.id, channelId: found.channel.id });
   await changed(c, found.server.id, "server");
   return c.json(channelView((await chatChannelById(c.env.bindings.DB, found.channel.id))!));
 });
@@ -691,7 +776,9 @@ function pollFrom(input: unknown): ChatPoll | null | "invalid" {
 async function send(c: C, found: NonNullable<Awaited<ReturnType<typeof writable>>>, thread: ChatThread | null) {
   const db = c.env.bindings.DB;
   const me = c.get("account");
-  const input = await body<{ content: string; reply_to: string; media_ids: string[]; poll: unknown }>(c);
+  const input = await body<{ content: string; reply_to: string; media_ids: string[]; poll: unknown; envelope: unknown; mentions: unknown }>(c);
+  if (found.channel.encrypted) return sendEncrypted(c, found, thread, input);
+  if (input.envelope !== undefined) return error(c, 422, "That channel isn't encrypted");
   const content = typeof input.content === "string" ? input.content.replace(/\s+$/, "").slice(0, MAX_MESSAGE) : "";
   const attachments = await attachmentsFrom(c, input.media_ids);
   if (attachments === null) return error(c, 422, "Those attachments can't be used");
@@ -720,6 +807,54 @@ async function send(c: C, found: NonNullable<Awaited<ReturnType<typeof writable>
   return c.json((await messageViews(c, [message!]))[0]);
 }
 
+/**
+ * A message in an encrypted channel: its sender's envelope, which palm stores
+ * and passes on unread. Only local channels are encrypted this way; people
+ * mentioned are named beside it, so they still hear about it.
+ */
+async function sendEncrypted(
+  c: C,
+  found: NonNullable<Awaited<ReturnType<typeof writable>>>,
+  thread: ChatThread | null,
+  input: Partial<{ reply_to: string; envelope: unknown; mentions: unknown; media_ids: unknown; poll: unknown }>,
+) {
+  const db = c.env.bindings.DB;
+  const me = c.get("account");
+  if (!found.server.local) return error(c, 403, "That channel is end-to-end encrypted on its home instance, so you can't write in it from here");
+  if (input.media_ids !== undefined || input.poll !== undefined) return error(c, 422, "Pictures and polls can't be sent in an encrypted channel yet");
+  const envelope = envelopeFrom(input.envelope);
+  if (!envelope) return error(c, 422, "That channel is end-to-end encrypted: send an envelope, not text");
+  const device = (await chatDevicesByIds(db, [envelope.d])).get(envelope.d);
+  if (!device || device.accountId !== me.id) return error(c, 422, "That envelope names a device that isn't yours");
+  const reply = input.reply_to ? await chatMessageById(db, num(String(input.reply_to)) ?? -1) : null;
+  const message = await createChatMessage(db, {
+    apId: urls.chatMessage(me.domain, crypto.randomUUID()),
+    serverId: found.server.id,
+    channelId: found.channel.id,
+    accountId: me.id,
+    source: JSON.stringify(envelope),
+    contentHtml: "",
+    replyTo: reply && reply.channelId === found.channel.id && reply.threadId === (thread?.id ?? null) ? reply.id : null,
+    threadId: thread?.id ?? null,
+    encrypted: true,
+  });
+  const mentioned = await mentionedMembers(c, found.server.id, input.mentions);
+  if (mentioned.length) await setChatMentions(db, message!.id, mentioned);
+  if (!thread) await markChatRead(db, me.id, found.channel.id, message!.id);
+  c.env.activities.sendNow({ kind: "chat_message", messageId: message!.id, action: "create" });
+  await changed(c, found.server.id, thread ? "thread_message" : "message", { channelId: found.channel.id, messageId: message!.id });
+  return c.json((await messageViews(c, [message!]))[0]);
+}
+
+/** The members among the account IDs a browser names as mentioned. */
+async function mentionedMembers(c: C, serverId: number, ids: unknown): Promise<number[]> {
+  if (!Array.isArray(ids)) return [];
+  const wanted = [...new Set(ids.map((id) => num(String(id))).filter((id): id is number => id !== null))].slice(0, 20);
+  const out: number[] = [];
+  for (const id of wanted) if ((await chatMember(c.env.bindings.DB, serverId, id))?.state === "active") out.push(id);
+  return out;
+}
+
 chatApi.post("/channels/:id/read", async (c) => {
   const db = c.env.bindings.DB;
   const channel = (await readable(c, num(c.req.param("id"))))?.channel;
@@ -745,6 +880,15 @@ async function ownMessage(c: C) {
 chatApi.patch("/messages/:id", async (c) => {
   const found = await ownMessage(c);
   if (!found || found.message.accountId !== c.get("account").id) return error(c, 404, "You can't edit that message");
+  if (found.message.encrypted) {
+    const envelope = envelopeFrom((await body<{ envelope: unknown }>(c)).envelope);
+    const device = envelope ? (await chatDevicesByIds(c.env.bindings.DB, [envelope.d])).get(envelope.d) : undefined;
+    if (!envelope || device?.accountId !== c.get("account").id) return error(c, 422, "An encrypted message is edited with a new envelope");
+    await editChatMessage(c.env.bindings.DB, found.message.id, JSON.stringify(envelope), "");
+    c.env.activities.sendNow({ kind: "chat_message", messageId: found.message.id, action: "update" });
+    await changed(c, found.server.id, "message_updated", { channelId: found.message.channelId, messageId: found.message.id });
+    return c.json((await messageViews(c, [(await chatMessageById(c.env.bindings.DB, found.message.id))!]))[0]);
+  }
   const input = await body<{ content: string }>(c);
   const content = typeof input.content === "string" ? input.content.replace(/\s+$/, "").slice(0, MAX_MESSAGE) : "";
   if (!content.trim() && !found.message.attachments.length) return error(c, 422, "A message needs some text");
@@ -874,6 +1018,7 @@ export async function handleChatWebhook(request: Request, ctx: RequestContext): 
   const hooks = channel ? await chatWebhooksOf(db, channel.serverId) : [];
   const hook = hooks.find((w) => w.channelId === channel?.id && w.token.length === token!.length && w.token === token);
   if (!channel || channel.removed || !hook) return reply(404, { message: "Unknown Webhook" });
+  if (channel.encrypted) return reply(403, { message: "This channel is end-to-end encrypted; webhooks can't post in it" });
   const server = await chatServerById(db, channel.serverId);
   const creator = await accountById(db, hook.createdBy);
   if (!server?.local || !creator) return reply(404, { message: "Unknown Webhook" });
@@ -957,8 +1102,14 @@ chatApi.post("/messages/:id/votes", async (c) => {
   const choices = [...new Set((Array.isArray(input.choices) ? input.choices : []).map(Number))].filter((n) => Number.isInteger(n) && n >= 0 && n < poll.options.length);
   if (!choices.length || (!poll.multiple && choices.length > 1)) return error(c, 422, poll.multiple ? "Pick at least one option" : "Pick one option");
   const me = c.get("account");
-  const apIds = choices.map(() => urls.chatMessage(me.domain, crypto.randomUUID()));
-  const updated = await voteChatPoll(db, found.message.id, me.id, choices, apIds);
+  // Votes are final, as Harmony's are.
+  if ((await chatPollChoices(db, [found.message.id], me.id)).get(found.message.id)?.length) return error(c, 422, "You've voted in this poll already");
+  // Vote IDs as Mastodon's and Harmony's: the voter, the poll's message and the answer.
+  const pollUuid = found.message.apId.split("/").at(-1);
+  const apIds = choices.map((choice) => `${urls.user(me.domain, me.username)}#votes/${pollUuid}/${choice}`);
+  const updated = found.server.local
+    ? await voteChatPoll(db, found.message.id, me.id, choices, apIds)
+    : await voteRemoteChatPoll(db, found.message.id, me.id, choices, apIds);
   c.env.activities.sendNow({ kind: "chat_poll_voted", messageId: found.message.id, accountId: me.id });
   await changed(c, found.server.id, "message_updated", { channelId: found.message.channelId, messageId: found.message.id });
   return c.json({ ...(await messageViews(c, [(await chatMessageById(db, found.message.id))!]))[0], poll: updated ? pollView(updated, choices) : null });
@@ -1023,3 +1174,252 @@ for (const [method, on] of [["post", true], ["delete", false]] as const) {
     return c.body(null, 204);
   });
 }
+
+// --- roles ---------------------------------------------------------------------------
+
+const roleView = (r: ChatGroupRole) => ({
+  id: String(r.id),
+  name: r.name,
+  color: r.color,
+  position: r.position,
+  hoist: r.hoist,
+  mentionable: r.mentionable,
+  emoji: r.emoji,
+  url: r.apId,
+});
+
+const colorOf = (v: unknown) => (typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : null);
+
+chatApi.post("/servers/:id/roles", async (c) => {
+  const db = c.env.bindings.DB;
+  const found = await seen(c, num(c.req.param("id")));
+  if (!found || !manages(found.server, found.member)) return error(c, 403, "Only the group's admins can add roles");
+  const input = await body<{ name: string; color: string; hoist: boolean; mentionable: boolean }>(c);
+  const name = typeof input.name === "string" ? input.name.trim().slice(0, 100) : "";
+  if (!name) return error(c, 422, "A role needs a name");
+  if ((await chatRoles(db, found.server.id)).length >= 100) return error(c, 422, "A group can have up to 100 roles");
+  const role = await createChatRole(db, found.server.apId, found.server.id, { name, color: colorOf(input.color), hoist: input.hoist === true, mentionable: input.mentionable === true });
+  await updateChatServer(db, found.server.id, {});
+  c.env.activities.enqueue({ kind: "chat_server_updated", serverId: found.server.id });
+  await changed(c, found.server.id, "server");
+  return c.json(roleView(role));
+});
+
+async function managedRole(c: C) {
+  const role = await chatRoleById(c.env.bindings.DB, num(c.req.param("id")) ?? -1);
+  const found = role ? await seen(c, role.serverId) : null;
+  return role && found && manages(found.server, found.member) ? { role, ...found } : null;
+}
+
+chatApi.patch("/roles/:id", async (c) => {
+  const db = c.env.bindings.DB;
+  const found = await managedRole(c);
+  if (!found) return error(c, 404, "There's no such role you can change");
+  const input = await body<{ name: string; color: string | null; position: number; hoist: boolean; mentionable: boolean }>(c);
+  const name = typeof input.name === "string" ? input.name.trim().slice(0, 100) : undefined;
+  if (name === "") return error(c, 422, "A role needs a name");
+  await updateChatRole(db, found.role.id, {
+    name,
+    color: input.color === null ? null : input.color !== undefined ? colorOf(input.color) : undefined,
+    position: typeof input.position === "number" ? Math.floor(input.position) : undefined,
+    hoist: typeof input.hoist === "boolean" ? input.hoist : undefined,
+    mentionable: typeof input.mentionable === "boolean" ? input.mentionable : undefined,
+  });
+  await updateChatServer(db, found.server.id, {});
+  c.env.activities.enqueue({ kind: "chat_server_updated", serverId: found.server.id });
+  await changed(c, found.server.id, "server");
+  return c.json(roleView((await chatRoleById(db, found.role.id))!));
+});
+
+chatApi.delete("/roles/:id", async (c) => {
+  const db = c.env.bindings.DB;
+  const found = await managedRole(c);
+  if (!found) return error(c, 404, "There's no such role you can change");
+  await deleteChatRole(db, found.role.id);
+  await updateChatServer(db, found.server.id, {});
+  c.env.activities.enqueue({ kind: "chat_server_updated", serverId: found.server.id });
+  await changed(c, found.server.id, "server");
+  return c.body(null, 204);
+});
+
+/** A member's roles, all of them. */
+chatApi.put("/servers/:id/members/:account/roles", async (c) => {
+  const db = c.env.bindings.DB;
+  const found = await seen(c, num(c.req.param("id")));
+  if (!found || !manages(found.server, found.member)) return error(c, 403, "Only the group's admins can give roles");
+  const target = await accountById(db, num(c.req.param("account")) ?? -1);
+  if (!target || !(await chatMember(db, found.server.id, target.id))) return error(c, 404, "They're not in this group");
+  const input = await body<{ role_ids: unknown[] }>(c);
+  const known = new Set((await chatRoles(db, found.server.id)).map((r) => r.id));
+  const ids = (Array.isArray(input.role_ids) ? input.role_ids : []).map((id) => num(String(id))).filter((id): id is number => id !== null && known.has(id));
+  await setChatMemberRoles(db, found.server.id, target.id, ids);
+  c.env.activities.enqueue({ kind: "chat_member_roles", serverId: found.server.id, accountId: target.id });
+  await changed(c, found.server.id, "membership");
+  return c.json(await fullServer(c, found.server.id));
+});
+
+for (const [method, on] of [["post", true], ["delete", false]] as const) {
+  chatApi[method]("/channels/:id/roles/:role", async (c) => {
+    const db = c.env.bindings.DB;
+    const found = await managedChannel(c);
+    if (!found) return error(c, 404, "There's no such channel you can change");
+    const role = await chatRoleById(db, num(c.req.param("role")) ?? -1);
+    if (!role || role.serverId !== found.server.id) return error(c, 404, "There's no such role in this group");
+    await setChatChannelRole(db, found.channel.id, role.id, on);
+    c.env.activities.enqueue({ kind: "chat_server_updated", serverId: found.server.id, channelId: found.channel.id });
+    await changed(c, found.server.id, "server");
+    return c.body(null, 204);
+  });
+}
+
+// --- end-to-end encryption: devices and keys ---------------------------------------
+//
+// Each browser has its own key pairs (ECDH to wrap keys, ECDSA to sign), kept in
+// the browser; palm keeps their public halves. A sender's browser encrypts each
+// message under its session key and wraps that key for every device that may
+// read the channel. palm stores and hands out what it can't open.
+
+const deviceView = (d: ChatDevice) => ({
+  id: String(d.id),
+  account_id: String(d.accountId),
+  name: d.name,
+  ecdh_key: d.ecdhKey,
+  signing_key: d.signingKey,
+  created_at: iso(d.createdAt),
+  seen_at: iso(d.seenAt),
+});
+
+/** A public key as sent: a P-256 JWK with no private part. */
+function publicJwk(v: unknown): string | null {
+  if (typeof v !== "object" || v === null) return null;
+  const k = v as Record<string, unknown>;
+  if (k.kty !== "EC" || k.crv !== "P-256" || typeof k.x !== "string" || typeof k.y !== "string" || "d" in k) return null;
+  if (!B64.test(k.x) || !B64.test(k.y) || k.x.length > 64 || k.y.length > 64) return null;
+  return JSON.stringify({ kty: "EC", crv: "P-256", x: k.x, y: k.y });
+}
+
+/** The signed-in person's device, by the ID their browser gives. */
+async function myDevice(c: C, id: unknown): Promise<ChatDevice | null> {
+  const n = num(String(id ?? ""));
+  const device = n !== null ? (await chatDevicesByIds(c.env.bindings.DB, [n])).get(n) : undefined;
+  return device && device.accountId === c.get("account").id ? device : null;
+}
+
+/** An encrypted channel the signed-in person may read, with the people who may. */
+async function encryptedChannel(c: C, id: number | null) {
+  const found = await readable(c, id);
+  if (!found || !found.channel.encrypted || !found.server.local || !active(found.member)) return null;
+  return found;
+}
+
+/** Who may read a channel here: its group's active local members, or for a private one, those it's open to. */
+async function readersOf(c: C, channel: ChatChannel): Promise<number[]> {
+  const db = c.env.bindings.DB;
+  const members = (await chatMembers(db, channel.serverId, 1000)).filter((m) => m.state === "active" && !m.apId);
+  if (!channel.private) return members.map((m) => m.accountId);
+  const open = new Set(await chatChannelAccessIds(db, channel.id));
+  return members.filter((m) => m.role !== "member" || open.has(m.accountId)).map((m) => m.accountId);
+}
+
+chatApi.post("/devices", async (c) => {
+  const input = await body<{ uuid: string; name: string; ecdh_key: unknown; signing_key: unknown }>(c);
+  const ecdh = publicJwk(input.ecdh_key);
+  const signing = publicJwk(input.signing_key);
+  if (typeof input.uuid !== "string" || !/^[0-9a-f-]{36}$/.test(input.uuid) || !ecdh || !signing) return error(c, 422, "A device needs a UUID and two P-256 public keys");
+  const mine = await chatDevicesOf(c.env.bindings.DB, [c.get("account").id]);
+  if (mine.length >= 20 && !mine.some((d) => d.uuid === input.uuid)) return error(c, 422, "Up to 20 devices; remove one first");
+  const name = typeof input.name === "string" ? input.name.trim().slice(0, 80) || "Browser" : "Browser";
+  const device = await registerChatDevice(c.env.bindings.DB, { accountId: c.get("account").id, uuid: input.uuid, name, ecdhKey: ecdh, signingKey: signing });
+  if (!device) return error(c, 409, "That device is someone else's or was removed; make new keys");
+  return c.json(deviceView(device));
+});
+
+chatApi.get("/devices", async (c) => {
+  const ids = (c.req.query("ids") ?? "").split(",").map((v) => num(v)).filter((v): v is number => v !== null).slice(0, 100);
+  // Others' public keys, to check who signed a message; or your own devices.
+  if (ids.length) return c.json([...(await chatDevicesByIds(c.env.bindings.DB, ids)).values()].map(deviceView));
+  return c.json((await chatDevicesOf(c.env.bindings.DB, [c.get("account").id])).map(deviceView));
+});
+
+chatApi.delete("/devices/:id", async (c) => {
+  if (!(await revokeChatDevice(c.env.bindings.DB, c.get("account").id, num(c.req.param("id")) ?? -1))) return error(c, 404, "There's no such device of yours");
+  return c.body(null, 204);
+});
+
+/** The devices that may read a channel: what a sender wraps its session key for. */
+chatApi.get("/channels/:id/devices", async (c) => {
+  const found = await encryptedChannel(c, num(c.req.param("id")));
+  if (!found) return error(c, 404, "There's no such encrypted channel");
+  return c.json((await chatDevicesOf(c.env.bindings.DB, await readersOf(c, found.channel))).map(deviceView));
+});
+
+/** Wrapped session keys, from one of your devices to devices that may read the channel. */
+chatApi.post("/channels/:id/keys", async (c) => {
+  const db = c.env.bindings.DB;
+  const found = await encryptedChannel(c, num(c.req.param("id")));
+  if (!found) return error(c, 404, "There's no such encrypted channel");
+  const input = await body<{ device: string; shares: unknown[] }>(c);
+  const from = await myDevice(c, input.device);
+  if (!from) return error(c, 422, "device is one of your devices");
+  const readers = new Set(await readersOf(c, found.channel));
+  const raw = (Array.isArray(input.shares) ? input.shares : []).slice(0, 200) as Record<string, unknown>[];
+  const targets = await chatDevicesByIds(db, raw.map((k) => num(String(k.device_id ?? ""))).filter((n): n is number => n !== null));
+  const shares = raw.flatMap((k) => {
+    const to = targets.get(num(String(k.device_id ?? "")) ?? -1);
+    const ok = to && readers.has(to.accountId) && typeof k.session === "string" && /^[0-9A-Za-z-]{8,64}$/.test(k.session) && typeof k.wrapped === "string" && B64.test(k.wrapped) && k.wrapped.length <= 200;
+    return ok ? [{ session: k.session as string, channelId: found.channel.id, deviceId: to.id, fromDevice: from.id, wrapped: k.wrapped as string }] : [];
+  });
+  await putChatKeyShares(db, shares);
+  return c.json({ stored: shares.length });
+});
+
+/** The session keys wrapped for one of your devices, with the senders' public keys. */
+chatApi.get("/channels/:id/keys", async (c) => {
+  const db = c.env.bindings.DB;
+  const found = await encryptedChannel(c, num(c.req.param("id")));
+  const device = await myDevice(c, c.req.query("device"));
+  if (!found || !device) return error(c, 404, "There's no such encrypted channel or device");
+  const sessions = (c.req.query("sessions") ?? "").split(",").filter((v) => /^[0-9A-Za-z-]{8,64}$/.test(v));
+  const shares = await chatKeySharesFor(db, device.id, sessions.length ? { sessions } : { channelId: found.channel.id });
+  const senders = await chatDevicesByIds(db, shares.map((k) => k.fromDevice));
+  return c.json(
+    shares
+      .filter((k) => k.channelId === found.channel.id)
+      .map((k) => ({ session: k.session, wrapped: k.wrapped, from_device: senders.get(k.fromDevice) ? deviceView(senders.get(k.fromDevice)!) : null })),
+  );
+});
+
+/** Asks the channel's other devices for session keys this device lacks. */
+chatApi.post("/channels/:id/keys/requests", async (c) => {
+  const found = await encryptedChannel(c, num(c.req.param("id")));
+  const input = await body<{ device: string; sessions: unknown[] }>(c);
+  const device = await myDevice(c, input.device);
+  if (!found || !device) return error(c, 404, "There's no such encrypted channel or device");
+  const sessions = (Array.isArray(input.sessions) ? input.sessions : []).filter((v): v is string => typeof v === "string" && /^[0-9A-Za-z-]{8,64}$/.test(v));
+  await requestChatKeys(c.env.bindings.DB, device.id, found.channel.id, sessions);
+  return c.body(null, 204);
+});
+
+/**
+ * Requests this device could answer: sessions it holds, asked for by devices
+ * that may read the channel. The browser wraps the key for each and posts it.
+ */
+chatApi.get("/keys/requests", async (c) => {
+  const db = c.env.bindings.DB;
+  const device = await myDevice(c, c.req.query("device"));
+  if (!device) return error(c, 404, "There's no such device of yours");
+  const me = c.get("account");
+  const channels = (await chatServersOf(db, me.id)).filter((s) => s.server.local);
+  const ids: number[] = [];
+  for (const { server } of channels) for (const ch of await chatChannelsOf(db, server.id)) if (ch.encrypted) ids.push(ch.id);
+  const asked = await chatKeyRequestsFor(db, device.id, ids);
+  const devices = await chatDevicesByIds(db, asked.map((r) => r.deviceId));
+  const out = [];
+  for (const r of asked) {
+    const to = devices.get(r.deviceId);
+    const channel = to ? await chatChannelById(db, r.channelId) : null;
+    if (!to || !channel || !(await readersOf(c, channel)).includes(to.accountId)) continue;
+    out.push({ session: r.session, channel_id: String(r.channelId), device: deviceView(to) });
+  }
+  return c.json(out);
+});

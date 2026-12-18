@@ -8,6 +8,7 @@
   import Icon from "../components/Icon.svelte";
   import { ago, type MAccount } from "../lib/api.ts";
   import { auth } from "../lib/auth.svelte.ts";
+  import { answerKeyRequests } from "../lib/e2ee.ts";
   import { chat, chatApi, chatHref, type ChatChannel, type ChatEmoji, type ChatServer, type ChatServerFull, type ChatThread } from "../lib/chat.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
 
@@ -45,6 +46,17 @@
   $effect(() => {
     void auth.current;
     untrack(() => chat.start());
+  });
+
+  // Other devices ask for keys to encrypted channels this browser holds: answered while chat is open.
+  $effect(() => {
+    const me = auth.current?.id;
+    const hasEncrypted = chat.servers.some((s) => s.local && s.channels.some((c) => c.encrypted));
+    if (!me || !hasEncrypted) return;
+    const answer = () => void answerKeyRequests(me).catch(() => undefined);
+    answer();
+    const t = setInterval(answer, 60_000);
+    return () => clearInterval(t);
   });
 
   const wide = () => matchMedia("(min-width: 761px)").matches;
@@ -305,7 +317,7 @@
             {#each g.channels as c (c.id)}
               {#if c.kind === "text"}
                 <a class="row channel" href={chatHref(current, c)} aria-current={c.id === channelId ? "page" : undefined} class:unread={(c.unread ?? 0) > 0}>
-                  <span class="hash"><Icon name={c.private ? "lock" : "hash"} size={18} /></span>
+                  <span class="hash"><Icon name={c.encrypted ? "lock" : c.private ? "eyeoff" : "hash"} size={18} /></span>
                   <span class="body">
                     <span class="line"><strong>{c.name}</strong>{#if c.last_message}<time>{ago(c.last_message.created_at)}</time>{/if}</span>
                     {#if preview(c)}<span class="line"><span class="preview">{preview(c)}</span>{#if c.mentions}<span class="count at" title="Mentions you">@</span>{/if}{#if c.unread}<span class="count">{c.unread > 98 ? "99+" : c.unread}</span>{/if}</span>{/if}
@@ -361,7 +373,7 @@
       {:else if current && channel}
         <header class="head">
           <a href={chatHref(current)} class="back" aria-label="Back to channels"><Icon name="back" size={22} /></a>
-          <span class="hash"><Icon name={channel.private ? "lock" : "hash"} size={20} /></span>
+          <span class="hash"><Icon name={channel.encrypted ? "lock" : channel.private ? "eyeoff" : "hash"} size={20} /></span>
           <span class="title"><strong>{channel.name}</strong>{#if channel.topic}<small>{channel.topic}</small>{:else}<small>{current.name}</small>{/if}</span>
           <span class="members"><Icon name="users" size={16} />{current.member_count}</span>
         </header>

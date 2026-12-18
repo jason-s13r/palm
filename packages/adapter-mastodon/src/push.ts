@@ -179,8 +179,10 @@ async function chatPush(db: D1Database, messageId: number): Promise<void> {
   const everyone = server.memberCount <= CHATTY_GROUP;
   const recipients = members.filter((id) => id !== author.id && (everyone || mentioned.has(id)));
   const name = message.authorName ?? (author.displayName || author.username);
-  const body = message.source.trim()
-    ? message.source.slice(0, 140)
+  const body = message.encrypted
+    ? "🔒 Encrypted message"
+    : message.source.trim()
+      ? message.source.slice(0, 140)
     : message.attachments.some((a) => a.mediaType.startsWith("audio/"))
       ? "🎤 Voice message"
       : "📎 Attachment";

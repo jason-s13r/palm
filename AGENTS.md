@@ -76,12 +76,22 @@ the actor behind every signing key to check it owns the key.
   activities aren't Fedify's: they're built, signed and checked in chat.ts,
   before Fedify sees a delivery. The web app reaches it through
   `/api/palm/v1/chat`, and hears about changes on the streaming object's
-  `palm:chat` stream. Threads (`ChatThread`), polls (`Question`, votes as
-  Notes naming an option), custom emoji (`harmony:emojis` on the Group) and
-  private channels (`harmony:private`, relayed only to instances whose members
-  may all see them) follow Harmony's shapes. Group DMs aren't chat: they're
-  direct posts that mention everyone, read through Mastodon's conversations.
-  Voice and video aren't carried.
+  `palm:chat` stream. The wire format follows Harmony's reference
+  (docs/federation/reference.md in its repo): `harmony:serverId` is the
+  group's UUID, `harmony:rawContent` is a list of message parts, a channel's
+  URL is matched by its UUID (members write it with their own domain), polls
+  are `harmony:poll` on a Note with final votes and the Group's `Update` of
+  the `Question` for counts, a webhook's message is the Group's own with
+  `harmony:author`, roles are `harmony:roles` plus `harmony:MemberRoles`, and
+  private channels (`harmony:private`) are relayed only to instances whose
+  members may all see them. End-to-end encrypted channels (`harmony:encryption`)
+  are readable only in browsers on the hosting instance, as on Harmony: the
+  web app's `lib/e2ee.ts` encrypts with per-device keys palm never sees
+  (devices, wrapped session keys and key requests under `/api/palm/v1/chat`),
+  and other instances get `harmony:encrypted` Notes they can't read or answer.
+  Group DMs aren't chat: they're direct posts that mention everyone, read
+  through Mastodon's conversations. Voice and video aren't carried. Copies of
+  groups elsewhere keep 90 days of messages (the 03:00 UTC cron prunes).
 - `packages/web`: plain HTML pages for share links (profiles at `/@name`,
   posts at `/@name/id`, `/post/id` and `/comment/id`, communities at `/c/name`),
   with Open Graph tags, a few lines of CSS and no JavaScript. Browsers on an

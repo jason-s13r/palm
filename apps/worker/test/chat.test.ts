@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { kvSet } from "@palm/db";
 import { createAccount, db, giveKeys, MASTODON, mastodonToken, worker } from "./helpers.ts";
 
 const SITE = "https://palm.test";
@@ -33,7 +34,22 @@ async function remotePerson(host: string, name: string) {
     .prepare("INSERT INTO accounts (domain, username, created_at, ap_id, inbox, fetched_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id")
     .bind(host, name, now, apId, `${apId}/inbox`, now)
     .first<{ id: number }>())!.id;
-  return { id, apId, key: pair.privateKey, keyId: `${apId}#main-key` };
+  return { id, apId, key: pair.privateKey, keyId: `${apId}#main-key`, pem };
+}
+
+/** Puts a remote person's actor in Fedify's cache, as another isolate would have kept it, so its signatures check without a fetch. */
+async function cacheActor(p: { apId: string; pem: string }) {
+  const actor = {
+    "@context": ["https://www.w3.org/ns/activitystreams", "https://w3id.org/security/v1"],
+    id: p.apId,
+    type: "Person",
+    preferredUsername: p.apId.split("/").at(-1),
+    inbox: `${p.apId}/inbox`,
+    publicKey: { id: `${p.apId}#main-key`, owner: p.apId, publicKeyPem: p.pem },
+  };
+  for (const url of [p.apId, `${p.apId}#main-key`]) {
+    await kvSet(db, ["_fedify", "remoteDocument", url], { contextUrl: null, documentUrl: p.apId, document: actor }, 3600);
+  }
 }
 
 /** Posts a signed delivery, as another instance would. */
@@ -346,10 +362,10 @@ describe("chat: threads, polls, emoji and private channels", () => {
     expect(poll.poll).toMatchObject({ multiple: false, voters: 0, voted: [] });
 
     expect((await friend.call("POST", `/messages/${poll.id}/votes`, { choices: [0, 1] })).status).toBe(422);
-    await friend.call("POST", `/messages/${poll.id}/votes`, { choices: [1] });
-    // Voting again replaces the vote.
-    const changed = (await friend.call<Full>("POST", `/messages/${poll.id}/votes`, { choices: [2] })).body;
-    expect(changed.poll).toMatchObject({ voters: 1, voted: [2] });
+    const voted = (await friend.call<Full>("POST", `/messages/${poll.id}/votes`, { choices: [2] })).body;
+    expect(voted.poll).toMatchObject({ voters: 1, voted: [2] });
+    // Votes are final, as Harmony's.
+    expect((await friend.call("POST", `/messages/${poll.id}/votes`, { choices: [1] })).status).toBe(422);
     await owner.call("POST", `/messages/${poll.id}/votes`, { choices: [2] });
     const seen = (await owner.call<{ messages: Full[] }>("GET", `/channels/${general}/messages`)).body.messages[0]!;
     expect(seen.poll!.options.map((o) => o.votes)).toEqual([0, 0, 2]);
@@ -436,5 +452,287 @@ describe("chat: threads, polls, emoji and private channels", () => {
     await deliver(path, { id: `${note.id}#create`, type: "Create", actor: cam.apId, object: note }, signer);
     const top = (await owner.call<{ messages: Full[] }>("GET", `/channels/${general.id}/messages`)).body.messages;
     expect(top.map((m) => [m.text, m.thread?.name, m.thread?.count])).toEqual([["Tea or coffee?", "Brewing", 1]]);
+  });
+});
+
+describe("chat: Harmony's formats", () => {
+  /** A copy here of a group hosted on harmony.test, with one channel, and a member here. */
+  async function harmonyCopy(name: string) {
+    const me = await person(name);
+    const group = await remotePerson("harmony.test", `${name}-group`);
+    const uuid = crypto.randomUUID();
+    const groupId = `https://harmony.test/servers/${uuid}`;
+    await db.prepare("UPDATE remote_keys SET key_id = ?, owner = ? WHERE owner = ?").bind(`${groupId}#main-key`, groupId, group.apId).run();
+    const now = Math.floor(Date.now() / 1000);
+    const serverId = (await db
+      .prepare("INSERT INTO chat_servers (uuid, ap_id, local, domain, slug, name, inbox, created_at, updated_at) VALUES (?, ?, 0, 'harmony.test', ?, 'Lounge', ?, ?, ?) RETURNING id")
+      .bind(uuid, groupId, name, `${groupId}/inbox`, now, now)
+      .first<{ id: number }>())!.id;
+    const channelUuid = crypto.randomUUID();
+    const channelUrl = `${groupId}/channels/${channelUuid}`;
+    const channelId = (await db
+      .prepare("INSERT INTO chat_channels (server_id, uuid, ap_id, name, created_at) VALUES (?, ?, ?, 'general', ?) RETURNING id")
+      .bind(serverId, channelUuid, channelUrl, now)
+      .first<{ id: number }>())!.id;
+    await db.prepare("INSERT INTO chat_members (server_id, account_id, role, state, joined_at) VALUES (?, ?, 'member', 'active', ?)").bind(serverId, me.id, now).run();
+    const signer = { key: group.key, keyId: `${groupId}#main-key` };
+    const send = (activity: object) => deliver(`/servers/${uuid}/inbox`, activity, signer);
+    return { me, uuid, groupId, serverId, channelId, channelUrl, channelUuid, send };
+  }
+
+  interface Shown extends Message {
+    encrypted: boolean;
+    envelope: unknown;
+    poll: { options: { title: string; votes: number }[]; voters: number } | null;
+    webhook: boolean;
+  }
+
+  it("reads what a Harmony host relays: serverId as a UUID, message parts, polls, bots and encrypted messages", async () => {
+    const copy = await harmonyCopy("hfmt");
+    const dee = await remotePerson("harmony.test", "dee");
+    const relay = (inner: object, n: number) => copy.send({ id: `${copy.groupId}/relays/${n}`, type: "Announce", actor: copy.groupId, object: inner });
+    const note = (id: string, extra: object) => ({
+      type: "Note",
+      id: `https://harmony.test/messages/${id}`,
+      attributedTo: dee.apId,
+      content: "<p>ignored when parts are given</p>",
+      context: copy.channelUrl,
+      "harmony:serverId": copy.uuid,
+      ...extra,
+    });
+    await relay({ type: "Create", actor: dee.apId, object: note("m1", { "harmony:rawContent": [{ type: "text", text: "Hi " }, { type: "mention", username: "hfmt", domain: "palm.test", isLocal: false }, { type: "text", text: " see " }, { type: "url", url: "https://example.org", label: "this" }] }) }, 1);
+    const poll = note("m2", {
+      content: "📊 Lunch?<br />1. Pies<br />2. Sushi",
+      "harmony:poll": { type: "Question", name: "Lunch?", oneOf: [{ type: "Note", name: "Pies", replies: { type: "Collection", totalItems: 1 } }, { type: "Note", name: "Sushi", replies: { type: "Collection", totalItems: 0 } }], votersCount: 1 },
+    });
+    await relay({ type: "Create", actor: dee.apId, object: poll }, 2);
+    await relay({ type: "Create", actor: dee.apId, object: note("m3", { content: "<p>c2VjcmV0</p>", "harmony:encrypted": true }) }, 3);
+    // A webhook's message is the Group's own, naming its author.
+    await copy.send({
+      type: "Create",
+      actor: copy.groupId,
+      object: { type: "Note", id: `https://harmony.test/messages/m4`, attributedTo: copy.groupId, content: "<p>Deploy finished</p>", context: copy.channelUrl, "harmony:serverId": copy.uuid, "harmony:author": { kind: "webhook", id: "w1", name: "Deployer" } },
+    });
+    // The host's new counts: the Group's Update of the Question.
+    await copy.send({ type: "Update", actor: copy.groupId, object: { type: "Question", id: poll.id, name: "Lunch?", oneOf: [{ type: "Note", name: "Pies", replies: { type: "Collection", totalItems: 1 } }, { type: "Note", name: "Sushi", replies: { type: "Collection", totalItems: 3 } }], votersCount: 4 } });
+
+    const shown = (await copy.me.call<{ messages: Shown[] }>("GET", `/channels/${copy.channelId}/messages`)).body.messages;
+    expect(shown.map((m) => m.text)).toEqual(["Hi @hfmt@palm.test see [this](https://example.org)", "Lunch?", "", "Deploy finished"]);
+    expect(shown[1]!.poll).toMatchObject({ voters: 4, options: [{ title: "Pies", votes: 1 }, { title: "Sushi", votes: 3 }] });
+    expect(shown[2]).toMatchObject({ encrypted: true, envelope: null, content: "" });
+    expect(shown[3]).toMatchObject({ webhook: true, account: { display_name: "Deployer" } });
+
+    // Voting from here goes to the host and counts at once; it's final.
+    expect((await copy.me.call("POST", `/messages/${shown[1]!.id}/votes`, { choices: [0] })).status).toBe(200);
+    expect((await copy.me.call("POST", `/messages/${shown[1]!.id}/votes`, { choices: [1] })).status).toBe(422);
+  });
+
+  it("keeps the host's roles and encryption flags from its Group, and members' roles from MemberRoles", async () => {
+    const copy = await harmonyCopy("hroles");
+    const roleId = `${copy.groupId}/roles/${crypto.randomUUID()}`;
+    const group = {
+      id: copy.groupId,
+      type: "Group",
+      "harmony:type": "ChatServer",
+      name: "Lounge",
+      inbox: `${copy.groupId}/inbox`,
+      "harmony:public": false,
+      "harmony:channels": [
+        { type: "harmony:TextChannel", id: copy.channelUrl, localId: copy.channelUuid, name: "general", position: 0, channelType: "text", "harmony:encryption": { messages: true } },
+      ],
+      "harmony:roles": [{ type: "harmony:Role", id: roleId, name: "Mods", color: "#ff8800", position: 2, hoist: true, mentionable: false }],
+    };
+    expect((await copy.send({ type: "Update", actor: copy.groupId, object: group })).status).toBe(202);
+    const server = (await copy.me.call<Server & { public: boolean; roles: { name: string; color: string }[]; channels: { encrypted: boolean }[] }>("GET", `/servers/${copy.serverId}`)).body;
+    expect(server).toMatchObject({ public: false, roles: [{ name: "Mods", color: "#ff8800" }], channels: [{ encrypted: true }] });
+
+    await copy.send({ type: "Update", actor: copy.groupId, object: { type: "harmony:MemberRoles", member: "https://palm.test/users/hroles", roles: [roleId] } });
+    const members = (await copy.me.call<{ members: { role_ids: string[] }[]; roles: { id: string }[] }>("GET", `/servers/${copy.serverId}`)).body;
+    expect(members.members[0]!.role_ids).toEqual([members.roles[0]!.id]);
+
+    // Encrypted on its host: nothing can be written in it from here.
+    expect((await copy.me.call("POST", `/channels/${copy.channelId}/messages`, { content: "hi" })).status).toBe(403);
+  });
+
+  it("sends Harmony's format: serverId as the UUID, message parts, polls on Notes, roles and flags on the Group", async () => {
+    const owner = await person("hsender");
+    const server = (await owner.call<Server>("POST", "/servers", { name: "Sender", public: true })).body;
+    const general = server.channels[0]!;
+    const poll = (await owner.call<Message & { uri: string }>("POST", `/channels/${general.id}/messages`, { content: "Tea?", poll: { options: ["Yes", "No"] } })).body;
+    const note = await (await worker.fetch(poll.uri, AP)).json<Record<string, unknown>>();
+    expect(note).toMatchObject({
+      type: "Note",
+      "harmony:serverId": server.uuid,
+      "harmony:rawContent": [{ type: "text", text: "📊 Tea?\n1. Yes\n2. No" }],
+      "harmony:poll": { type: "Question", name: "Tea?", oneOf: [{ name: "Yes" }, { name: "No" }] },
+    });
+
+    await owner.call("POST", `/servers/${server.id}/roles`, { name: "Crew", color: "#00aa88" });
+    await owner.call("PATCH", `/channels/${general.id}`, { encrypted: true });
+    const group = await (await worker.fetch(server.url, AP)).json<Record<string, unknown>>();
+    expect(group).toMatchObject({ "harmony:polls": true, "harmony:roles": [{ type: "harmony:Role", name: "Crew", color: "#00aa88" }] });
+    expect((group["harmony:channels"] as Record<string, unknown>[])[0]).toMatchObject({ "harmony:encryption": { messages: true } });
+  });
+
+  it("takes a member's message whose channel URL names the member's own instance, by the channel's UUID", async () => {
+    const owner = await person("huuidowner");
+    const server = (await owner.call<Server>("POST", "/servers", { name: "Uuids", public: true })).body;
+    const general = server.channels[0]!;
+    const path = new URL(server.url).pathname + "/inbox";
+    const eve = await remotePerson("harmony.test", "eve");
+    const signer = { key: eve.key, keyId: eve.keyId };
+    await deliver(path, { id: "https://harmony.test/joins/9", type: "Join", actor: eve.apId, object: server.url }, signer);
+    const channelUuid = new URL(general.url).pathname.split("/").at(-1);
+    const note = {
+      id: "https://harmony.test/messages/u1",
+      type: "Note",
+      attributedTo: eve.apId,
+      content: "<p>From Harmony</p>",
+      context: `https://harmony.test/servers/${server.uuid}/channels/${channelUuid}`,
+      "harmony:serverId": server.uuid,
+    };
+    await deliver(path, { id: `${note.id}/activity`, type: "Create", actor: eve.apId, object: note }, signer);
+    const messages = (await owner.call<{ messages: Message[] }>("GET", `/channels/${general.id}/messages`)).body.messages;
+    expect(messages.map((m) => m.text)).toEqual(["From Harmony"]);
+  });
+});
+
+describe("chat: roles and end-to-end encryption", () => {
+  it("opens a private channel to a role's holders", async () => {
+    const owner = await person("roleowner");
+    const server = (await owner.call<Server>("POST", "/servers", { name: "Roles", public: true })).body;
+    const friend = await person("rolefriend");
+    await friend.call("POST", "/join", { query: server.handle });
+    const mods = (await owner.call<{ id: string }>("POST", `/servers/${server.id}/channels`, { name: "mods", private: true })).body;
+    const role = (await owner.call<{ id: string }>("POST", `/servers/${server.id}/roles`, { name: "Mods", color: "#123456" })).body;
+    expect((await friend.call("POST", `/servers/${server.id}/roles`, { name: "Me" })).status).toBe(403);
+    await owner.call("POST", `/channels/${mods.id}/roles/${role.id}`);
+    const names = async () => (await friend.call<Server>("GET", `/servers/${server.id}`)).body.channels.map((c) => c.name);
+    expect(await names()).toEqual(["general"]);
+    await owner.call("PUT", `/servers/${server.id}/members/${friend.id}/roles`, { role_ids: [role.id] });
+    expect(await names()).toEqual(["general", "mods"]);
+  });
+
+  it("stores envelopes it can't read, wraps keys only for devices that may read the channel, and answers requests", async () => {
+    const owner = await person("e2eowner");
+    const server = (await owner.call<Server>("POST", "/servers", { name: "Secrets", public: true })).body;
+    const general = server.channels[0]!;
+    const friend = await person("e2efriend");
+    await friend.call("POST", "/join", { query: server.handle });
+    const stranger = await person("e2estranger");
+
+    const jwk = async () => {
+      const pair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
+      const { kty, crv, x, y } = (await crypto.subtle.exportKey("jwk", pair.publicKey)) as JsonWebKey;
+      return { kty, crv, x, y };
+    };
+    const device = async (who: typeof owner) =>
+      (await who.call<{ id: string }>("POST", "/devices", { uuid: crypto.randomUUID(), name: "Test", ecdh_key: await jwk(), signing_key: await jwk() })).body.id;
+    // A private key is refused.
+    expect((await owner.call("POST", "/devices", { uuid: crypto.randomUUID(), name: "x", ecdh_key: { ...(await jwk()), d: "secret" }, signing_key: await jwk() })).status).toBe(422);
+    const ownerDevice = await device(owner);
+    const friendDevice = await device(friend);
+    const strangerDevice = await device(stranger);
+
+    expect((await owner.call("PATCH", `/channels/${general.id}`, { encrypted: true })).status).toBe(200);
+    // Plain text is refused; webhooks too.
+    expect((await owner.call("POST", `/channels/${general.id}/messages`, { content: "plain" })).status).toBe(422);
+
+    const devices = (await owner.call<{ id: string }[]>("GET", `/channels/${general.id}/devices`)).body.map((d) => d.id);
+    expect(devices.sort()).toEqual([ownerDevice, friendDevice].sort());
+    const session = crypto.randomUUID();
+    const stored = await owner.call<{ stored: number }>("POST", `/channels/${general.id}/keys`, {
+      device: ownerDevice,
+      shares: [
+        { session, device_id: ownerDevice, wrapped: "AAAA" },
+        { session, device_id: friendDevice, wrapped: "BBBB" },
+        { session, device_id: strangerDevice, wrapped: "CCCC" },
+      ],
+    });
+    expect(stored.body.stored).toBe(2);
+
+    const envelope = { v: 1, s: session, n: 0, d: Number(ownerDevice), iv: "aXZpdml2aXZpdml2", ct: "Y2lwaGVy", sig: "c2ln" };
+    // Someone else's device can't be named as the sender.
+    expect((await friend.call("POST", `/channels/${general.id}/messages`, { envelope })).status).toBe(422);
+    const sent = await owner.call<Message & { encrypted: boolean; envelope: unknown }>("POST", `/channels/${general.id}/messages`, { envelope, mentions: [String(friend.id)] });
+    expect(sent.body).toMatchObject({ encrypted: true, envelope, content: "", text: "" });
+    const seen = (await friend.call<{ messages: (Message & { envelope: unknown; mentions_me: boolean })[] }>("GET", `/channels/${general.id}/messages`)).body.messages;
+    expect(seen.at(-1)).toMatchObject({ envelope, mentions_me: true });
+
+    const mine = (await friend.call<{ session: string; wrapped: string; from_device: { id: string } }[]>("GET", `/channels/${general.id}/keys?device=${friendDevice}&sessions=${session}`)).body;
+    expect(mine).toEqual([expect.objectContaining({ session, wrapped: "BBBB", from_device: expect.objectContaining({ id: ownerDevice }) })]);
+
+    // A new device asks; the owner's device, which holds the session, sees the request.
+    const friendPhone = await device(friend);
+    await friend.call("POST", `/channels/${general.id}/keys/requests`, { device: friendPhone, sessions: [session] });
+    const asked = (await owner.call<{ session: string; device: { id: string } }[]>("GET", `/keys/requests?device=${ownerDevice}`)).body;
+    expect(asked).toEqual([expect.objectContaining({ session, device: expect.objectContaining({ id: friendPhone }) })]);
+
+    // The group's Group says the channel is encrypted; the Note other instances get carries no envelope.
+    const note = await (await worker.fetch((sent.body as unknown as { uri: string }).uri, AP)).json<Record<string, unknown>>();
+    expect(note).toMatchObject({ "harmony:encrypted": true, content: "<p>🔒 Encrypted message</p>" });
+    expect(JSON.stringify(note)).not.toContain("Y2lwaGVy");
+  });
+});
+
+describe("Harmony's reactions and direct messages", () => {
+  it("counts an EmojiReact on a post here as a favourite, and its Undo takes it back", async () => {
+    const author = await person("reactee");
+    const token = await mastodonToken(author.id);
+    const status = await (
+      await worker.fetch(`${MASTODON}/api/v1/statuses`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ status: "react to me" }) })
+    ).json<{ id: string; uri: string }>();
+    const fan = await remotePerson("harmony.test", "reactor");
+    await cacheActor(fan);
+    const signer = { key: fan.key, keyId: fan.keyId };
+    // As Harmony sends it: EmojiReact bound to litepub's namespace.
+    const context = ["https://www.w3.org/ns/activitystreams", { toot: "http://joinmastodon.org/ns#", Emoji: "toot:Emoji", litepub: "http://litepub.social/ns#", EmojiReact: "litepub:EmojiReact" }];
+    const react = { "@context": context, id: "https://harmony.test/reactions/1", type: "EmojiReact", actor: fan.apId, object: status.uri, content: "🎉" };
+    expect((await deliver("/inbox", react, signer)).status).toBe(202);
+    const count = async () =>
+      (await (await worker.fetch(`${MASTODON}/api/v1/statuses/${status.id}`, { headers: { authorization: `Bearer ${token}` } })).json<{ favourites_count: number }>()).favourites_count;
+    expect(await count()).toBe(1);
+    const { "@context": _c, ...inner } = react;
+    await deliver("/inbox", { "@context": context, id: "https://harmony.test/reactions/1/undo", type: "Undo", actor: fan.apId, object: inner }, signer);
+    expect(await count()).toBe(0);
+  });
+
+  it("takes a Harmony direct message (a reply in a conversation) as a direct post", async () => {
+    const me = await person("dmtarget");
+    const token = await mastodonToken(me.id);
+    const sender = await remotePerson("harmony.test", "dmsender");
+    await cacheActor(sender);
+    // A conversation palm started; Harmony's answer replies to it. (A first message is stored by a
+    // queued job that checks its signature through Fedify, which needs the network these tests lack.)
+    const started = await (
+      await worker.fetch(`${MASTODON}/api/v1/statuses`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ status: "@dmsender@harmony.test hi", visibility: "direct" }),
+      })
+    ).json<{ uri: string }>();
+    const note = {
+      id: "https://harmony.test/messages/dm-1",
+      type: "Note",
+      attributedTo: sender.apId,
+      to: ["https://palm.test/users/dmtarget"],
+      content: "<p>Hello from Harmony</p>",
+      contentMap: { en: "<p>Hello from Harmony</p>" },
+      directMessage: true,
+      inReplyTo: started.uri,
+      conversation: "tag:harmony.test,2026:conversation-1",
+      tag: [{ type: "Mention", href: "https://palm.test/users/dmtarget", name: "@dmtarget@palm.test" }],
+      published: new Date().toISOString(),
+    };
+    const create = { "@context": "https://www.w3.org/ns/activitystreams", id: `${note.id}/activity`, type: "Create", actor: sender.apId, to: note.to, object: note };
+    expect((await deliver("/inbox", create, { key: sender.key, keyId: sender.keyId })).status).toBe(202);
+    // A new post is stored by a queued job: wait for it.
+    type Convo = { last_status: { content: string; visibility: string } | null };
+    let convos: Convo[] = [];
+    for (let deadline = Date.now() + 5000; !convos[0]?.last_status?.content.includes("Harmony") && Date.now() < deadline; await new Promise((r) => setTimeout(r, 100))) {
+      convos = await (await worker.fetch(`${MASTODON}/api/v1/conversations`, { headers: { authorization: `Bearer ${token}` } })).json<Convo[]>();
+    }
+    expect(convos[0]?.last_status).toMatchObject({ visibility: "direct" });
+    expect(convos[0]!.last_status!.content).toContain("Hello from Harmony");
   });
 });

@@ -79,7 +79,8 @@ export const PRESENTATIONS: readonly PresentationRule[] = [
     client: "Harmony servers",
     userAgent: /\bHarmony\b/i,
     as: "harmony",
-    why: "Relay chat servers' messages only to instances whose nodeinfo says harmony.",
+    // Harmony's requests carry `Harmony/<version> (+https://<domain>/)`, nodeinfo reads included.
+    why: "Harmony relays a group's messages only to instances whose nodeinfo names harmony (or nothing).",
   },
 ];
 

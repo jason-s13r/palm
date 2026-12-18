@@ -2,7 +2,9 @@
   import { onMount } from "svelte";
   import { router } from "../lib/router.svelte.ts";
   import { mastodon } from "../lib/api.ts";
-  import { chat, chatApi, type ChatAccount, type ChatServerFull } from "../lib/chat.svelte.ts";
+  import { auth } from "../lib/auth.svelte.ts";
+  import { chat, chatApi, type ChatAccount, type ChatDevice, type ChatServerFull } from "../lib/chat.svelte.ts";
+  import { fingerprint, forgetThisDevice, thisDevice } from "../lib/e2ee.ts";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
 
@@ -75,6 +77,64 @@
     const next = prompt("What this channel is for", current ?? "");
     if (next !== null && (await run(() => chatApi.editChannel(id, { topic: next || null })))) await load();
   };
+  const setEncrypted = async (id: string, on: boolean) => {
+    const sure = on
+      ? confirm("Encrypt this channel end to end? Messages from now on can only be read in members' browsers on this instance. Members on other instances won't be able to read or write here, and pictures, polls and voice messages are turned off. Earlier messages stay as they are.")
+      : confirm("Stop encrypting this channel? Messages from now on are readable by this instance again. Encrypted messages stay encrypted.");
+    if (sure && (await run(() => chatApi.editChannel(id, { encrypted: on }), on ? "Encrypted from now on" : "No longer encrypted"))) await load();
+  };
+  // Roles.
+  let newRole = $state("");
+  let newRoleColor = $state("#5865f2");
+  let rolesOf = $state<string | null>(null);
+  const addRole = async (e: Event) => {
+    e.preventDefault();
+    if (!newRole.trim()) return;
+    if (await run(() => chatApi.addRole(serverId, { name: newRole.trim(), color: newRoleColor }))) {
+      newRole = "";
+      await load();
+    }
+  };
+  const renameRole = async (id: string, current: string) => {
+    const next = prompt("Role name", current);
+    if (next?.trim() && next !== current && (await run(() => chatApi.editRole(id, { name: next.trim() })))) await load();
+  };
+  const recolorRole = async (id: string, color: string) => {
+    if (await run(() => chatApi.editRole(id, { color }))) await load();
+  };
+  const dropRole = async (id: string, roleName: string) => {
+    if (confirm(`Delete the role ${roleName}?`) && (await run(() => chatApi.removeRole(id)))) await load();
+  };
+  const toggleMemberRole = async (accountId: string, roleId: string, held: string[]) => {
+    const next = held.includes(roleId) ? held.filter((r) => r !== roleId) : [...held, roleId];
+    const updated = await run(() => chatApi.memberRoles(serverId, accountId, next));
+    if (updated) server = updated;
+  };
+  const toggleChannelRole = async (channelId: string, roleId: string, on: boolean) => {
+    if (await run(() => chatApi.channelRole(channelId, roleId, on))) await load();
+  };
+  // This browser and the account's other devices, for encrypted channels.
+  let myDevices = $state<(ChatDevice & { print: string })[]>([]);
+  let thisDeviceId = $state<string | null>(null);
+  const loadDevices = async () => {
+    const me = auth.current?.id;
+    if (!me) return;
+    thisDeviceId = (await thisDevice(me).catch(() => null))?.id ?? null;
+    const list = await chatApi.myDevices().catch(() => []);
+    myDevices = await Promise.all(list.map(async (d) => ({ ...d, print: await fingerprint(d) })));
+  };
+  const dropDevice = async (d: ChatDevice) => {
+    const self = d.id === thisDeviceId;
+    if (!confirm(self ? "Remove this browser's keys? It won't read encrypted messages it hasn't kept until it gets keys again." : `Remove ${d.name}? It won't get keys for new encrypted messages.`)) return;
+    if (await run(() => chatApi.removeDevice(d.id), "Removed")) {
+      if (self && auth.current) await forgetThisDevice(auth.current.id);
+      await loadDevices();
+    }
+  };
+  $effect(() => {
+    if (server?.local && server.channels.some((c) => c.encrypted)) void loadDevices();
+  });
+  const roleColor = (id: string) => server?.roles.find((r) => r.id === id)?.color ?? "var(--muted)";
   const setPrivate = async (id: string, on: boolean) => {
     if (await run(() => chatApi.editChannel(id, { private: on }), on ? "Only admins and the people you add can see it now" : "Everyone in the group can see it now")) await load();
   };
@@ -183,10 +243,11 @@
         <ul class="list">
           {#each server.channels as ch (ch.id)}
             <li>
-              <Icon name={ch.kind === "category" ? "menu" : ch.private ? "lock" : "hash"} size={16} />
+              <Icon name={ch.kind === "category" ? "menu" : ch.encrypted ? "lock" : ch.private ? "eyeoff" : "hash"} size={16} />
               <span class="grow">{ch.name}{#if ch.topic}<small>{ch.topic}</small>{/if}</span>
               {#if ch.kind === "text"}<button onclick={() => topicFor(ch.id, ch.topic)}>Topic</button>{/if}
               {#if ch.kind === "text" && server.local}
+                <button onclick={() => setEncrypted(ch.id, !ch.encrypted)}>{ch.encrypted ? "Stop encrypting" : "Encrypt"}</button>
                 <button onclick={() => setPrivate(ch.id, !ch.private)}>{ch.private ? "Make open" : "Make private"}</button>
                 {#if ch.private}<button onclick={() => showPeople(ch.id)}>People</button>{/if}
               {/if}
@@ -195,7 +256,11 @@
             </li>
             {#if peopleOf === ch.id && ch.private}
               <li class="people">
-                <p class="muted">Admins always see #{ch.name}. Tick who else can:</p>
+                <p class="muted">Admins always see #{ch.name}. Tick the roles and people who also can:</p>
+                {#each server.roles as role (role.id)}
+                  {@const on = (ch.role_ids ?? []).includes(role.id)}
+                  <label class="check"><input type="checkbox" checked={on} onchange={() => toggleChannelRole(ch.id, role.id, !on)} /> <span class="dot" style:background={role.color ?? "var(--muted)"}></span>{role.name}</label>
+                {/each}
                 {#each server.members.filter((m) => m.account && m.role === "member") as m (m.account!.id)}
                   {@const on = channelPeople.some((p) => p.id === m.account!.id)}
                   <label class="check"><input type="checkbox" checked={on} onchange={() => togglePerson(ch.id, m.account!.id, !on)} /> {m.account!.display_name} <small>@{m.account!.acct}</small></label>
@@ -229,6 +294,46 @@
           <input bind:value={emojiCode} placeholder="shortcode" maxlength="32" pattern="[A-Za-z0-9_:]+" />
           <button class="btn" type="submit" disabled={emojiBusy}>{emojiBusy ? "Adding…" : "Add"}</button>
         </form>
+      </section>
+    {/if}
+
+    {#if server.can_manage}
+      <section class="card">
+        <h3>Roles</h3>
+        <p class="muted">Names and colours members hold, as on Harmony. A private channel can be opened to a role.</p>
+        {#if server.roles.length}
+          <ul class="list">
+            {#each server.roles as role (role.id)}
+              <li>
+                <input type="color" value={role.color ?? "#99aab5"} aria-label="Colour of {role.name}" onchange={(e) => recolorRole(role.id, (e.currentTarget as HTMLInputElement).value)} />
+                <span class="grow">{role.name}<small>{server.members.filter((m) => (m.role_ids ?? []).includes(role.id)).length} members</small></span>
+                <button onclick={() => renameRole(role.id, role.name)}>Rename</button>
+                <button class="danger" onclick={() => dropRole(role.id, role.name)}>Delete</button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        <form class="inline" onsubmit={addRole}>
+          <input type="color" bind:value={newRoleColor} aria-label="New role's colour" />
+          <input bind:value={newRole} placeholder="Role name" maxlength="100" />
+          <button class="btn" type="submit">Add role</button>
+        </form>
+      </section>
+    {/if}
+
+    {#if server.local && server.channels.some((c) => c.encrypted) && myDevices.length}
+      <section class="card">
+        <h3>Your devices</h3>
+        <p class="muted">Browsers that hold your keys for encrypted channels. Compare a fingerprint with the one shown on that device; remove any you don't recognise.</p>
+        <ul class="list">
+          {#each myDevices as d (d.id)}
+            <li>
+              <Icon name="lock" size={16} />
+              <span class="grow">{d.name}{#if d.id === thisDeviceId} (this browser){/if}<small><code>{d.print}</code> · added {new Date(d.created_at).toLocaleDateString()}</small></span>
+              <button class="danger" onclick={() => dropDevice(d)}>Remove</button>
+            </li>
+          {/each}
+        </ul>
       </section>
     {/if}
 
@@ -280,8 +385,11 @@
           {#if m.account}
             <li>
               <Avatar src={m.account.avatar} name={m.account.display_name} size={28} />
-              <a class="grow" href="/@{m.account.acct}">{m.account.display_name}<small>@{m.account.acct}</small></a>
+              <a class="grow" href="/@{m.account.acct}">{m.account.display_name}<small>@{m.account.acct}</small>
+                {#if m.role_ids?.length}<span class="held">{#each m.role_ids as rid (rid)}<span class="tag" style:border-color={roleColor(rid)}><span class="dot" style:background={roleColor(rid)}></span>{server.roles.find((r) => r.id === rid)?.name}</span>{/each}</span>{/if}
+              </a>
               {#if m.role !== "member"}<span class="role">{m.role}</span>{/if}
+              {#if server.can_manage && server.roles.length}<button onclick={() => (rolesOf = rolesOf === m.account!.id ? null : m.account!.id)}>Roles</button>{/if}
               {#if server.can_manage && m.role !== "owner"}
                 {#if server.role === "owner"}
                   <button onclick={() => act(m.account!.id, m.role === "admin" ? "member" : "admin", m.account!.display_name)}>{m.role === "admin" ? "Unmake admin" : "Make admin"}</button>
@@ -289,6 +397,14 @@
                 <button onclick={() => act(m.account!.id, "kick", m.account!.display_name)}>Remove</button>
                 <button class="danger" onclick={() => act(m.account!.id, "ban", m.account!.display_name)}>Ban</button>
               {/if}
+            </li>
+          {/if}
+          {#if m.account && rolesOf === m.account.id}
+            <li class="people">
+              {#each server.roles as role (role.id)}
+                {@const held = m.role_ids ?? []}
+                <label class="check"><input type="checkbox" checked={held.includes(role.id)} onchange={() => toggleMemberRole(m.account!.id, role.id, held)} /> <span class="dot" style:background={role.color ?? "var(--muted)"}></span>{role.name}</label>
+              {/each}
             </li>
           {/if}
         {/each}
@@ -345,6 +461,11 @@
   .error { color: var(--danger); margin: 0; }
   .ok { color: var(--accent); margin: 0; }
   section { margin: 0; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+  .held { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+  .tag { display: inline-flex; align-items: center; font-size: 11px; padding: 1px 6px; border: 1px solid; border-radius: 999px; color: var(--ink-2); }
+  input[type="color"] { width: 28px; height: 28px; padding: 0; border: 0; background: none; flex-shrink: 0; }
+  code { font-size: 11px; }
   .list li.people { flex-direction: column; align-items: stretch; gap: 4px; padding-left: 24px; border-top: 0; }
   .emojis { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
   .emojis li { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 6px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; color: var(--ink-2); }

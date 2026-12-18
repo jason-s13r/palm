@@ -1318,6 +1318,90 @@ CREATE TABLE IF NOT EXISTS chat_channel_members (
 )
 `,
   },
+  {
+    version: 46,
+    name: "chat roles and end-to-end encryption",
+    // Roles, as Harmony's: named and coloured, held by members, and here also
+    // a way into private channels. A copy keeps its host's roles for show.
+    // End-to-end encryption: a channel's flag (set here, or read from its
+    // host), each message's, the browsers' public keys (devices), and the
+    // session keys their senders wrapped for each device, plus requests for
+    // keys a device lacks. palm never sees a key it could use.
+    sql: `
+ALTER TABLE chat_channels ADD COLUMN encrypted INTEGER NOT NULL DEFAULT 0
+;
+ALTER TABLE chat_channels ADD COLUMN voice_encrypted INTEGER NOT NULL DEFAULT 0
+;
+ALTER TABLE chat_messages ADD COLUMN encrypted INTEGER NOT NULL DEFAULT 0
+;
+CREATE TABLE IF NOT EXISTS chat_roles (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  server_id INTEGER NOT NULL,
+  uuid TEXT NOT NULL,
+  ap_id TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  color TEXT,
+  position INTEGER NOT NULL DEFAULT 0,
+  hoist INTEGER NOT NULL DEFAULT 0,
+  mentionable INTEGER NOT NULL DEFAULT 0,
+  emoji TEXT,
+  created_at INTEGER NOT NULL
+)
+;
+CREATE INDEX IF NOT EXISTS chat_roles_server ON chat_roles (server_id, position)
+;
+CREATE TABLE IF NOT EXISTS chat_member_roles (
+  server_id INTEGER NOT NULL,
+  account_id INTEGER NOT NULL,
+  role_id INTEGER NOT NULL,
+  PRIMARY KEY (account_id, role_id)
+)
+;
+CREATE INDEX IF NOT EXISTS chat_member_roles_server ON chat_member_roles (server_id)
+;
+CREATE TABLE IF NOT EXISTS chat_channel_roles (
+  channel_id INTEGER NOT NULL,
+  role_id INTEGER NOT NULL,
+  PRIMARY KEY (channel_id, role_id)
+)
+;
+CREATE TABLE IF NOT EXISTS chat_devices (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id INTEGER NOT NULL,
+  uuid TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  ecdh_key TEXT NOT NULL,
+  signing_key TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  seen_at INTEGER NOT NULL,
+  revoked INTEGER NOT NULL DEFAULT 0
+)
+;
+CREATE INDEX IF NOT EXISTS chat_devices_account ON chat_devices (account_id)
+;
+CREATE TABLE IF NOT EXISTS chat_key_shares (
+  session TEXT NOT NULL,
+  channel_id INTEGER NOT NULL,
+  device_id INTEGER NOT NULL,
+  from_device INTEGER NOT NULL,
+  wrapped TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (session, device_id)
+)
+;
+CREATE INDEX IF NOT EXISTS chat_key_shares_device ON chat_key_shares (device_id, channel_id)
+;
+CREATE TABLE IF NOT EXISTS chat_key_requests (
+  session TEXT NOT NULL,
+  channel_id INTEGER NOT NULL,
+  device_id INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (session, device_id)
+)
+;
+CREATE INDEX IF NOT EXISTS chat_key_requests_channel ON chat_key_requests (channel_id)
+`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

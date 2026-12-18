@@ -13,6 +13,7 @@ import {
   Follow,
   Group,
   Like,
+  EmojiReact,
   Move,
   QuoteRequest,
   Reject,
@@ -305,7 +306,8 @@ async function onDelete(ctx: Ctx, del: Delete, via: Via): Promise<void> {
   if (!via.community) await relayIfLocalCommunity(ctx, post, del);
 }
 
-async function onVote(ctx: Ctx, activity: Like | Dislike, via: Via): Promise<void> {
+/** A Like, Dislike, or an emoji reaction (FEP-c0e0, as Harmony and Pleroma send), which counts as a favourite. */
+async function onVote(ctx: Ctx, activity: Like | Dislike | EmojiReact, via: Via): Promise<void> {
   const post = await postFor(ctx, activity.objectId);
   if (!post || !activity.actorId) return;
   const db = ctx.data.bindings.DB;
@@ -362,7 +364,7 @@ async function onUndo(ctx: Ctx, undo: Undo, via: Via): Promise<void> {
     const target = await ensureActor(ctx, object.objectId);
     if (target && "account" in target) await removeFollower(db, target.account.id, undo.actorId.href);
     if (target && "community" in target) await removeCommunityFollower(db, target.community.id, undo.actorId.href);
-  } else if (object instanceof Like || object instanceof Dislike) {
+  } else if (object instanceof Like || object instanceof Dislike || object instanceof EmojiReact) {
     const post = await postFor(ctx, object.objectId);
     if (post?.apId) await remoteVote(db, post.id, undo.actorId.href, 0);
     else if (post) {
@@ -382,7 +384,7 @@ async function dispatch(ctx: Ctx, activity: Activity, via: Via): Promise<void> {
     if (activity instanceof Create) await onCreate(ctx, activity, via);
     else if (activity instanceof Update) await onUpdate(ctx, activity, via);
     else if (activity instanceof Delete) await onDelete(ctx, activity, via);
-    else if (activity instanceof Like || activity instanceof Dislike) await onVote(ctx, activity, via);
+    else if (activity instanceof Like || activity instanceof Dislike || activity instanceof EmojiReact) await onVote(ctx, activity, via);
     else if (activity instanceof Undo) await onUndo(ctx, activity, via);
     else if (activity instanceof Announce && !via.community) await onAnnounce(ctx, activity);
   } catch (error) {
@@ -463,6 +465,7 @@ export function registerInbox(
     .on(Delete, gated<Delete>((ctx, del) => dispatch(ctx, del, direct)))
     .on(Like, gated<Like>((ctx, like) => dispatch(ctx, like, direct)))
     .on(Dislike, gated<Dislike>((ctx, dislike) => dispatch(ctx, dislike, direct)))
+    .on(EmojiReact, gated<EmojiReact>((ctx, react) => dispatch(ctx, react, direct)))
     .on(Undo, gated<Undo>((ctx, undo) => dispatch(ctx, undo, direct)))
     .on(Announce, gated<Announce>((ctx, announce) => onAnnounce(ctx, announce)))
     .on(Flag, gated<Flag>((ctx, flag) => onFlag(ctx, flag)))

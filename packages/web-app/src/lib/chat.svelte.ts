@@ -35,6 +35,9 @@ export interface ChatMessage {
   pinned_at: string | null;
   thread: ChatThread | null;
   poll: ChatPoll | null;
+  /** End-to-end encrypted: `envelope` holds it for browsers here; null when it came from another instance. */
+  encrypted?: boolean;
+  envelope?: Envelope | null;
   created_at: string;
   edited_at: string | null;
   deleted: boolean;
@@ -60,6 +63,36 @@ export interface ChatPoll {
   voted: number[];
 }
 
+export interface Envelope {
+  v: 1;
+  s: string;
+  n: number;
+  d: number;
+  iv: string;
+  ct: string;
+  sig: string;
+}
+
+export interface ChatRole {
+  id: string;
+  name: string;
+  color: string | null;
+  position: number;
+  hoist: boolean;
+  mentionable: boolean;
+  emoji: string | null;
+}
+
+export interface ChatDevice {
+  id: string;
+  account_id: string;
+  name: string;
+  ecdh_key: string;
+  signing_key: string;
+  created_at: string;
+  seen_at: string;
+}
+
 export interface ChatEmoji {
   shortcode: string;
   url: string;
@@ -75,6 +108,9 @@ export interface ChatChannel {
   position: number;
   /** Only the group's admins and the people added can see it. */
   private?: boolean;
+  /** End-to-end encrypted (on this instance, or on the group's own). */
+  encrypted?: boolean;
+  role_ids?: string[];
   url: string;
   unread?: number;
   mentions?: number;
@@ -102,7 +138,8 @@ export interface ChatServer {
 
 export interface ChatServerFull extends ChatServer {
   emojis: ChatEmoji[];
-  members: { account: ChatAccount | null; role: string; joined_at: string | null }[];
+  roles: ChatRole[];
+  members: { account: ChatAccount | null; role: string; role_ids?: string[]; joined_at: string | null }[];
   invites: { code: string; url: string; uses: number; max_uses: number | null; expires_at: string | null }[];
 }
 
@@ -174,7 +211,7 @@ export const chatApi = {
   member: (id: string, accountId: string, action: "kick" | "ban" | "unban" | "admin" | "member") =>
     call<ChatServerFull>("POST", `${BASE}/servers/${id}/members/${accountId}`, { action }),
   addChannel: (id: string, c: { name: string; kind?: "text" | "category"; topic?: string; private?: boolean }) => call<ChatChannel>("POST", `${BASE}/servers/${id}/channels`, c),
-  editChannel: (id: string, c: { name?: string; topic?: string | null; position?: number; private?: boolean }) => call<ChatChannel>("PATCH", `${BASE}/channels/${id}`, c),
+  editChannel: (id: string, c: { name?: string; topic?: string | null; position?: number; private?: boolean; encrypted?: boolean }) => call<ChatChannel>("PATCH", `${BASE}/channels/${id}`, c),
   removeChannel: (id: string) => call<null>("DELETE", `${BASE}/channels/${id}`),
   messages: (channel: string, q: { before?: string; after?: string; limit?: number } = {}) =>
     call<{ messages: ChatMessage[] }>("GET", `${BASE}/channels/${channel}/messages`, undefined, q),
@@ -188,6 +225,25 @@ export const chatApi = {
   emojis: (id: string) => call<ChatEmoji[]>("GET", `${BASE}/servers/${id}/emojis`),
   addEmoji: (id: string, shortcode: string, mediaId: string) => call<ChatEmoji[]>("POST", `${BASE}/servers/${id}/emojis`, { shortcode, media_id: mediaId }),
   removeEmoji: (id: string, shortcode: string) => call<null>("DELETE", `${BASE}/servers/${id}/emojis/${encodeURIComponent(shortcode)}`),
+  addRole: (id: string, r: { name: string; color?: string | null }) => call<ChatRole>("POST", `${BASE}/servers/${id}/roles`, r),
+  editRole: (id: string, r: { name?: string; color?: string | null; position?: number; hoist?: boolean }) => call<ChatRole>("PATCH", `${BASE}/roles/${id}`, r),
+  removeRole: (id: string) => call<null>("DELETE", `${BASE}/roles/${id}`),
+  memberRoles: (id: string, accountId: string, roleIds: string[]) => call<ChatServerFull>("PUT", `${BASE}/servers/${id}/members/${accountId}/roles`, { role_ids: roleIds }),
+  channelRole: (channel: string, roleId: string, on: boolean) => call<null>(on ? "POST" : "DELETE", `${BASE}/channels/${channel}/roles/${roleId}`),
+  sendEnvelope: (target: { channel?: string; thread?: string }, m: { envelope: Envelope; reply_to?: string; mentions?: string[] }) =>
+    call<ChatMessage>("POST", target.thread ? `${BASE}/threads/${target.thread}/messages` : `${BASE}/channels/${target.channel}/messages`, m),
+  editEnvelope: (id: string, envelope: Envelope) => call<ChatMessage>("PATCH", `${BASE}/messages/${id}`, { envelope }),
+  registerDevice: (d: { uuid: string; name: string; ecdh_key: JsonWebKey; signing_key: JsonWebKey }) => call<ChatDevice>("POST", `${BASE}/devices`, d),
+  myDevices: () => call<ChatDevice[]>("GET", `${BASE}/devices`),
+  devicesByIds: (ids: string[]) => call<ChatDevice[]>("GET", `${BASE}/devices`, undefined, { ids: ids.join(",") }),
+  removeDevice: (id: string) => call<null>("DELETE", `${BASE}/devices/${id}`),
+  channelDevices: (channel: string) => call<ChatDevice[]>("GET", `${BASE}/channels/${channel}/devices`),
+  putKeys: (channel: string, device: string, shares: { session: string; device_id: string; wrapped: string }[]) =>
+    call<{ stored: number }>("POST", `${BASE}/channels/${channel}/keys`, { device, shares }),
+  keys: (channel: string, device: string, sessions: string[]) =>
+    call<{ session: string; wrapped: string; from_device: ChatDevice | null }[]>("GET", `${BASE}/channels/${channel}/keys`, undefined, { device, sessions: sessions.join(",") }),
+  requestKeys: (channel: string, device: string, sessions: string[]) => call<null>("POST", `${BASE}/channels/${channel}/keys/requests`, { device, sessions }),
+  keyRequests: (device: string) => call<{ session: string; channel_id: string; device: ChatDevice }[]>("GET", `${BASE}/keys/requests`, undefined, { device }),
   channelMembers: (channel: string) => call<ChatAccount[]>("GET", `${BASE}/channels/${channel}/members`),
   channelMember: (channel: string, accountId: string, on: boolean) => call<null>(on ? "POST" : "DELETE", `${BASE}/channels/${channel}/members/${accountId}`),
   read: (channel: string, lastId: string) => call<null>("POST", `${BASE}/channels/${channel}/read`, { last_id: lastId }),

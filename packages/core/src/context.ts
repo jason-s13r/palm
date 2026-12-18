@@ -201,7 +201,8 @@ export type FederationTask =
   /** Someone here leaving a server on another instance (a Leave). */
   | { kind: "chat_leave"; serverId: number; accountId: number }
   /** A server here changed (name, channels...): an Update of its Group to the member instances. */
-  | { kind: "chat_server_updated"; serverId: number }
+  | { kind: "chat_server_updated"; serverId: number; channelId?: number }
+  | { kind: "chat_member_roles"; serverId: number; accountId: number }
   /** A server here removed someone from another instance: a Remove to them. */
   | { kind: "chat_member_removed"; serverId: number; accountId: number; reason: "kick" | "ban" }
   /** A server here was deleted: a Delete of its Group to the instances that had members. */

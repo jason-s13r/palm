@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { mastodon } from "../lib/api.ts";
+  import { decryptAll, encrypt, type Opened } from "../lib/e2ee.ts";
+  import { markdown } from "../lib/sanitize.ts";
   import { chat, chatApi, withEmoji, type ChatAccount, type ChatChannel, type ChatEmoji, type ChatMessage, type ChatServer, type ChatThread, type NewMessage } from "../lib/chat.svelte.ts";
   import { auth } from "../lib/auth.svelte.ts";
   import { sanitize } from "../lib/sanitize.ts";
@@ -37,6 +39,50 @@
   let pollMultiple = $state(false);
   let pollFor = $state(86400);
   let voting = $state<Record<string, number[]>>({});
+  // End-to-end encryption: a channel here is encrypted in this browser; one elsewhere can't be read or written from here.
+  const encrypted = $derived(!!channel.encrypted);
+  const sealedElsewhere = $derived(encrypted && !server.local);
+  let opened = $state<Record<string, Opened>>({});
+  /** Opens the envelopes not opened yet (keys fetched, or asked for, as needed). */
+  async function openEnvelopes(list: ChatMessage[]) {
+    const me = auth.current?.id;
+    if (!me || !encrypted || sealedElsewhere) return;
+    const todo = list.filter((m) => m.envelope && !(opened[m.id]?.ok));
+    if (!todo.length) return;
+    const got = await decryptAll(me, channel.id, todo.map((m) => ({ id: m.id, authorId: m.account?.id ?? null, envelope: m.envelope! }))).catch(() => new Map<string, Opened>());
+    if (got.size) opened = { ...opened, ...Object.fromEntries(got) };
+  }
+  $effect(() => {
+    const list = messages;
+    untrack(() => void openEnvelopes(list));
+  });
+  // Keys asked for arrive when another device answers: look again now and then while some are missing.
+  $effect(() => {
+    if (!encrypted) return;
+    const t = setInterval(() => {
+      if (Object.values(opened).some((o) => !o.ok && o.reason === "no-key")) {
+        const waiting = messages.filter((m) => opened[m.id] && !opened[m.id]!.ok);
+        for (const m of waiting) delete opened[m.id];
+        void openEnvelopes(waiting);
+      }
+    }, 15_000);
+    return () => clearInterval(t);
+  });
+  /** A message's text as this browser can read it. */
+  const textOf = (m: Pick<ChatMessage, "id" | "text" | "encrypted">) => {
+    if (!m.encrypted) return m.text;
+    const o = opened[m.id];
+    return o?.ok ? o.plain.t : "🔒 Encrypted message";
+  };
+  const sealedNote = (m: ChatMessage) => {
+    if (!m.envelope) return "🔒 Encrypted on its home instance; it can't be read here.";
+    const o = opened[m.id];
+    if (!o) return "🔒 Decrypting…";
+    if (!o.ok && o.reason === "no-key") return "🔒 Waiting for this device to get the key from another of the channel's devices.";
+    return "⚠️ This message couldn't be verified, so it isn't shown.";
+  };
+  /** The people a message mentions, by their handles in it. */
+  const mentionIds = (body: string) => members.filter((a) => body.includes(`@${a.acct}`)).map((a) => a.id);
   const emojiUrl = (code: string) => /^:([A-Za-z0-9_]+):$/.test(code) ? emojis.find((e) => `:${e.shortcode}:` === code)?.url : undefined;
 
   const QUICK = ["👍", "❤️", "😂", "🎉", "😮", "😢", "🙏", "🔥"];
@@ -61,6 +107,7 @@
 
   // People in the group, for @-autocomplete and naming who's typing.
   let members = $state<ChatAccount[]>([]);
+  let nameColors = $state<Record<string, string>>({});
   let pins = $state<ChatMessage[]>([]);
   let showPins = $state(false);
   /** Who's typing, by account ID, until when. */
@@ -201,7 +248,20 @@
   onMount(() => {
     void load();
     void loadPins();
-    chatApi.server(server.id).then((s) => (members = s.members.flatMap((m) => (m.account ? [m.account] : [])))).catch(() => undefined);
+    chatApi
+      .server(server.id)
+      .then((s) => {
+        members = s.members.flatMap((m) => (m.account ? [m.account] : []));
+        // Each member's colour: their highest role that has one, as Harmony and Discord show names.
+        const roles = [...s.roles].sort((a, b) => b.position - a.position);
+        nameColors = Object.fromEntries(
+          s.members.flatMap((m) => {
+            const color = roles.find((r) => r.color && (m.role_ids ?? []).includes(r.id))?.color;
+            return m.account && color ? [[m.account.id, color]] : [];
+          }),
+        );
+      })
+      .catch(() => undefined);
     const tickTyping = setInterval(() => (now = Date.now()), 1000);
     const off = chat.on((e) => {
       if (e.channel_id !== channel.id) return;
@@ -240,7 +300,27 @@
     sending = true;
     error = "";
     try {
-      if (editing) {
+      if (encrypted && auth.current) {
+        if (sealedElsewhere) throw new Error("This channel is end-to-end encrypted on its home instance, so you can't write in it from here");
+        const plain = { t: content, ...(mentionIds(content).length ? { m: mentionIds(content) } : {}) };
+        const envelope = await encrypt(auth.current.id, channel.id, plain);
+        if (editing) {
+          const updated = await chatApi.editEnvelope(editing.id, envelope);
+          opened = { ...opened, [updated.id]: { ok: true, plain } };
+          messages = messages.map((m) => (m.id === updated.id ? updated : m));
+          editing = null;
+        } else {
+          const sent = await chatApi.sendEnvelope(thread ? { thread: thread.id } : { channel: channel.id }, {
+            envelope,
+            ...(replyTo ? { reply_to: replyTo.id } : {}),
+            ...(plain.m ? { mentions: plain.m } : {}),
+          });
+          opened = { ...opened, [sent.id]: { ok: true, plain } };
+          if (!messages.some((m) => m.id === sent.id)) messages = [...messages, sent];
+          replyTo = null;
+          await toBottom();
+        }
+      } else if (editing) {
         const updated = await chatApi.edit(editing.id, content);
         messages = messages.map((m) => (m.id === updated.id ? updated : m));
         editing = null;
@@ -389,7 +469,7 @@
   function startEdit(m: ChatMessage) {
     replyTo = null;
     editing = m;
-    text = m.text;
+    text = textOf(m);
     selected = null;
     void tick().then(() => {
       resize();
@@ -551,12 +631,12 @@
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
           <div class="bubble" class:deleted={m.deleted} class:selected={selected === m.id} class:mentioned={m.mentions_me} onclick={() => select(m)}>
             {#if !m.mine && startsRun(i) && m.account}
-              <a class="who" href="/@{m.account.acct}" onclick={(e) => e.stopPropagation()}>{m.account.display_name}{#if m.webhook}<span class="bot">bot</span>{:else}<span class="acct">@{m.account.acct}</span>{/if}</a>
+              <a class="who" href="/@{m.account.acct}" style:color={nameColors[m.account.id]} onclick={(e) => e.stopPropagation()}>{m.account.display_name}{#if m.webhook}<span class="bot">bot</span>{:else}<span class="acct">@{m.account.acct}</span>{/if}</a>
             {/if}
             {#if m.reply_to}
               <button class="quote" onclick={(e) => (e.stopPropagation(), jumpTo(m.reply_to!.id))}>
                 <strong>{m.reply_to.account?.display_name ?? "Someone"}</strong>
-                <span>{m.reply_to.deleted ? "Deleted message" : m.reply_to.text || "Picture"}</span>
+                <span>{m.reply_to.deleted ? "Deleted message" : (m.reply_to as { encrypted?: boolean }).encrypted ? "🔒 Encrypted message" : m.reply_to.text || "Picture"}</span>
               </button>
             {/if}
             {#if m.deleted}
@@ -575,7 +655,10 @@
                   <a class="file" href={a.url} target="_blank" rel="noopener"><Icon name="clip" size={16} />{a.description || "Attachment"}</a>
                 {/if}
               {/each}
-              {#if m.content}<div class="text">{@html withEmoji(sanitize(m.content), emojis)}</div>{/if}
+              {#if m.encrypted}
+                {@const o = opened[m.id]}
+                {#if o?.ok}<div class="text">{@html withEmoji(markdown(o.plain.t), emojis)}</div>{:else}<em class="sealed">{sealedNote(m)}</em>{/if}
+              {:else if m.content}<div class="text">{@html withEmoji(sanitize(m.content), emojis)}</div>{/if}
               {#if m.poll}
                 {@const p = m.poll}
                 {@const picked = voting[m.id] ?? p.voted}
@@ -642,8 +725,11 @@
   {/if}
 </div>
 
-{#if canWrite}
+{#if canWrite && sealedElsewhere}
+  <div class="readonly">🔒 This channel is end-to-end encrypted on {server.domain}, so it can only be read and written there.</div>
+{:else if canWrite}
   <form class="composer" onsubmit={send}>
+    {#if encrypted}<p class="e2ee-note"><Icon name="lock" size={12} /> End-to-end encrypted. Pictures, polls and voice messages aren't, so they're off here.</p>{/if}
     {#if typing.length}<p class="typing">{typing.length === 1 ? `${typing[0]} is typing…` : `${typing.slice(0, 2).join(" and ")}${typing.length > 2 ? " and others" : ""} are typing…`}</p>{/if}
     {#if suggest.length}
       <ul class="suggest" role="listbox">
@@ -658,7 +744,7 @@
         <Icon name={editing ? "edit" : "reply"} size={16} />
         <div>
           <strong>{editing ? "Editing" : `Replying to ${replyTo?.account?.display_name ?? "message"}`}</strong>
-          <span>{(editing ?? replyTo)?.text || "Picture"}</span>
+          <span>{(editing ?? replyTo) ? textOf((editing ?? replyTo)!) || "Picture" : ""}</span>
         </div>
         <button type="button" aria-label="Cancel" onclick={() => { if (editing) text = ""; replyTo = null; editing = null; }}><Icon name="close" size={16} /></button>
       </div>
@@ -693,7 +779,7 @@
       </div>
     {/if}
     <div class="bar">
-      {#if !editing}
+      {#if !editing && !encrypted}
         <button type="button" class="tool" aria-label="Attach a picture" disabled={uploading || files.length >= 4} onclick={() => fileInput?.click()}><Icon name="clip" size={20} /></button>
         <input bind:this={fileInput} type="file" accept="image/*,video/*" multiple hidden onchange={attach} />
         {#if !polling && !files.length}<button type="button" class="tool" aria-label="Make a poll" title="Poll" onclick={() => (polling = true)}><Icon name="poll" size={20} /></button>{/if}
@@ -703,7 +789,7 @@
       {:else}
       <textarea bind:this={input} bind:value={text} rows="1" placeholder={uploading ? "Uploading…" : polling ? "Ask a question" : thread ? `Reply in ${thread.name}` : `Message #${channel.name}`} oninput={() => (resize(), typed(), findMention())} onclick={findMention} onkeydown={keydown} maxlength="4000"></textarea>
       {/if}
-      {#if !editing && !text.trim() && !files.length && !polling}
+      {#if !editing && !text.trim() && !files.length && !polling && !encrypted}
         <button type="button" class="send" class:rec={recording} aria-label={recording ? "Send voice message" : "Record a voice message"} disabled={uploading} onclick={record}>{#if recording}<Icon name="send" size={20} />{:else}<Icon name="mic" size={20} />{/if}</button>
       {:else}
       <button class="send" type="submit" aria-label={editing ? "Save" : "Send"} disabled={sending || uploading || (!text.trim() && !files.length)}><Icon name={editing ? "edit" : "send"} size={20} /></button>
@@ -837,5 +923,7 @@
   .poll-row select { padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; font-size: 13px; }
   .poll-row label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
   .link { color: var(--accent); font-size: 13px; white-space: nowrap; }
+  .sealed { color: var(--muted); font-size: 13px; }
+  .e2ee-note { display: flex; align-items: center; gap: 4px; margin: 0 0 4px; font-size: 11px; color: var(--muted); }
   .readonly { border-top: 1px solid var(--line); padding: 14px; text-align: center; color: var(--muted); background: var(--surface); }
 </style>

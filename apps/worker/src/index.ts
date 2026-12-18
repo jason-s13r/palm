@@ -12,7 +12,7 @@ import {
   type QueueBody,
 } from "@palm/federation";
 import { contextScope, defineConfig, enterContext, LOCAL_POST_PATH, normaliseHost, presentationFor, resolveSurface, type DomainConfig, type PalmBindings, type PalmConfig, type RequestContext } from "@palm/core";
-import { claimFollowImports, deleteMedia, domainOf, mediaById, migrate, pendingDeletes, pendingMoves, prune, removeEndedStories } from "@palm/db";
+import { claimFollowImports, deleteMedia, domainOf, mediaById, migrate, pendingDeletes, pendingMoves, prune, pruneRemoteChat, removeEndedStories } from "@palm/db";
 import { handleChatWebhook, handlePalmApi, handleWeb, isChatWebhookPath, isPalmApiPath } from "@palm/web";
 import { hasAppCookie, isAppOnlyPath, isPublicPagePath, serveAppFile, serviceWorker, shellResponse, webManifest, withApp } from "./app-shell.ts";
 import { avatarResponse, headerResponse, identiconResponse } from "./assets.ts";
@@ -113,8 +113,13 @@ async function scheduled(config: PalmConfig, controller: ScheduledController, en
     removed += n;
     if (n === 0) break;
   }
-  if (removed) console.log(JSON.stringify({ palm: "pruned", posts: removed }));
+  // Chat messages of groups hosted elsewhere, which their hosts keep: 90 days here.
+  const chat = await pruneRemoteChat(env.DB, CHAT_COPY_DAYS, 1000);
+  if (removed || chat) console.log(JSON.stringify({ palm: "pruned", posts: removed, chat_messages: chat }));
 }
+
+/** How long a copy of a group elsewhere keeps its messages (pinned ones stay). */
+const CHAT_COPY_DAYS = 90;
 
 /** Follow imports sent per cron run: 720 a day. */
 const IMPORTS_PER_RUN = 5;
