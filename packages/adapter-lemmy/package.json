@@ -1,6 +1,6 @@
 {
   "name": "@palm/adapter-lemmy",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "private": true,
   "type": "module",
   "description": "The Lemmy API v3, as Lemmy apps expect it, over palm's data.",

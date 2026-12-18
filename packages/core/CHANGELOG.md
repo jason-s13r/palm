@@ -1,5 +1,12 @@
 # Changelog
 
+## core@1.10.0 (2026-12-18)
+
+### Features
+
+- chat servers, hosted here and joined elsewhere, federated as Harmony's Groups
+
+
 ## core@1.9.0 (2026-12-18)
 
 ### Features

@@ -1,5 +1,25 @@
 # Changelog
 
+## adapter-mastodon@0.15.0 (2026-12-18)
+
+### Features
+
+- chat servers, hosted here and joined elsewhere, federated as Harmony's Groups
+
+### Fixes
+
+- a reply is addressed to the author it answers even when the app leaves out the mention
+
+- a reply sent with no visibility takes its parent's
+
+- a reply to a direct message stays direct, to the same people, and direct messages stay out of the web app's feed
+
+### Dependencies
+
+- core: 1.9.0 -> 1.10.0
+- db: 0.15.0 -> 0.16.0
+
+
 ## adapter-mastodon@0.14.0 (2026-12-18)
 
 ### Features

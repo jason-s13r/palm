@@ -1,5 +1,45 @@
 # Changelog
 
+## worker@0.26.0 (2026-12-18)
+
+### Features
+
+- posts show who can see them, and direct messages stay in Chat: out of feeds, profiles and threads, with their addresses and notifications opening the conversation
+
+- Chat gets a server rail, with each server's channels listed beside it and direct messages as their own tab
+
+- chat addresses carry the server's and channel's names after their IDs, for reading
+
+- Chat in the web app: servers, channels and direct messages, with replies, reactions, pictures and invites
+
+- chat servers, hosted here and joined elsewhere, federated as Harmony's Groups
+
+### Fixes
+
+- direct posts show in Lemmy apps without the mentions that address them
+
+- the author replied to is notified of a reply, not a mention, now that replies mention them
+
+- a reply is addressed to the author it answers even when the app leaves out the mention
+
+- a reply sent with no visibility takes its parent's
+
+- a reply to a direct message stays direct, to the same people, and direct messages stay out of the web app's feed
+
+- chat server settings scroll as one page instead of clipping each section on phones
+
+- the new-server dialog fits phone screens, with a plain placeholder
+
+### Dependencies
+
+- core: 1.9.0 -> 1.10.0
+- db: 0.15.0 -> 0.16.0
+- adapter-lemmy: 0.12.0 -> 0.12.1
+- adapter-mastodon: 0.14.0 -> 0.15.0
+- federation: 0.12.2 -> 0.13.0
+- web: 0.9.0 -> 0.10.0
+
+
 ## worker@0.25.0 (2026-12-18)
 
 ### Features

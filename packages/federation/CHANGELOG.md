@@ -1,5 +1,21 @@
 # Changelog
 
+## federation@0.13.0 (2026-12-18)
+
+### Features
+
+- chat servers, hosted here and joined elsewhere, federated as Harmony's Groups
+
+### Fixes
+
+- the author replied to is notified of a reply, not a mention, now that replies mention them
+
+### Dependencies
+
+- core: 1.9.0 -> 1.10.0
+- db: 0.15.0 -> 0.16.0
+
+
 ## federation@0.12.2 (2026-12-18)
 
 ### Fixes

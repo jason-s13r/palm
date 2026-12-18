@@ -1,5 +1,17 @@
 # Changelog
 
+## adapter-lemmy@0.12.1 (2026-12-18)
+
+### Fixes
+
+- direct posts show in Lemmy apps without the mentions that address them
+
+### Dependencies
+
+- core: 1.9.0 -> 1.10.0
+- db: 0.15.0 -> 0.16.0
+
+
 ## adapter-lemmy@0.12.0 (2026-12-18)
 
 ### Features

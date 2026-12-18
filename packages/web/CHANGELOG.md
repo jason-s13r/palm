@@ -1,5 +1,19 @@
 # Changelog
 
+## web@0.10.0 (2026-12-18)
+
+### Features
+
+- Chat in the web app: servers, channels and direct messages, with replies, reactions, pictures and invites
+
+- chat servers, hosted here and joined elsewhere, federated as Harmony's Groups
+
+### Dependencies
+
+- core: 1.9.0 -> 1.10.0
+- db: 0.15.0 -> 0.16.0
+
+
 ## web@0.9.0 (2026-12-18)
 
 ### Features

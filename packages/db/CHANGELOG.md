@@ -1,5 +1,12 @@
 # Changelog
 
+## db@0.16.0 (2026-12-18)
+
+### Features
+
+- chat servers, hosted here and joined elsewhere, federated as Harmony's Groups
+
+
 ## db@0.15.0 (2026-12-18)
 
 ### Features

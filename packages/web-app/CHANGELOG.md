@@ -1,5 +1,26 @@
 # Changelog
 
+## web-app@0.10.0 (2026-12-18)
+
+### Features
+
+- posts show who can see them, and direct messages stay in Chat: out of feeds, profiles and threads, with their addresses and notifications opening the conversation
+
+- Chat gets a server rail, with each server's channels listed beside it and direct messages as their own tab
+
+- chat addresses carry the server's and channel's names after their IDs, for reading
+
+- Chat in the web app: servers, channels and direct messages, with replies, reactions, pictures and invites
+
+### Fixes
+
+- a reply to a direct message stays direct, to the same people, and direct messages stay out of the web app's feed
+
+- chat server settings scroll as one page instead of clipping each section on phones
+
+- the new-server dialog fits phone screens, with a plain placeholder
+
+
 ## web-app@0.9.0 (2026-12-18)
 
 ### Features
