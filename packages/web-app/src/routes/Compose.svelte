@@ -1,6 +1,7 @@
 <script lang="ts">
   import Editor from "../components/Editor.svelte";
   import Icon from "../components/Icon.svelte";
+  import DestinationPicker from "../components/DestinationPicker.svelte";
   import { acctOf, lemmy, mastodon, type LCommunityView } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
@@ -38,6 +39,8 @@
   let sensitive = $state(false);
   /** The photo open in the editor; edits start from the picture as picked. */
   let editing = $state<number | null>(null);
+  /** The photo whose description is being written. */
+  let altFor = $state<number | null>(null);
   let originals = $state<File[]>([]);
   let title = $state(params.get("title") ?? "");
   let link = $state(params.get("url") ?? "");
@@ -227,6 +230,17 @@
     }
   }
 
+  const VIS: Record<string, { icon: string; label: string }> = {
+    public: { icon: "globe", label: "Public" },
+    unlisted: { icon: "unlisted", label: "Unlisted" },
+    private: { icon: "lock", label: "Followers" },
+    direct: { icon: "at", label: "Mentioned" },
+  };
+  // Mentioned-only and followers-only aren't a channel's.
+  $effect(() => {
+    if (dest !== "profile" && (visibility === "private" || visibility === "direct")) visibility = "public";
+  });
+
   const where = $derived.by(() => {
     if (dest === "profile") return "Your followers on Mastodon and Pixelfed see it, as a status, or a photo post when it has photos.";
     if (dest === "channel") return "A PeerTube video in your channel: add a video.";
@@ -256,30 +270,8 @@
     <!-- Who's posting, and where to. -->
     <div class="who">
       <img class="me" src={auth.current.avatar} alt="" />
-      <label class="to">
-        <span class="sr">Post to</span>
-        <select bind:value={dest}>
-          <optgroup label="You">
-            <option value="profile">Your profile</option>
-            <option value="channel">Your video channel</option>
-          </optgroup>
-          {#if communities.length}
-            <optgroup label="Communities">
-              {#each communities as c (c.community.id)}<option value="community-{c.community.id}">!{acctOf(c.community)}</option>{/each}
-            </optgroup>
-          {/if}
-        </select>
-      </label>
-      {#if dest === "profile" || dest === "channel"}
-        <label class="vis">
-          <span class="sr">Visible to</span>
-          <select bind:value={visibility}>
-            <option value="public">Public</option>
-            <option value="unlisted">Unlisted</option>
-            {#if dest === "profile"}<option value="private">Followers</option><option value="direct">Direct</option>{/if}
-          </select>
-        </label>
-      {/if}
+      <DestinationPicker bind:value={dest} bind:communities />
+
     </div>
     <p class="meta where">{where}</p>
 
@@ -293,29 +285,43 @@
     <Editor markdown={markdownBody} rows={5} autofocus bind:value={text} label="Text" placeholder={dest === "profile" ? "What's on your mind?" : "Body (optional)"} />
 
     {#if files.length}
-      <div class="files">
-        {#each files as f, i (f.name + i)}
-          <div class="file">
-            {#if f.type.startsWith("image/")}<img src={previews[i]} alt="" />{:else}<span class="meta">{f.name} · {(f.size / 1048576).toFixed(1)} MB</span>{/if}
+      <!-- Tiles: each photo with its own small controls; the first is the one feeds show. -->
+      <div class="tiles">
+        {#each files as f, i (f.name + f.size + i)}
+          <div class="tile" class:wide={!f.type.startsWith("image/")}>
             {#if f.type.startsWith("image/")}
-              <input aria-label="Description of photo {i + 1}" placeholder="Describe it for people who can't see it" bind:value={alt[i]} />
-              <button type="button" class="btn quiet" onclick={() => (editing = i)}>Edit</button>
+              <img src={previews[i]} alt={alt[i] ?? ""} />
+            {:else}
+              <!-- svelte-ignore a11y_media_has_caption -->
+              <video src={videoUrl} muted playsinline preload="metadata"></video>
+              <span class="size">{(f.size / 1048576).toFixed(1)} MB</span>
             {/if}
-            {#if files.length > 1}
-              <span class="order">
-                <button type="button" class="btn quiet" aria-label="Move photo {i + 1} earlier" disabled={i === 0} onclick={() => move(i, -1)}>‹</button>
-                <button type="button" class="btn quiet" aria-label="Move photo {i + 1} later" disabled={i === files.length - 1} onclick={() => move(i, 1)}>›</button>
+            <button type="button" class="chip x" aria-label="Remove" onclick={() => ((files = files.filter((_, j) => j !== i)), (alt = alt.filter((_, j) => j !== i)), (originals = originals.filter((_, j) => j !== i)), (altFor = null))}><Icon name="close" size={14} /></button>
+            {#if f.type.startsWith("image/")}
+              <span class="row-bottom">
+                <button type="button" class="chip" class:done={!!alt[i]?.trim()} aria-pressed={altFor === i} onclick={() => (altFor = altFor === i ? null : i)}>ALT</button>
+                <button type="button" class="chip" onclick={() => (editing = i)}>Edit</button>
               </span>
+              {#if files.length > 1}
+                <span class="row-top">
+                  {#if i > 0}<button type="button" class="chip" aria-label="Move earlier" onclick={() => move(i, -1)}>‹</button>{/if}
+                  {#if i < files.length - 1}<button type="button" class="chip" aria-label="Move later" onclick={() => move(i, 1)}>›</button>{/if}
+                </span>
+              {/if}
             {/if}
-            <button type="button" class="btn quiet" onclick={() => ((files = files.filter((_, j) => j !== i)), (alt = alt.filter((_, j) => j !== i)), (originals = originals.filter((_, j) => j !== i)))}>Remove</button>
           </div>
         {/each}
-        {#if asVideo && studio}
-          <label class="check"><input type="checkbox" bind:checked={trim} /> Trim video <span class="meta">Set a new start and end</span></label>
-          {#if trim}<Trim src={videoUrl} bind:start={cutStart} bind:end={cutEnd} bind:length={cutLength} />{/if}
-        {/if}
-        <label class="check"><input type="checkbox" bind:checked={sensitive} /> Mark as sensitive <span class="meta">Hidden until tapped</span></label>
       </div>
+      {#if altFor !== null && files[altFor]}
+        <label class="alt">
+          <span class="meta">Description of photo {altFor + 1}, for people who can't see it</span>
+          <textarea rows="2" bind:value={alt[altFor]} placeholder="What's in the picture?"></textarea>
+        </label>
+      {/if}
+      {#if asVideo && studio}
+        <label class="check"><input type="checkbox" bind:checked={trim} /> Trim video <span class="meta">Set a new start and end</span></label>
+        {#if trim}<Trim src={videoUrl} bind:start={cutStart} bind:end={cutEnd} bind:length={cutLength} />{/if}
+      {/if}
     {/if}
     {#if showLink && !files.length && dest !== "channel"}
       <div class="linkrow">
@@ -334,10 +340,24 @@
       {#if !files.length && dest !== "channel"}
         <button type="button" class="tool" aria-pressed={showLink} title="Link" onclick={() => (showLink = !showLink)}><Icon name="link" size={20} /><span class="sr">Add a link</span></button>
       {/if}
+      {#if files.length}
+        <button type="button" class="tool" aria-pressed={sensitive} title="Sensitive: hidden until tapped" onclick={() => (sensitive = !sensitive)}><Icon name="eye" size={20} /><span class="sr">Mark as sensitive</span></button>
+      {/if}
       {#if dest === "profile"}
         <button type="button" class="tool" aria-pressed={showCw} title="Content warning" onclick={() => (showCw = !showCw)}><Icon name="warn" size={20} /><span class="sr">Content warning</span></button>
       {/if}
       <span class="grow"></span>
+      {#if dest === "profile" || dest === "channel"}
+        <!-- Who sees it: an icon, with the native picker over it. -->
+        <label class="tool vis" title="Visible to: {VIS[visibility]?.label}">
+          <Icon name={VIS[visibility]?.icon ?? "globe"} size={20} /><span class="vis-label">{VIS[visibility]?.label}</span>
+          <select bind:value={visibility} aria-label="Visible to">
+            <option value="public">Public</option>
+            <option value="unlisted">Unlisted</option>
+            {#if dest === "profile"}<option value="private">Followers</option><option value="direct">Mentioned only</option>{/if}
+          </select>
+        </label>
+      {/if}
       <button class="btn primary" disabled={busy}>{busy ? (progress ? `Uploading ${Math.round(progress * 100)}%` : "Posting…") : "Post"}</button>
     </div>
     {#if error}<div class="error">{error}</div>{/if}
@@ -349,20 +369,28 @@
   .compose { display: flex; flex-direction: column; gap: 12px; }
   .who { display: flex; align-items: center; gap: 10px; }
   .me { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; flex: none; }
-  .to { flex: 1; min-width: 0; }
-  .to select, .vis select { width: 100%; min-height: 38px; border: 1px solid var(--line); border-radius: 999px; padding: 0 12px; background: transparent; font: inherit; font-weight: 600; }
-  .vis { flex: none; }
-  .vis select { width: auto; font-weight: 400; }
+  .tool.vis { position: relative; width: auto; padding: 0 10px; gap: 6px; font-size: 14px; }
+  @media (max-width: 440px) { .vis-label { display: none; } }
+  .tool.vis select { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
   .where { margin: -4px 0 0; }
   .title { min-height: 42px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0 12px; font: inherit; font-size: 17px; font-weight: 600; }
   .cw { font-size: 15px; font-weight: 400; }
-  .files { display: flex; flex-direction: column; gap: 8px; }
-  .file { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .file img { width: 64px; height: 64px; object-fit: cover; border-radius: var(--radius-sm); }
-  .file input, .linkrow input { flex: 1; min-width: 0; min-height: 36px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0 8px; }
+  .tiles { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
+  .tile { position: relative; flex: none; width: 112px; height: 112px; border-radius: var(--radius-sm); overflow: hidden; background: #26272a; }
+  .tile.wide { width: 100%; height: auto; aspect-ratio: 16 / 9; }
+  .tile img, .tile video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .tile.wide video { object-fit: contain; }
+  .chip { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 24px; padding: 0 7px; border: 0; border-radius: 999px; background: rgb(0 0 0 / 0.6); color: #fff; font: 600 11px/1 inherit; cursor: pointer; }
+  .chip.done { background: var(--accent); }
+  .chip[aria-pressed="true"] { outline: 2px solid #fff; }
+  .x { position: absolute; top: 5px; right: 5px; padding: 0; width: 24px; }
+  .row-bottom { position: absolute; left: 5px; bottom: 5px; display: flex; gap: 4px; }
+  .row-top { position: absolute; left: 5px; top: 5px; display: flex; gap: 4px; }
+  .size { position: absolute; left: 6px; bottom: 6px; color: #fff; font-size: 12px; background: rgb(0 0 0 / 0.6); padding: 2px 6px; border-radius: 999px; }
+  .alt { display: flex; flex-direction: column; gap: 4px; }
+  .alt textarea { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px; font: inherit; resize: vertical; }
+  .linkrow input { flex: 1; min-width: 0; min-height: 36px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0 8px; }
   .linkrow { display: flex; gap: 8px; }
-  .order { display: inline-flex; }
-  .order button { padding: 0 10px; }
   .check { display: flex; align-items: center; gap: 8px; font-size: 14px; }
   .check input { width: 18px; height: 18px; accent-color: var(--accent); }
   .tools { display: flex; align-items: center; gap: 4px; border-top: 1px solid var(--line); padding-top: 10px; }

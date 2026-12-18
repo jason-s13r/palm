@@ -301,6 +301,7 @@ export const lemmy = {
   setBlockedServers: (domains: string[]) => put<unknown>("/api/v3/site", { blocked_instances: domains }),
   hidePost: (post_id: number, hide: boolean) => post<{ success: boolean }>("/api/v3/post/hide", { post_ids: [post_id], hide }),
   community: (name: string) => get<{ community_view: LCommunityView; moderators: { moderator: LPerson }[] }>("/api/v3/community", { name }),
+  searchCommunities: (q: string) => get<{ communities: LCommunityView[] }>("/api/v3/search", { q, type_: "Communities", limit: 10 }),
   communityById: (id: number) => get<{ community_view: LCommunityView }>("/api/v3/community", { id }),
   communities: (type_: "Subscribed" | "Local" | "All" = "Subscribed", sort = "Active", page = 1) =>
     get<{ communities: LCommunityView[] }>("/api/v3/community/list", { type_, sort, limit: 50, page }),
