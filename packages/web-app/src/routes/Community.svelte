@@ -2,6 +2,7 @@
   import VideoCard from "../components/VideoCard.svelte";
   import Avatar from "../components/Avatar.svelte";
   import Editor from "../components/Editor.svelte";
+  import Icon from "../components/Icon.svelte";
   import { appendUnique } from "../lib/unique.ts";
   import { untrack } from "svelte";
   import CommunityPostCard from "../components/CommunityPostCard.svelte";
@@ -104,6 +105,7 @@
   const canEdit = $derived(!!community && community.community.local && !!auth.current && (auth.current.admin || mods.some((m) => m.local && m.name === auth.current?.acct)));
   let editing = $state(false);
   let saving = $state(false);
+  let aboutOpen = $state(false);
   let draft = $state({ title: "", description: "", icon: "", banner: "" });
   function startEdit() {
     if (!community) return;
@@ -202,7 +204,17 @@
           <p class="meta">Saved here at once, and sent to the servers of everyone subscribed.</p>
           <div class="row"><button class="btn primary" disabled={saving}>{saving ? "Saving…" : "Save"}</button><button type="button" class="btn quiet" onclick={() => (editing = false)}>Cancel</button></div>
         </form>
-      {:else if community.community.description}<div class="content desc">{@html markdown(community.community.description)}</div>{/if}
+      {:else if community.community.description && community.community.description.length < 280}
+        <div class="content desc">{@html markdown(community.community.description)}</div>
+      {:else if community.community.description}
+        <!-- A long sidebar, folded to a few lines until opened. -->
+        <details class="about" bind:open={aboutOpen}>
+          <summary><div class="content desc" class:folded={!aboutOpen}>{@html markdown(community.community.description)}</div><span class="more meta">{aboutOpen ? "Show less" : "Show more"}</span></summary>
+        </details>
+      {/if}
+      {#if auth.current && !editing}
+        <a class="btn primary new-post" href="/compose?to=community-{community.community.id}"><Icon name="plus" size={16} />{channel ? "Upload or post" : "New post"}</a>
+      {/if}
       <div class="meta stats">
         <span>{count(channel ? Math.max(channel.followersCount, community.counts.subscribers) : community.counts.subscribers)} subscribers</span>{#if channel?.videosCount !== undefined}<span>{count(channel.videosCount)} videos</span>{/if}<span>{count(community.counts.posts)} posts</span>
         {#if mods.length}<span>mods: {#each mods as m, i (m.id)}{i ? ", " : ""}<a href="/@{acctOf(m)}">{m.name}</a>{/each}</span>{/if}
@@ -260,6 +272,11 @@
   .pending .btn { min-height: 34px; font-size: 13px; }
   h1 { margin: 0; font-size: 21px; }
   .desc { margin-top: 8px; font-size: 14px; }
+  .about summary { list-style: none; cursor: pointer; }
+  .about summary::-webkit-details-marker { display: none; }
+  .desc.folded { max-height: 4.6em; overflow: hidden; mask-image: linear-gradient(#000 55%, transparent); }
+  .more { display: inline-block; margin-top: 2px; text-decoration: underline; }
+  .new-post { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; align-self: flex-start; width: fit-content; }
   .stats { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 10px; }
   .more { align-self: center; }
 </style>

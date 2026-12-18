@@ -24,6 +24,8 @@
   let error = $state("");
   let sort = $state("Top");
   let draft = $state("");
+  /** The reply box, shown once asked for. */
+  let writing = $state(false);
   let sending = $state(false);
   let highlight = $state<number | undefined>(undefined);
   let rating = $state<"like" | "dislike" | "none">("none");
@@ -95,6 +97,7 @@
       const { comment_view } = await lemmy.reply(postId, draft.trim());
       comments = [...comments, comment_view];
       draft = "";
+      writing = false;
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
     } finally {
@@ -276,11 +279,16 @@
 {#if view || video}
   <section class="card discussion">
     {#if auth.current}
+      {#if writing || draft}
       <form class="new" onsubmit={send}>
         <label class="meta" for="new-comment">comment as {auth.current.acct}@{location.host}</label>
-        <Editor id="new-comment" markdown bind:value={draft} placeholder="Add a comment" />
-        <div><button class="btn primary" disabled={sending || !draft.trim()}>Comment</button></div>
+        <Editor id="new-comment" autofocus markdown bind:value={draft} placeholder="Add a comment" />
+        <div class="row"><button class="btn primary" disabled={sending || !draft.trim()}>Comment</button><button type="button" class="btn quiet" onclick={() => ((writing = false), (draft = ""))}>Cancel</button></div>
       </form>
+      {:else}
+        <!-- The box opens when wanted, so the thread starts sooner. -->
+        <button class="open-box" onclick={() => (writing = true)}>Add a comment…</button>
+      {/if}
     {:else}
       <p class="muted">Sign in to comment. <button class="btn" onclick={() => beginSignIn()}>Sign in</button></p>
     {/if}
@@ -338,4 +346,6 @@
   .bar { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
   .bar button.on { color: var(--ink); font-weight: 600; text-decoration: underline; }
   .pic-button { display: block; padding: 0; width: 100%; cursor: zoom-in; }
+  .open-box { display: block; width: 100%; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--card, transparent); color: var(--muted); font: inherit; }
+  .new .row { display: flex; gap: 8px; }
 </style>

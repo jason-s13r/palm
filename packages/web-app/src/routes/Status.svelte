@@ -14,6 +14,8 @@
   let descendants = $state<MStatus[]>([]);
   let error = $state("");
   let draft = $state("");
+  /** The reply box, shown once asked for. */
+  let writing = $state(false);
   let sending = $state(false);
 
   $effect(() => {
@@ -50,6 +52,7 @@
       const posted = await mastodon.publish({ status: mention + draft.trim(), visibility: status.visibility === "direct" ? "direct" : "public", in_reply_to_id: status.id });
       descendants = [...descendants, posted];
       draft = "";
+      writing = false;
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
     } finally {
@@ -72,11 +75,16 @@
   <StatusCard {status} detail />
   <section class="card discussion">
     {#if auth.current}
+      {#if writing || draft}
       <form class="new" onsubmit={reply}>
         <label class="meta" for="reply">reply as {auth.current.acct}</label>
-        <Editor id="reply" bind:value={draft} placeholder="Write a reply" />
-        <div><button class="btn primary" disabled={sending || !draft.trim()}>Reply</button></div>
+        <Editor id="reply" autofocus bind:value={draft} placeholder="Write a reply" />
+        <div class="row"><button class="btn primary" disabled={sending || !draft.trim()}>Reply</button><button type="button" class="btn quiet" onclick={() => ((writing = false), (draft = ""))}>Cancel</button></div>
       </form>
+      {:else}
+        <!-- The box opens when wanted, so the thread starts sooner. -->
+        <button class="open-box" onclick={() => (writing = true)}>Write a reply…</button>
+      {/if}
     {:else}
       <p class="muted">Sign in to reply. <button class="btn" onclick={() => beginSignIn()}>Sign in</button></p>
     {/if}
@@ -93,4 +101,6 @@
   .discussion { padding: var(--pad) calc(var(--pad) + 4px) calc(var(--pad) + 4px); }
   .new { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
   .bar { padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
+  .open-box { display: block; width: 100%; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--card, transparent); color: var(--muted); font: inherit; }
+  .new .row { display: flex; gap: 8px; }
 </style>

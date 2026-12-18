@@ -301,6 +301,7 @@ export const lemmy = {
   setBlockedServers: (domains: string[]) => put<unknown>("/api/v3/site", { blocked_instances: domains }),
   hidePost: (post_id: number, hide: boolean) => post<{ success: boolean }>("/api/v3/post/hide", { post_ids: [post_id], hide }),
   community: (name: string) => get<{ community_view: LCommunityView; moderators: { moderator: LPerson }[] }>("/api/v3/community", { name }),
+  communityById: (id: number) => get<{ community_view: LCommunityView }>("/api/v3/community", { id }),
   communities: (type_: "Subscribed" | "Local" | "All" = "Subscribed", sort = "Active", page = 1) =>
     get<{ communities: LCommunityView[] }>("/api/v3/community/list", { type_, sort, limit: 50, page }),
   /** A pasted handle or URL (!name@host, @name@host, https://...), fetched from its server if palm doesn't know it. */
@@ -312,7 +313,7 @@ export const lemmy = {
   savePost: (post_id: number, save: boolean) => put<{ post_view: LPostView }>("/api/v3/post/save", { post_id, save }),
   reply: (post_id: number, content: string, parent_id?: number) =>
     post<{ comment_view: LCommentView }>("/api/v3/comment", { post_id, content, ...(parent_id ? { parent_id } : {}) }),
-  createPost: (p: { community_id: number; name: string; url?: string; body?: string }) => post<{ post_view: LPostView }>("/api/v3/post", p),
+  createPost: (p: { community_id: number; name: string; url?: string; body?: string; nsfw?: boolean }) => post<{ post_view: LPostView }>("/api/v3/post", p),
 };
 
 // --- PeerTube -------------------------------------------------------------------
