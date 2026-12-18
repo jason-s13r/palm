@@ -1,6 +1,9 @@
 import { randomToken } from "@palm/auth";
 import { markdownToHtml, urls, userAgentClient, type RequestContext } from "@palm/core";
 import {
+  communityById,
+  isCommunityBanned,
+  type Community,
   addTags,
   createPost,
   createUpload,
@@ -31,6 +34,7 @@ import { Hono } from "hono";
 import { fail, params, type C, type Env } from "./http.ts";
 import { PLAYS_EVERYWHERE, probeMp4, r2Reader, type Probe } from "./mp4.ts";
 import { queueRunnerJobs } from "./runner.ts";
+import { PERSON_CHANNEL_BASE } from "./views.ts";
 import { fromShortUuid, isUuid, toShortUuid } from "./short-uuid.ts";
 
 /** What this deployment can do with video, found from its bindings. */
@@ -151,6 +155,8 @@ uploadRoutes.post("/api/v1/videos/upload-resumable", async (c) => {
   const admitted = await admit(c, filename, size, c.req.header("x-upload-content-type") ?? "video/mp4");
   if (admitted instanceof Response) return admitted;
   if (!String(p.name ?? "").trim()) return fail(c, 400, "A video needs a name.");
+  const destination = await channelFor(c, admitted.account, p);
+  if (destination instanceof Response) return destination;
   const mediaId = hexId();
   const multipart = await c.env.bindings.MEDIA!.createMultipartUpload(`media/${mediaId}`, { httpMetadata: { contentType: admitted.contentType } });
   const id = randomToken(16);
@@ -244,6 +250,8 @@ uploadRoutes.post("/api/v1/videos/upload", async (c) => {
   const meta: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(form ?? {})) if (typeof v === "string") meta[k.replace(/\[\]$/, "")] = v;
   if (!String(meta.name ?? "").trim()) return fail(c, 400, "A video needs a name.");
+  const destination = await channelFor(c, admitted.account, meta);
+  if (destination instanceof Response) return destination;
   const mediaId = hexId();
   await c.env.bindings.MEDIA!.put(`media/${mediaId}`, file.stream(), { httpMetadata: { contentType: admitted.contentType } });
   const thumbnail = form?.thumbnailfile instanceof File ? form.thumbnailfile : form?.previewfile instanceof File ? form.previewfile : null;
@@ -287,6 +295,26 @@ async function frameThumbnail(c: C, account: Account, postId: number, mediaId: s
   }
 }
 
+/**
+ * Where an upload goes: the channel the app names (PeerTube's channelId),
+ * which on palm is any community, here or on another server, that the
+ * person may post in; else their own channel. Someone else's channel is
+ * theirs alone.
+ */
+async function channelFor(c: C, account: Account, meta: Record<string, unknown>): Promise<Community | Response> {
+  const db = c.env.bindings.DB;
+  const wanted = num(meta.channelId);
+  // Before a first upload, apps are shown the person themselves as their channel.
+  if (wanted === null || wanted >= PERSON_CHANNEL_BASE) return ensureLocalChannel(db, account);
+  const community = await communityById(db, wanted);
+  // An id the app kept from before (or never had right): the person's own channel.
+  if (!community) return ensureLocalChannel(db, account);
+  const owner = await db.prepare("SELECT channel_owner_id AS o FROM communities WHERE id = ?").bind(wanted).first<{ o: number | null }>();
+  if (owner?.o != null && owner.o !== account.id) return fail(c, 403, "That channel is someone else's.");
+  if (await isCommunityBanned(db, community.id, account.id)) return fail(c, 403, "You're banned from that community.");
+  return community;
+}
+
 const str = (v: unknown) => (typeof v === "string" ? v : typeof v === "number" ? String(v) : undefined);
 const num = (v: unknown) => (v === undefined || v === null || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : null);
 const bool = (v: unknown, fallback: boolean) => (v === undefined || v === null || v === "" ? fallback : v === true || v === "true" || v === "1");
@@ -305,7 +333,9 @@ async function publishUpload(
   const bucket = c.env.bindings.MEDIA!;
   const caps = capabilities(c.env);
   const probe: Probe | null = upload.contentType === "video/mp4" || upload.contentType === "video/quicktime" ? await probeMp4(r2Reader(bucket, `media/${upload.mediaId}`), upload.size) : null;
-  const channel = await ensureLocalChannel(db, account);
+  // Checked when the upload started; should that community have gone since, the person's own channel.
+  const chosen = await channelFor(c, account, upload.meta);
+  const channel = chosen instanceof Response ? await ensureLocalChannel(db, account) : chosen;
   const meta = upload.meta;
   const description = (str(meta.description) ?? "").trim();
   const name = (str(meta.name) ?? "Untitled").trim().slice(0, 120);
@@ -381,7 +411,9 @@ async function publishUpload(
     await queueRunnerJobs(db, post.id, probe ?? { width: 1280, height: 720, fps: 30, duration: 0 }, upload.contentType === "video/mp4" && PLAYS_EVERYWHERE.has(probe?.videoCodec ?? ""));
   }
 
-  if (post.visibility !== "direct") c.env.activities.enqueue({ kind: "video_published", postId: post.id, update: false });
+  // Into another server's community it goes as a community post (a link to the
+  // file, which Lemmy plays), for that community to share; here, as PeerTube's Video.
+  if (post.visibility !== "direct") c.env.activities.enqueue(channel.apId ? { kind: "post_created", postId: post.id } : { kind: "video_published", postId: post.id, update: false });
   return { id: post.id, uuid, shortUUID: toShortUuid(uuid) };
 }
 

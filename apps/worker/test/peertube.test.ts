@@ -5,7 +5,7 @@ import { fromShortUuid, toShortUuid } from "../../../packages/adapter-peertube/s
 import { parseDuration, videoFromJson } from "../../../packages/federation/src/video-json.ts";
 import { saveVideo, subscribe, migrate } from "@palm/db";
 import { describe, expect, it } from "vitest";
-import { createAccount, db, giveKeys, MASTODON, mastodonToken, worker } from "./helpers.ts";
+import { createAccount, createCommunity, db, giveKeys, MASTODON, mastodonToken, worker } from "./helpers.ts";
 
 // What PeerTube apps send, on the bare domain they sign in to.
 const SITE = "https://palm.test";
@@ -333,6 +333,30 @@ describe("PeerTube: the app's API", () => {
 });
 
 describe("PeerTube: hosting", () => {
+  it("puts a video into the community the app names as its channel, but not into someone else's channel", async () => {
+    const id = await createAccount("pt_poster", "pw-long-enough");
+    await giveKeys(id);
+    const { auth } = await signIn("pt_poster", "pw-long-enough");
+    const cats = await createCommunity("pt_cats", "Cats");
+    const upload = async (channelId: string) => {
+      const form = new FormData();
+      form.set("name", "A cat");
+      form.set("channelId", channelId);
+      form.set("videofile", new File([mp4File(1000)], "cat.mp4", { type: "video/mp4" }));
+      return worker.fetch(`${SITE}/api/v1/videos/upload`, { method: "POST", headers: auth, body: form });
+    };
+    const res = await upload(String(cats));
+    expect(res.status).toBe(200);
+    const { video } = await res.json<{ video: { id: number } }>();
+    const row = await db.prepare("SELECT community_id AS c FROM posts WHERE id = ?").bind(video.id).first<{ c: number }>();
+    expect(row?.c).toBe(cats);
+
+    // Another person's channel is theirs alone.
+    const other = await createAccount("pt_neighbour", "pw-long-enough");
+    const theirs = await db.prepare("INSERT INTO communities (domain, name, title, created_at, channel_owner_id) VALUES ('palm.test', 'pt_neighbour_channel', 'Theirs', 0, ?) RETURNING id").bind(other).first<{ id: number }>();
+    expect((await upload(String(theirs!.id))).status).toBe(403);
+  });
+
   it("takes an MP4, puts it in its person's channel, and serves it as a PeerTube Video", async () => {
     const id = await createAccount("pt_maker", "pw-long-enough");
     await giveKeys(id);
@@ -340,7 +364,8 @@ describe("PeerTube: hosting", () => {
     const form = new FormData();
     form.set("name", "My first video");
     form.set("description", "Made with **palm**");
-    form.set("channelId", "1");
+    // Before a first upload the app is shown the person as their channel, and sends that id.
+    form.set("channelId", String(1_000_000_000 + id));
     form.set("privacy", "1");
     form.set("videofile", new File([mp4File(1000)], "clip.mp4", { type: "video/mp4" }));
     const res = await worker.fetch(`${SITE}/api/v1/videos/upload`, { method: "POST", headers: auth, body: form });
