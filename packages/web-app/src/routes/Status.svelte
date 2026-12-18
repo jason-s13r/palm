@@ -2,7 +2,7 @@
   import Editor from "../components/Editor.svelte";
   import Replies, { replyTree } from "../components/Replies.svelte";
   import StatusCard from "../components/StatusCard.svelte";
-  import { directHref, mastodon, type MStatus } from "../lib/api.ts";
+  import { directHref, lemmy, mastodon, type MStatus } from "../lib/api.ts";
   import { router } from "../lib/router.svelte.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { textOf } from "../lib/sanitize.ts";
@@ -36,16 +36,41 @@
           router.go(directHref(s, auth.current?.id), true);
           return;
         }
+        // Part of a community's thread (a Lemmy post or comment): it opens as that thread.
+        const root = ctx.ancestors[0] ?? s;
+        if (/^<p><strong>[^<]+<\/strong><\/p>/.test(root.content)) {
+          void communityThread(s).then((to) => (to ? router.go(to, true) : show(s, ctx)));
+          return;
+        }
+        show(s, ctx);
+      },
+      (e: unknown) => (error = e instanceof Error ? e.message : String(e)),
+    );
+  });
+
+  /** The thread page for a status in a community's thread, or null when it isn't one (a person community's are statuses). */
+  async function communityThread(s: MStatus): Promise<string | null> {
+    try {
+      if (!s.in_reply_to_id) {
+        const { post_view } = await lemmy.post(s.id);
+        return post_view.community.id > 0 && post_view.community.id < 1_000_000_000 ? `/post/${s.id}` : null;
+      }
+      const { comment_view } = await lemmy.comment(s.id);
+      const community = comment_view.post.community_id ?? 0;
+      return community > 0 && community < 1_000_000_000 ? `/comment/${s.id}` : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function show(s: MStatus, ctx: { ancestors: MStatus[]; descendants: MStatus[] }) {
         status = s;
         ancestors = ctx.ancestors.filter((a) => a.visibility !== "direct");
         descendants = ctx.descendants;
         // The page's address shows the real author, whatever link led here.
         const right = `/@${s.account.acct}/${s.id}`;
         if (location.pathname !== right) history.replaceState(null, "", right);
-      },
-      (e: unknown) => (error = e instanceof Error ? e.message : String(e)),
-    );
-  });
+  }
 
   const tree = $derived(status ? replyTree(status.id, descendants) : []);
 
