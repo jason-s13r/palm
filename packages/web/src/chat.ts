@@ -345,7 +345,7 @@ chatApi.post("/servers/:id/leave", async (c) => {
   if (!found?.member) return error(c, 404, "You're not in that server");
   if (found.member.role === "owner" && found.server.local) return error(c, 422, "The owner can't leave; delete the server or make someone else owner first");
   await removeChatMember(db, found.server.id, me.id);
-  if (!found.server.local) c.env.activities.enqueue({ kind: "chat_leave", serverId: found.server.id, accountId: me.id });
+  if (!found.server.local) c.env.activities.sendNow({ kind: "chat_leave", serverId: found.server.id, accountId: me.id });
   await changed(c, found.server.id, "membership");
   return c.body(null, 204);
 });
@@ -374,7 +374,7 @@ chatApi.post("/join", async (c) => {
     // Joined once the Group accepts; until then the server shows as waiting.
     const joinApId = `${urls.user(me.domain, me.username)}#chat-join/${crypto.randomUUID()}`;
     await addChatMember(db, server.id, me.id, "member", "pending", joinApId);
-    c.env.activities.enqueue({ kind: "chat_join", serverId: server.id, accountId: me.id, invite: found.invite });
+    c.env.activities.sendNow({ kind: "chat_join", serverId: server.id, accountId: me.id, invite: found.invite });
   }
   return c.json(await fullServer(c, server.id));
 });
@@ -555,7 +555,7 @@ chatApi.post("/channels/:id/messages", async (c) => {
     attachments,
   });
   await markChatRead(db, me.id, found.channel.id, message!.id);
-  c.env.activities.enqueue({ kind: "chat_message", messageId: message!.id, action: "create" });
+  c.env.activities.sendNow({ kind: "chat_message", messageId: message!.id, action: "create" });
   await changed(c, found.server.id, "message", { channelId: found.channel.id, messageId: message!.id });
   return c.json((await messageViews(c, [message!]))[0]);
 });
@@ -587,7 +587,7 @@ chatApi.patch("/messages/:id", async (c) => {
   const content = typeof input.content === "string" ? input.content.replace(/\s+$/, "").slice(0, MAX_MESSAGE) : "";
   if (!content.trim() && !found.message.attachments.length) return error(c, 422, "A message needs some text");
   await editChatMessage(c.env.bindings.DB, found.message.id, content, content.trim() ? textToHtml(content) : "");
-  c.env.activities.enqueue({ kind: "chat_message", messageId: found.message.id, action: "update" });
+  c.env.activities.sendNow({ kind: "chat_message", messageId: found.message.id, action: "update" });
   await changed(c, found.server.id, "message_updated", { channelId: found.message.channelId, messageId: found.message.id });
   return c.json((await messageViews(c, [(await chatMessageById(c.env.bindings.DB, found.message.id))!]))[0]);
 });
@@ -598,7 +598,7 @@ chatApi.delete("/messages/:id", async (c) => {
   const mine = found.message.accountId === c.get("account").id;
   if (!mine && !manages(found.server, found.member)) return error(c, 403, "Only its author or the server's admins can delete a message");
   await deleteChatMessage(c.env.bindings.DB, found.message.id);
-  c.env.activities.enqueue({ kind: "chat_message", messageId: found.message.id, action: "delete" });
+  c.env.activities.sendNow({ kind: "chat_message", messageId: found.message.id, action: "delete" });
   await changed(c, found.server.id, "message_deleted", { channelId: found.message.channelId, messageId: found.message.id });
   return c.body(null, 204);
 });
@@ -613,7 +613,7 @@ chatApi.post("/messages/:id/reactions", async (c) => {
   const me = c.get("account");
   const apId = `${urls.user(me.domain, me.username)}#chat-reactions/${crypto.randomUUID()}`;
   if (await addChatReaction(c.env.bindings.DB, found.message.id, me.id, emoji, apId)) {
-    c.env.activities.enqueue({ kind: "chat_reaction", messageId: found.message.id, accountId: me.id, emoji, apId, undo: false });
+    c.env.activities.sendNow({ kind: "chat_reaction", messageId: found.message.id, accountId: me.id, emoji, apId, undo: false });
     await changed(c, found.server.id, "reaction", { channelId: found.message.channelId, messageId: found.message.id });
   }
   return c.json((await messageViews(c, [found.message]))[0]);
@@ -626,7 +626,7 @@ chatApi.delete("/messages/:id/reactions", async (c) => {
   const me = c.get("account");
   const removed = await removeChatReaction(c.env.bindings.DB, found.message.id, me.id, emoji);
   if (removed?.apId) {
-    c.env.activities.enqueue({ kind: "chat_reaction", messageId: found.message.id, accountId: me.id, emoji, apId: removed.apId, undo: true });
+    c.env.activities.sendNow({ kind: "chat_reaction", messageId: found.message.id, accountId: me.id, emoji, apId: removed.apId, undo: true });
     await changed(c, found.server.id, "reaction", { channelId: found.message.channelId, messageId: found.message.id });
   }
   return c.json((await messageViews(c, [found.message]))[0]);

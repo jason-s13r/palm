@@ -179,6 +179,9 @@ async function groupPublicKeyPem(db: D1Database, server: ChatServer): Promise<st
   return pem;
 }
 
+/** Deliveries in this run that failed in a way worth trying again (network, 429, 5xx). */
+let transientFailures = 0;
+
 /** Signs and posts one activity. A refusal or failure is logged, not thrown: the rest still go. */
 async function deliver(inbox: string, activity: Json, signer: Signer): Promise<boolean> {
   const body = JSON.stringify({ "@context": CONTEXT, ...activity });
@@ -193,6 +196,7 @@ async function deliver(inbox: string, activity: Json, signer: Signer): Promise<b
     return null;
   });
   if (res && !res.ok) logProblem("chat_delivery_refused", { inbox, type: activity.type, status: res.status });
+  if (!res || res.status === 429 || res.status >= 500) transientFailures++;
   await res?.body?.cancel().catch(() => undefined);
   return !!res?.ok;
 }
@@ -969,6 +973,14 @@ const chatTasks = new Set<FederationTask["kind"]>(["chat_message", "chat_reactio
 export const isChatTask = (task: FederationTask): task is Extract<FederationTask, { kind: `chat_${string}` }> => chatTasks.has(task.kind);
 
 export async function runChatTask(ctx: RequestContext, task: Extract<FederationTask, { kind: `chat_${string}` }>): Promise<void> {
+  const before = transientFailures;
+  await runChatTaskOnce(ctx, task);
+  // A delivery that may work later: the task runs again (on the queue, with its
+  // backoff). Instances that already have it ignore the repeat.
+  if (transientFailures > before) throw new Error(`chat_delivery_retry: ${task.kind}`);
+}
+
+async function runChatTaskOnce(ctx: RequestContext, task: Extract<FederationTask, { kind: `chat_${string}` }>): Promise<void> {
   const db = ctx.bindings.DB;
   switch (task.kind) {
     case "chat_message": {

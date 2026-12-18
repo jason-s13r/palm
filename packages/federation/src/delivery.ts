@@ -445,6 +445,14 @@ export function activitySink(ctx: RequestContext): ActivitySink {
       const { people } = await contextsFor(ctx);
       return resolveRemote(people, query);
     },
+    sendNow(task) {
+      ctx.waitUntil(
+        runTask(ctx, task).catch((error: unknown) => {
+          logProblem("send_now_failed", { task: task.kind, error: String(error) });
+          this.enqueue(task);
+        }),
+      );
+    },
     resolveChatServer(query, asAccountId) {
       return resolveChatServer(ctx, query, asAccountId);
     },

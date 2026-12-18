@@ -111,6 +111,12 @@ export interface ActivitySink {
    */
   enqueue(task: FederationTask): void;
   /**
+   * Runs a change straight after the response rather than on the queue, for
+   * what people wait on (chat). If it fails in a way worth retrying, it goes
+   * on the queue then.
+   */
+  sendNow(task: FederationTask): void;
+  /**
    * Finds a remote person, community or post by handle (`@name@host`,
    * `!name@host`) or URL, fetching and recording it if palm hasn't met it.
    */
