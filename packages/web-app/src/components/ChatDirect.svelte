@@ -15,6 +15,70 @@
   let sending = $state(false);
   let scroller = $state<HTMLDivElement>();
   let input = $state<HTMLTextAreaElement>();
+  /** The message being answered, shown above the box. */
+  let replyTo = $state<DirectMessage | null>(null);
+  /** A message jumped to from a quote, lit up for a moment. */
+  let lit = $state<string | null>(null);
+  /** Flat (in time order, quoting what's answered) or threaded (replies under what they answer), kept per browser. */
+  let threaded = $state(readView());
+
+  function readView(): boolean {
+    try {
+      return localStorage.getItem("palm.dm.view") === "threaded";
+    } catch {
+      return false;
+    }
+  }
+  function setView(on: boolean) {
+    threaded = on;
+    try {
+      localStorage.setItem("palm.dm.view", on ? "threaded" : "flat");
+    } catch {
+      // Not kept: the choice lasts this visit.
+    }
+  }
+
+  const byIdMap = $derived(new Map(messages.map((m) => [m.id, m])));
+  /**
+   * The rows to show. Threaded: replies under what they answer; a reply that's
+   * the only answer carries on at the same level, so a back-and-forth stays
+   * flat and only a branch steps in.
+   */
+  const rows = $derived.by(() => {
+    if (!threaded) return messages.map((m, i) => ({ m, depth: 0, prev: messages[i - 1] }));
+    const kids = new Map<string, DirectMessage[]>();
+    const roots: DirectMessage[] = [];
+    for (const m of messages) {
+      const parent = m.in_reply_to_id && byIdMap.has(m.in_reply_to_id) ? m.in_reply_to_id : null;
+      if (parent) kids.set(parent, [...(kids.get(parent) ?? []), m]);
+      else roots.push(m);
+    }
+    const out: { m: DirectMessage; depth: number; prev: DirectMessage | undefined }[] = [];
+    const walk = (m: DirectMessage, depth: number) => {
+      out.push({ m, depth, prev: out.at(-1)?.m });
+      const answers = kids.get(m.id) ?? [];
+      for (const a of answers) walk(a, answers.length > 1 ? Math.min(depth + 1, 4) : depth);
+    };
+    for (const m of roots) walk(m, 0);
+    return out;
+  });
+
+  /** A quote of what a message answers, when that isn't the message just above it. */
+  const quoted = (m: DirectMessage, prev: DirectMessage | undefined) =>
+    m.in_reply_to_id && m.in_reply_to_id !== prev?.id && !threaded ? (byIdMap.get(m.in_reply_to_id) ?? { id: m.in_reply_to_id, text: "", media: null }) : null;
+
+  async function jumpTo(id: string) {
+    for (let tries = 0; !byIdMap.has(id) && older && tries < 6; tries++) await loadOlder();
+    await tick();
+    document.getElementById(`dm-${id}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+    lit = id;
+    setTimeout(() => lit === id && (lit = null), 1600);
+  }
+
+  function answer(m: DirectMessage) {
+    replyTo = m;
+    input?.focus();
+  }
 
   const byId = (a: DirectMessage, b: DirectMessage) => Number(a.id) - Number(b.id);
   const merge = (more: DirectMessage[]) => {
@@ -74,8 +138,11 @@
     sending = true;
     error = "";
     try {
-      merge([await chatApi.sendDirect(accountId, message)]);
+      // Without a message picked, it answers the newest, as a conversation runs.
+      const answering = replyTo?.id ?? messages.at(-1)?.id;
+      merge([await chatApi.sendDirect(accountId, message, answering)]);
       text = "";
+      replyTo = null;
       await toBottom();
     } catch (err) {
       error = (err as Error).message;
@@ -100,30 +167,47 @@
     <a href="/chat" class="back" aria-label="Back to chats"><Icon name="back" size={22} /></a>
     <a class="who" href="/@{thread.username}">
       <Avatar src={thread.avatar} name={thread.name} size={36} />
-      <span><strong>{thread.name}<HumanBadge url={thread.url} size={14} />{#each thread.roles ?? [] as role (role.id)}<span class="role">{role.name.toLowerCase()}</span>{/each}</strong><small>@{thread.username}</small></span>
+      <span class="grow-name"><strong>{thread.name}<HumanBadge url={thread.url} size={14} />{#each thread.roles ?? [] as role (role.id)}<span class="role">{role.name.toLowerCase()}</span>{/each}</strong><small>@{thread.username}</small></span>
     </a>
+    <button class="view" aria-pressed={threaded} title={threaded ? "Showing replies under what they answer" : "Showing messages in time order"} onclick={() => setView(!threaded)}>{threaded ? "Threaded" : "Flat"}</button>
   </header>
 {/if}
 
 <div class="messages" bind:this={scroller} onscroll={() => scroller && scroller.scrollTop < 120 && void loadOlder()}>
   {#if error}<p class="error">{error}</p>{/if}
   {#if thread && !older}<p class="start">Direct messages with {thread.name}. Only the two of you see them, as with any direct post.</p>{/if}
-  {#each messages as m, i (m.id)}
-    {#if i === 0 || dayOf(messages[i - 1]!.created_at) !== dayOf(m.created_at)}
+  {#each rows as { m, depth, prev } (m.id)}
+    {#if !threaded && (!prev || dayOf(prev.created_at) !== dayOf(m.created_at))}
       <div class="day"><span>{new Date(m.created_at).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}</span></div>
     {/if}
-    <div class="row" class:mine={m.isAuthor}>
-      <div class="bubble">
+    {@const q = quoted(m, prev)}
+    <div class="row" class:mine={m.isAuthor} class:lit={lit === m.id} class:nested={depth > 0} style:--depth={depth} id="dm-{m.id}">
+      <div class="bubble" tabindex="-1">
+        {#if q}
+          <button class="quote" onclick={() => jumpTo(q.id)} title="Go to the message it answers">
+            <Icon name="reply" size={12} /><span>{q.text || (q.media ? "a picture" : "an earlier message")}</span>
+          </button>
+        {/if}
         {#if m.media}<a class="pic" href={m.media} target="_blank" rel="noopener"><img src={m.media} alt="" loading="lazy" /></a>{/if}
         {#if m.text}<span class="text">{m.text}</span>{/if}
         <span class="meta">{time(m.created_at)}</span>
-        {#if m.isAuthor}<button class="del" aria-label="Delete" onclick={() => remove(m)}><Icon name="trash" size={14} /></button>{/if}
+        <span class="acts">
+          <button aria-label="Reply to this message" onclick={() => answer(m)}><Icon name="reply" size={14} /></button>
+          {#if m.isAuthor}<button aria-label="Delete" onclick={() => remove(m)}><Icon name="trash" size={14} /></button>{/if}
+        </span>
       </div>
     </div>
   {/each}
 </div>
 
 <form class="composer" onsubmit={send}>
+  {#if replyTo}
+    <div class="answering">
+      <Icon name="reply" size={14} />
+      <button type="button" class="to" onclick={() => replyTo && jumpTo(replyTo.id)}>{replyTo.text || (replyTo.media ? "a picture" : "a message")}</button>
+      <button type="button" class="x" aria-label="Don't reply to it" onclick={() => (replyTo = null)}><Icon name="close" size={14} /></button>
+    </div>
+  {/if}
   <div class="bar">
     <textarea
       bind:this={input}
@@ -155,8 +239,18 @@
   .text { white-space: pre-wrap; }
   .mine .bubble { background: var(--accent-soft); border-color: transparent; }
   .meta { display: block; text-align: right; margin-top: 1px; font-size: 11px; color: var(--muted); white-space: nowrap; }
-  .del { position: absolute; left: 6px; bottom: 2px; color: var(--muted); opacity: 0; }
-  .bubble:hover .del, .del:focus { opacity: 1; }
+  .acts { position: absolute; left: 6px; bottom: 2px; display: flex; gap: 6px; visibility: hidden; }
+  .acts button { color: var(--muted); display: flex; }
+  .bubble:hover .acts, .bubble:focus-within .acts, .bubble:focus .acts { visibility: visible; }
+  .quote { display: flex; align-items: center; gap: 4px; width: 100%; margin: 0 0 4px; padding: 3px 8px; border: 0; border-left: 3px solid var(--accent); border-radius: 6px; background: var(--sunk); color: var(--ink-2); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+  .quote span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row.nested { margin-left: calc(var(--depth) * 14px); padding-left: 8px; border-left: 2px solid var(--line); }
+  .row.lit .bubble { box-shadow: 0 0 0 2px var(--accent); transition: box-shadow 0.3s; }
+  .view { margin-left: auto; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; color: var(--ink-2); background: none; }
+  .view[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+  .answering { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; padding: 4px 8px; border-left: 3px solid var(--accent); border-radius: 6px; background: var(--sunk); font-size: 13px; color: var(--ink-2); }
+  .answering .to { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; background: none; border: 0; font: inherit; color: inherit; padding: 0; }
+  .answering .x { display: flex; background: none; border: 0; color: var(--muted); }
   .pic { display: block; max-width: 280px; border-radius: 12px; overflow: hidden; margin-bottom: 4px; }
   .pic img { display: block; width: 100%; }
   .composer { border-top: 1px solid var(--line); background: var(--surface); padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px)); }

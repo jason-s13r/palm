@@ -174,6 +174,8 @@ export interface DirectMessage {
   text: string;
   media: string | null;
   created_at: string;
+  /** The message it answers (palm's own field). */
+  in_reply_to_id?: string | null;
 }
 
 export interface DirectThread {
@@ -281,7 +283,8 @@ export const chatApi = {
   conversations: () => call<MConversation[]>("GET", "/api/v1/conversations", undefined, { limit: 40 }),
   conversationRead: (id: string) => call<unknown>("POST", `/api/v1/conversations/${id}/read`),
   thread: (accountId: string, q: { max_id?: string; min_id?: string } = {}) => call<DirectThread>("GET", "/api/v1.1/direct/thread", undefined, { pid: accountId, ...q }),
-  sendDirect: (accountId: string, message: string) => call<DirectMessage>("POST", "/api/v1.1/direct/thread/send", { to_id: accountId, message, type: "text" }),
+  sendDirect: (accountId: string, message: string, replyTo?: string) =>
+    call<DirectMessage>("POST", "/api/v1.1/direct/thread/send", { to_id: accountId, message, type: "text", ...(replyTo ? { in_reply_to_id: replyTo } : {}) }),
   deleteDirect: (id: string) => call<unknown>("DELETE", "/api/v1.1/direct/thread/message", undefined, { id }),
   findPeople: (q: string) => call<MAccount[]>("GET", "/api/v1/accounts/search", undefined, { q, limit: 8, resolve: "true" }),
 };

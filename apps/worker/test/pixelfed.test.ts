@@ -282,6 +282,11 @@ describe("Pixelfed apps", () => {
     // The chat list is Mastodon's conversations.
     expect((await ben.get<unknown[]>("api/v1/conversations")).length).toBe(1);
 
+    // palm's web app can answer one message in particular.
+    const answer = await ben.call("POST", "api/v1.1/direct/thread/send", { to_id: String(amyId), message: "hi amy", type: "text", in_reply_to_id: thread.messages[0]!.id });
+    expect(await answer.json()).toMatchObject({ text: "hi amy", in_reply_to_id: thread.messages[0]!.id });
+    await ben.call("DELETE", `api/v1.1/direct/thread/message?id=${(await (await ben.get<{ messages: { id: string; text: string }[] }>(`api/v1.1/direct/thread?pid=${amyId}`)).messages.find((m) => m.text === "hi amy")!.id)}`);
+
     const report = await ben.call("POST", "api/v1.1/report", { object_id: thread.messages[0]!.id, object_type: "post", report_type: "spam" });
     expect(report.status).toBe(200);
     const row = await db.prepare("SELECT reason FROM reports WHERE reporter_id = ?").bind(benId).first<{ reason: string }>();

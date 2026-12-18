@@ -311,6 +311,8 @@
       height: calc(56px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom);
       background: var(--surface); border-top: 1px solid var(--line); font-size: 11px;
     }
+    /* While typing, the keyboard takes the bottom of the screen: the bar would float over the text box. */
+    :global(body:has(textarea:focus, input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]):focus, select:focus, [contenteditable]:focus)) .bottom { display: none; }
     .bottom a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: var(--muted); }
     .bottom a:hover { text-decoration: none; }
     .bottom a[aria-current="page"] { color: var(--ink); font-weight: 600; }

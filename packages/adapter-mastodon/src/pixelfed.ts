@@ -808,6 +808,8 @@ function messageView(status: Json, me: Account) {
     seen: true,
     reportId: String(status.id),
     meta: null,
+    // Not Pixelfed's: the message it answers, for palm's web app to quote or thread.
+    in_reply_to_id: status.in_reply_to_id ?? null,
   };
 }
 
@@ -853,7 +855,9 @@ pixelfedRoutes.post("/api/v1.1/direct/thread/send", async (c) => {
   const message = typeof params.message === "string" ? params.message.trim() : "";
   if (!to || to.deleted || to.id === me.id || !message) return fail(c, "Invalid recipient or message", 422);
   const handle = to.apId ? `@${to.username}@${to.domain}` : `@${to.username}`;
-  const res = await internal(c, "POST", "/api/v1/statuses", { status: `${handle} ${message}`, visibility: "direct" });
+  // palm's web app can answer a particular message (Pixelfed's apps don't).
+  const replyTo = typeof params.in_reply_to_id === "string" && /^\d+$/.test(params.in_reply_to_id) ? params.in_reply_to_id : null;
+  const res = await internal(c, "POST", "/api/v1/statuses", { status: `${handle} ${message}`, visibility: "direct", ...(replyTo ? { in_reply_to_id: replyTo } : {}) });
   if (!res.ok) return res;
   return c.json(messageView(await res.json<Json>(), me));
 });
