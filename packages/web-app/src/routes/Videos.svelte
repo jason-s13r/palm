@@ -56,21 +56,23 @@
 
 <svelte:head><title>Videos</title></svelte:head>
 
-<div class="chips">
+<div class="controls">
   {#if signedIn}
-    <button class="chip" aria-pressed={scope === "subscriptions"} onclick={() => (chosen = "subscriptions")}>Subscriptions</button>
-    <button class="chip" aria-pressed={scope === "local"} onclick={() => (chosen = "local")}>{site.domain}</button>
-    <button class="chip" aria-pressed={scope === "servers"} onclick={() => (chosen = "servers")}>Nearby servers</button>
-    <button class="chip" aria-pressed={scope === "seen"} onclick={() => (chosen = "seen")}>Wider fediverse</button>
+    <label class="pick">
+      <span class="sr">Which videos</span>
+      <select bind:value={chosen}>
+        <option value="subscriptions">Subscriptions</option>
+        <option value="local">{site.domain}</option>
+        <option value="servers">Nearby servers</option>
+        <option value="seen">Wider fediverse</option>
+      </select>
+    </label>
   {/if}
-  {#if !reaching}<label class="sort">
-    <span class="sr">Sort videos</span>
-    <select bind:value={sort}>{#each SORTS as [v, label] (v)}<option value={v}>{label}</option>{/each}</select>
-  </label>{/if}
-  {#if signedIn}<a class="chip" href="/creator">Your videos</a>{/if}
-  <a class="chip" href="/peertube-servers">PeerTube servers</a>
-  {#if player.queue.length}
-    <button class="chip" onclick={() => (player.showQueue = true)}>Queue · {player.queue.length}</button>
+  {#if !reaching}
+    <label class="pick">
+      <span class="sr">Sort videos</span>
+      <select bind:value={sort}>{#each SORTS as [v, label] (v)}<option value={v}>{label}</option>{/each}</select>
+    </label>
   {/if}
 </div>
 
@@ -93,5 +95,7 @@
 <style>
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--gap); }
   .more { align-self: center; }
-  .sort select { min-height: 32px; padding: 0 10px; border-radius: var(--radius-sm); border: 0; background: var(--chip); color: var(--ink); font-size: 13px; font-weight: 600; }
+  .controls { display: flex; gap: 8px; }
+  .pick { flex: 1; min-width: 0; max-width: 260px; }
+  .pick select { width: 100%; min-height: 38px; padding: 0 10px; border-radius: var(--radius-sm); border: 0; background: var(--chip); color: var(--ink); font-size: 14px; font-weight: 600; }
 </style>

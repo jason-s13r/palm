@@ -366,6 +366,20 @@ describe("PeerTube: hosting", () => {
     const group = await (await worker.fetch(`${SITE}/c/pt_maker_channel`, { headers: AP })).json<Record<string, unknown>>();
     expect(group).toMatchObject({ type: "Group", attributedTo: "https://palm.test/users/pt_maker" });
 
+    // Its moderator renames it and writes its description from the PeerTube app.
+    const edited = await worker.fetch(`${SITE}/api/v1/video-channels/pt_maker_channel`, {
+      method: "PUT",
+      headers: { ...auth, "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Maker's videos", description: "Things I make." }),
+    });
+    expect(edited.status).toBe(204);
+    expect(await get<{ displayName: string; description: string }>("/api/v1/video-channels/pt_maker_channel")).toMatchObject({ displayName: "Maker's videos", description: "Things I make." });
+    const other = await createAccount("pt_other", "pw-long-enough");
+    await giveKeys(other);
+    const stranger = await signIn("pt_other", "pw-long-enough");
+    const refused = await worker.fetch(`${SITE}/api/v1/video-channels/pt_maker_channel`, { method: "PUT", headers: { ...stranger.auth, "content-type": "application/json" }, body: JSON.stringify({ displayName: "Mine now" }) });
+    expect(refused.status).toBe(403);
+
     // Its page says where it came from.
     const page = await (await worker.fetch(`${SITE}/@pt_maker/${video.id}`, { headers: { accept: "text/html" } })).text();
     expect(page).toContain("on PeerTube");

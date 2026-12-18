@@ -45,6 +45,7 @@ import { actorUri, communityUri, createFor, followersUri, objectFor, postParts, 
 import type { QueueBody } from "./queue.ts";
 import { backfillProfile, backfillThread, resolve as resolveRemote, storeRemotePost } from "./remote.ts";
 import { cardForPost } from "./cards.ts";
+import { groupFor } from "./group.ts";
 import { communitySenderKeys, contextsFor, federationsFor, localDomains, logProblem, personKeys, recipient, recipientOf, send } from "./shared.ts";
 import { personFor } from "./people.ts";
 import { importFollow } from "./imports.ts";
@@ -304,6 +305,23 @@ export async function runTask(ctx: RequestContext, task: FederationTask): Promis
       const activity = task.undo ? new Undo({ id: new URL(`${task.followApId}/undo`), actor: actorUri(account), object: follow }) : follow;
       const to = recipientOf(community);
       if (to) await send(people, await personKeys(people, account), to, activity);
+      return;
+    }
+    case "community_updated": {
+      const community = await communityById(db, task.communityId);
+      if (!community || !isLocal(community)) return;
+      const { communities } = await contextsFor(ctx);
+      const to = await allowed(db, (await communityFollowers(db, community.id)).map(recipient));
+      if (!to.length) return;
+      const group = await groupFor(communities, community);
+      const id = communityUri(community);
+      await send(
+        communities,
+        await communitySenderKeys(communities, community),
+        to,
+        new Update({ id: new URL(`${id.href}#updates/${Date.now()}`), actor: id, tos: [PUBLIC_COLLECTION], ccs: [new URL(`${id.href}/followers`)], object: group }),
+        { preferSharedInbox: true },
+      );
       return;
     }
     case "profile_updated": {

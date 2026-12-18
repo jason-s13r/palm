@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Avatar from "../components/Avatar.svelte";
+  import Editor from "../components/Editor.svelte";
   import { appendUnique } from "../lib/unique.ts";
   import { untrack } from "svelte";
   import CommunityPostCard from "../components/CommunityPostCard.svelte";
@@ -60,6 +62,41 @@
     untrack(() => load(true));
   });
 
+  /** Its moderators (and admins) edit a local community here: a PeerTube channel is one too. */
+  const canEdit = $derived(!!community && community.community.local && !!auth.current && (auth.current.admin || mods.some((m) => m.local && m.name === auth.current?.acct)));
+  let editing = $state(false);
+  let saving = $state(false);
+  let draft = $state({ title: "", description: "", icon: "", banner: "" });
+  function startEdit() {
+    if (!community) return;
+    const c = community.community;
+    draft = { title: c.title, description: c.description ?? "", icon: c.icon ?? "", banner: c.banner ?? "" };
+    editing = true;
+  }
+  async function pick(which: "icon" | "banner", e: Event) {
+    const file = (e.currentTarget as HTMLInputElement).files?.[0];
+    if (!file) return;
+    try {
+      draft[which] = await lemmy.uploadImage(file);
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    }
+  }
+  async function saveEdit(e: SubmitEvent) {
+    e.preventDefault();
+    if (!community || saving) return;
+    saving = true;
+    error = "";
+    try {
+      community = (await lemmy.editCommunity({ community_id: community.community.id, title: draft.title, description: draft.description, icon: draft.icon, banner: draft.banner })).community_view;
+      editing = false;
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    } finally {
+      saving = false;
+    }
+  }
+
   async function join() {
     if (!auth.current) return beginSignIn();
     if (!community) return;
@@ -77,18 +114,39 @@
 {:else if error}<div class="error">{error}</div>{/if}
 {#if community}
   <section class="card head">
-    <div class="band"></div>
+    <div class="band" style:background-image={community.community.banner ? `url(${community.community.banner})` : undefined}></div>
     <div class="body">
       <div class="top">
+        {#if community.community.icon}<span class="icon"><Avatar src={community.community.icon} name={community.community.title} size={48} /></span>{/if}
         <div class="names">
           <h1>{community.community.title || community.community.name}</h1>
           <div class="meta">!{acctOf(community.community)}</div>
         </div>
+        {#if canEdit && !editing}<button class="btn quiet" onclick={startEdit}>Edit</button>{/if}
         <button class="btn {community.subscribed === 'Subscribed' ? 'quiet' : 'primary'}" onclick={join}>
           {community.subscribed === "Subscribed" ? "Joined" : community.subscribed === "Pending" ? "Pending" : "Join"}
         </button>
       </div>
-      {#if community.community.description}<div class="content desc">{@html markdown(community.community.description)}</div>{/if}
+      {#if editing}
+        <form class="edit stack" onsubmit={saveEdit}>
+          <label class="field">Title<input bind:value={draft.title} maxlength="100" required /></label>
+          <div class="field"><span>Sidebar <span class="muted">Markdown</span></span><Editor markdown bind:value={draft.description} rows={5} label="Sidebar" /></div>
+          <div class="pics">
+            {#each [["icon", "Icon"], ["banner", "Banner"]] as const as [which, label] (which)}
+              <div class="pic">
+                <span class="label">{label}</span>
+                {#if draft[which]}<img class={which} src={draft[which]} alt="" />{:else}<span class="none meta">None</span>{/if}
+                <span class="row">
+                  <label class="btn quiet">Choose<input class="sr" type="file" accept="image/*" onchange={(e) => pick(which, e)} /></label>
+                  {#if draft[which]}<button type="button" class="btn quiet" onclick={() => (draft[which] = "")}>Remove</button>{/if}
+                </span>
+              </div>
+            {/each}
+          </div>
+          <p class="meta">Saved here at once, and sent to the servers of everyone subscribed.</p>
+          <div class="row"><button class="btn primary" disabled={saving}>{saving ? "Saving…" : "Save"}</button><button type="button" class="btn quiet" onclick={() => (editing = false)}>Cancel</button></div>
+        </form>
+      {:else if community.community.description}<div class="content desc">{@html markdown(community.community.description)}</div>{/if}
       <div class="meta stats">
         <span>{count(community.counts.subscribers)} subscribers</span><span>{count(community.counts.posts)} posts</span>
         {#if mods.length}<span>mods: {#each mods as m, i (m.id)}{i ? ", " : ""}<a href="/@{acctOf(m)}">{m.name}</a>{/each}</span>{/if}
@@ -107,7 +165,17 @@
 
 <style>
   .pad { padding: var(--pad) calc(var(--pad) + 4px); }
-  .band { height: 40px; background: var(--community); }
+  .band { height: 40px; background: var(--community) center / cover; }
+  .band[style] { height: 110px; }
+  .icon { flex-shrink: 0; }
+  .edit { margin-top: 12px; display: flex; flex-direction: column; gap: 12px; }
+  .pics { display: grid; grid-template-columns: 1fr 2fr; gap: 12px; }
+  .pic { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+  .pic img { border-radius: var(--radius-sm); object-fit: cover; background: var(--sunk); }
+  .pic img.icon { width: 64px; height: 64px; }
+  .pic img.banner { width: 100%; height: 64px; }
+  .pic .none { height: 64px; display: flex; align-items: center; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
   .body { padding: var(--pad) calc(var(--pad) + 4px); }
   .top { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
   .top .names { flex: 1; min-width: 0; }

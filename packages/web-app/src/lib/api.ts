@@ -256,6 +256,16 @@ export interface LCommunityView {
 }
 
 export const lemmy = {
+  /** A local community's title, sidebar, icon and banner, for its moderators (a channel's too). */
+  editCommunity: (c: { community_id: number; title?: string; description?: string; icon?: string; banner?: string }) =>
+    put<{ community_view: LCommunityView }>("/api/v3/community", c),
+  /** A picture for a community's icon or banner: its address here. */
+  uploadImage: async (file: File) => {
+    const form = new FormData();
+    form.append("images[]", file);
+    const r = await call<{ files: { file: string }[] }>("POST", "/pictrs/image", { form });
+    return `${location.origin}/pictrs/image/${r.files[0]!.file}`;
+  },
   posts: (q: { type_?: "All" | "Local" | "Subscribed"; sort?: string; page?: number; community_name?: string; liked_only?: boolean; disliked_only?: boolean; show_hidden?: boolean }) =>
     get<{ posts: LPostView[] }>("/api/v3/post/list", { limit: 20, sort: "New", ...q }),
   post: (id: string | number) => get<{ post_view: LPostView; community_view: LCommunityView; moderators: { moderator: LPerson }[] }>("/api/v3/post", { id }),

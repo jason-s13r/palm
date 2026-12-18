@@ -1,6 +1,8 @@
 import { hashPassword, needsRehash, verifyPassword } from "@palm/auth";
 import { markdownToHtml, postApId, urls, userAgentClient, type RequestContext } from "@palm/core";
 import {
+  moderatorIds,
+  updateCommunity,
   accountByHandle,
   accountById,
   accountForLogin,
@@ -1134,6 +1136,27 @@ app.get("/api/v1/video-channels/:handle", async (c) => {
   const channel = await findChannel(c, c.req.param("handle"));
   if (!channel) return fail(c, 404, "Video channel not found");
   return c.json(await renderChannel(c, channel));
+});
+
+// A channel's name and description, as the PeerTube app's channel settings send
+// them. Channels are communities here, so this is the community's edit, and
+// its moderators may make it.
+app.put("/api/v1/video-channels/:handle", async (c) => {
+  const account = me(c);
+  if (!account) return fail(c, 401, "Invalid token: access token is invalid", "invalid_token");
+  const channel = await findChannel(c, c.req.param("handle"), false);
+  if (!channel || channel.kind !== "community" || channel.community.apId) return fail(c, 404, "Video channel not found");
+  const db = c.env.bindings.DB;
+  if (!(await moderatorIds(db, channel.community.id)).includes(account.id) && account.role !== "admin") return fail(c, 403, "You are not allowed to update this channel");
+  const p = await params(c);
+  const text = (v: unknown) => (typeof v === "string" ? v : undefined);
+  const displayName = text(p.displayName)?.trim();
+  await updateCommunity(db, channel.community.id, {
+    title: displayName ? displayName.slice(0, 100) : undefined,
+    description: text(p.description),
+  });
+  c.env.activities.enqueue({ kind: "community_updated", communityId: channel.community.id });
+  return c.body(null, 204);
 });
 
 app.get("/api/v1/video-channels/:handle/videos", async (c) => {

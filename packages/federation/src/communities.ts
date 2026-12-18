@@ -1,8 +1,9 @@
-import { Announce, Endpoints, Group, PUBLIC_COLLECTION } from "@fedify/fedify/vocab";
-import { urls, type RequestContext } from "@palm/core";
-import { accountById, channelOwnerOf, communityByName, communityFollowers, listThreadPosts, type Community } from "@palm/db";
+import { Announce, PUBLIC_COLLECTION } from "@fedify/fedify/vocab";
+import { type RequestContext } from "@palm/core";
+import { communityByName, communityFollowers, listThreadPosts, type Community } from "@palm/db";
 import { registerInbox } from "./inbox.ts";
 import { createFor, postParts } from "./objects.ts";
+import { groupFor } from "./group.ts";
 import { communitiesBuilder as builder, communityKeyPairs, recipient } from "./shared.ts";
 
 /**
@@ -26,29 +27,7 @@ async function communityFor(ctx: RequestContext, identifier: string): Promise<Co
 builder
   .setActorDispatcher("/c/{identifier}", async (ctx, identifier) => {
     const community = await communityFor(ctx.data, identifier);
-    if (!community) return null;
-    const keys = await ctx.getActorKeyPairs(identifier);
-    // A PeerTube channel names the person it belongs to: PeerTube won't take a channel without one.
-    const ownerId = await channelOwnerOf(ctx.data.bindings.DB, community.id);
-    const owner = ownerId !== null ? await accountById(ctx.data.bindings.DB, ownerId) : null;
-    return new Group({
-      ...(owner ? { attribution: new URL(urls.user(owner.domain, owner.username)) } : {}),
-      id: ctx.getActorUri(identifier),
-      preferredUsername: community.name,
-      name: community.title,
-      summary: community.description ?? null,
-      url: ctx.getActorUri(identifier),
-      inbox: ctx.getInboxUri(identifier),
-      // Lemmy delivers to an instance's shared inbox where it can.
-      endpoints: new Endpoints({ sharedInbox: ctx.getInboxUri() }),
-      followers: ctx.getFollowersUri(identifier),
-      outbox: ctx.getOutboxUri(identifier),
-      sensitive: community.nsfw,
-      manuallyApprovesFollowers: false,
-      discoverable: true,
-      publicKey: keys[0]?.cryptographicKey ?? null,
-      assertionMethods: keys.map((k) => k.multikey),
-    });
+    return community ? groupFor(ctx, community) : null;
   })
   // WebFinger names communities by name, as it does people.
   .mapHandle(async (ctx, username) => ((await communityFor(ctx.data, username)) ? username.toLowerCase() : null))

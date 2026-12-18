@@ -121,6 +121,7 @@ moderationRoutes.put("/api/v3/community", async (c) => {
     bannerUrl: typeof params.banner === "string" ? params.banner || null : undefined,
   });
   const updated = (await communityById(c.env.bindings.DB, community.id))!;
+  c.env.activities.enqueue({ kind: "community_updated", communityId: community.id });
   return c.json({ community_view: communityView(c.env, await communityStats(c, updated)), discussion_languages: [] });
 });
 
