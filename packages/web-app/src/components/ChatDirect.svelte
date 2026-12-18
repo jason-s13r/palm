@@ -45,7 +45,7 @@
    * back-and-forth stays flat; one that came later steps in under it.
    */
   const rows = $derived.by(() => {
-    if (!threaded) return messages.map((m, i) => ({ m, depth: 0, pull: null as "left" | "right" | null, far: 0, first: false, prev: messages[i - 1] }));
+    if (!threaded) return messages.map((m, i) => ({ m, depth: 0, pull: null as "left" | "right" | null, far: 0, first: false, last: false, prev: messages[i - 1] }));
     const kids = new Map<string, DirectMessage[]>();
     const roots: DirectMessage[] = [];
     for (const m of messages) {
@@ -54,9 +54,9 @@
       else roots.push(m);
     }
     // pull: the side of the message a sub-thread answers, which the sub-thread sits against.
-    const out: { m: DirectMessage; depth: number; pull: "left" | "right" | null; far: number; first: boolean; prev: DirectMessage | undefined }[] = [];
+    const out: { m: DirectMessage; depth: number; pull: "left" | "right" | null; far: number; first: boolean; last: boolean; prev: DirectMessage | undefined }[] = [];
     const walk = (m: DirectMessage, depth: number, pull: "left" | "right" | null) => {
-      out.push({ m, depth, pull, far: 0, first: false, prev: out.at(-1)?.m });
+      out.push({ m, depth, pull, far: 0, first: false, last: false, prev: out.at(-1)?.m });
       const answers = kids.get(m.id) ?? [];
       const next = messages[messages.indexOf(m) + 1];
       for (const a of answers) {
@@ -78,6 +78,7 @@
       for (let k = i; k < j; k++) {
         out[k]!.far = Math.max(0, 40 - (deepest - 1) * 12);
         out[k]!.first = out[k - 1]!.depth < out[k]!.depth;
+        out[k]!.last = k === j - 1 || out[k + 1]!.depth < out[k]!.depth;
       }
       i = j;
     }
@@ -197,12 +198,12 @@
 <div class="messages" bind:this={scroller} onscroll={() => scroller && scroller.scrollTop < 120 && void loadOlder()}>
   {#if error}<p class="error">{error}</p>{/if}
   {#if thread && !older}<p class="start">Direct messages with {thread.name}. Only the two of you see them, as with any direct post.</p>{/if}
-  {#each rows as { m, depth, pull, far, first, prev } (m.id)}
+  {#each rows as { m, depth, pull, far, first, last, prev } (m.id)}
     {#if !threaded && (!prev || dayOf(prev.created_at) !== dayOf(m.created_at))}
       <div class="day"><span>{new Date(m.created_at).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}</span></div>
     {/if}
     {@const q = quoted(m, prev)}
-    <div class="row" class:mine={m.isAuthor} class:lit={lit === m.id} class:threaded class:nested={threaded && depth > 0} class:pull-right={pull === "right"} class:first style={threaded && depth > 0 ? `--in: ${12 + (depth - 1) * 16}px; --narrow: ${far}%` : undefined} id="dm-{m.id}">
+    <div class="row" class:mine={m.isAuthor} class:lit={lit === m.id} class:threaded class:nested={threaded && depth > 0} class:pull-right={pull === "right"} class:first class:last style={threaded && depth > 0 ? `--in: ${12 + (depth - 1) * 16}px; --narrow: ${far}%` : undefined} id="dm-{m.id}">
       <div class="bubble" tabindex="-1">
         {#if q}
           <button class="quote" onclick={() => jumpTo(q.id)} title="Go to the message it answers">
@@ -269,12 +270,21 @@
      with a line down that side; inside it, each side's messages keep to their side. */
   .row { position: relative; }
   .row .bubble { z-index: 1; }
-  .row.nested { margin-left: var(--in); margin-right: var(--narrow); padding: 0 0 0 10px; }
-  .row.nested.pull-right { margin-left: var(--narrow); margin-right: var(--in); padding: 0 10px 0 0; }
-  /* The sub-thread's line: unbroken through the gaps, and from behind the message it answers. */
-  .row.nested::before { content: ""; position: absolute; left: 0; top: -3px; bottom: 0; width: 2px; background: var(--line); }
-  .row.nested.pull-right::before { left: auto; right: 0; }
-  .row.nested.first::before { top: -18px; }
+  /* A sub-thread is a panel under what it answers: a soft block edged by the thread's line on
+     that message's side, joined up to it, its rows run together without gaps. */
+  .row.nested {
+    margin: -3px var(--narrow) 0 var(--in); padding: 3px 8px 0 12px;
+    background: color-mix(in srgb, var(--sunk) 80%, var(--bg));
+    border-left: 2px solid var(--line);
+  }
+  .row.nested.pull-right { margin: -3px var(--in) 0 var(--narrow); padding: 3px 12px 0 8px; border-left: 0; border-right: 2px solid var(--line); }
+  .row.nested.first { margin-top: 0; padding-top: 6px; border-top-right-radius: 12px; }
+  .row.nested.pull-right.first { border-top-right-radius: 0; border-top-left-radius: 12px; }
+  .row.nested.last { padding-bottom: 6px; margin-bottom: 4px; border-bottom-right-radius: 12px; }
+  .row.nested.pull-right.last { border-bottom-right-radius: 0; border-bottom-left-radius: 12px; }
+  /* The line reaches up behind the message answered. */
+  .row.nested.first::before { content: ""; position: absolute; left: -2px; top: -18px; height: 18px; width: 2px; background: var(--line); }
+  .row.nested.pull-right.first::before { left: auto; right: -2px; }
   .row.threaded .bubble { max-width: min(86%, 520px); }
   .row.lit .bubble { box-shadow: 0 0 0 2px var(--accent); transition: box-shadow 0.3s; }
   .view { margin-left: auto; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; color: var(--ink-2); background: none; }
