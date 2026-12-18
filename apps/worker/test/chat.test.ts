@@ -3,6 +3,8 @@ import { kvSet } from "@palm/db";
 import { createAccount, db, giveKeys, MASTODON, mastodonToken, worker } from "./helpers.ts";
 
 const SITE = "https://palm.test";
+/** Join, leave and other notices aside: the members' messages. */
+const noSystem = <T,>(m: T) => !(m as { system?: unknown }).system;
 const AP = { headers: { accept: "application/activity+json" } };
 
 async function person(name: string) {
@@ -126,7 +128,7 @@ describe("chat servers here", () => {
     expect((await owner.call("DELETE", `/messages/${reply.body.id}`)).status).toBe(204);
 
     const messages = await owner.call<{ messages: Message[] }>("GET", `/channels/${general}/messages`);
-    expect(messages.body.messages.map((m) => [m.text, m.deleted])).toEqual([
+    expect(messages.body.messages.filter(noSystem).map((m) => [m.text, m.deleted])).toEqual([
       ["Kia ora https://example.org", false],
       ["", true],
     ]);
@@ -211,12 +213,12 @@ describe("chat over federation", () => {
     await deliver(path, { type: "Create", actor: ann.apId, object: forged }, signer);
     await deliver(path, { id: "https://harmony.test/likes/1", type: "Like", actor: ann.apId, object: note.id, content: "🎉" }, signer);
 
-    const messages = (await owner.call<{ messages: Message[] }>("GET", `/channels/${general.id}/messages`)).body.messages;
+    const messages = (await owner.call<{ messages: Message[] }>("GET", `/channels/${general.id}/messages`)).body.messages.filter(noSystem);
     expect(messages.map((m) => [m.account?.acct, m.text, m.reactions.map((r) => r.emoji)])).toEqual([["ann@harmony.test", "Hi from Harmony", ["🎉"]]]);
 
     await deliver(path, { type: "Undo", actor: ann.apId, object: { id: "https://harmony.test/likes/1", type: "Like" } }, signer);
     await deliver(path, { type: "Delete", actor: "https://harmony.test/servers/x", object: note.id }, signer);
-    const after = (await owner.call<{ messages: Message[] }>("GET", `/channels/${general.id}/messages`)).body.messages;
+    const after = (await owner.call<{ messages: Message[] }>("GET", `/channels/${general.id}/messages`)).body.messages.filter(noSystem);
     expect(after.map((m) => [m.deleted, m.reactions.length])).toEqual([[true, 0]]);
 
     // Unsigned deliveries are refused.
@@ -257,9 +259,9 @@ describe("chat over federation", () => {
     const relay = { id: `${groupId}/relays/1`, type: "Announce", actor: groupId, object: { type: "Create", actor: bea.apId, object: note } };
     // Only the Group may relay.
     await deliver(`/servers/${uuid}/inbox`, relay, { key: bea.key, keyId: bea.keyId });
-    expect((await me.call<{ messages: Message[] }>("GET", `/channels/${channelId}/messages`)).body.messages).toEqual([]);
+    expect((await me.call<{ messages: Message[] }>("GET", `/channels/${channelId}/messages`)).body.messages.filter(noSystem)).toEqual([]);
     expect((await deliver(`/servers/${uuid}/inbox`, relay, groupSigner)).status).toBe(202);
-    const messages = (await me.call<{ messages: Message[] }>("GET", `/channels/${channelId}/messages`)).body.messages;
+    const messages = (await me.call<{ messages: Message[] }>("GET", `/channels/${channelId}/messages`)).body.messages.filter(noSystem);
     expect(messages.map((m) => [m.account?.acct, m.text])).toEqual([["bea@harmony.test", "Welcome"]]);
 
     // Writing there is stored here and sent to the Group.
@@ -289,12 +291,12 @@ describe("chat: Markdown, mentions, pins and the directory", () => {
     const list = await pal.call<{ servers: (Server & { channels: { mentions: number }[] })[] }>("GET", "");
     expect(list.body.servers.find((s) => s.id === group.id)!.channels[0]!.mentions).toBe(1);
     const seenByPal = await pal.call<{ messages: (Message & { mentions_me: boolean })[] }>("GET", `/channels/${channel}/messages`);
-    expect(seenByPal.body.messages[0]!.mentions_me).toBe(true);
+    expect(seenByPal.body.messages.filter(noSystem)[0]!.mentions_me).toBe(true);
 
     // Pins: admins only.
     expect((await pal.call("POST", `/messages/${sent.body.id}/pin`)).status).toBe(403);
     expect((await owner.call<Message & { pinned_at: string | null }>("POST", `/messages/${sent.body.id}/pin`)).body.pinned_at).not.toBeNull();
-    expect((await pal.call<{ messages: Message[] }>("GET", `/channels/${channel}/pins`)).body.messages.map((m) => m.id)).toEqual([sent.body.id]);
+    expect((await pal.call<{ messages: Message[] }>("GET", `/channels/${channel}/pins`)).body.messages.filter(noSystem).map((m) => m.id)).toEqual([sent.body.id]);
 
     expect((await pal.call("POST", `/channels/${channel}/typing`)).status).toBe(204);
 
@@ -316,7 +318,7 @@ describe("chat webhooks", () => {
     expect((await post({ content: "nope" }, hook.url.replace(/[\w-]+$/, "wrongwrongwrongwrongwrong"))).status).toBe(404);
     expect((await post({})).status).toBe(400);
 
-    const messages = (await owner.call<{ messages: (Message & { webhook: boolean; account: { display_name: string } })[] }>("GET", `/channels/${channel}/messages`)).body.messages;
+    const messages = (await owner.call<{ messages: (Message & { webhook: boolean; account: { display_name: string } })[] }>("GET", `/channels/${channel}/messages`)).body.messages.filter(noSystem);
     expect(messages.map((m) => [m.account.display_name, m.webhook])).toEqual([["GitHub", true]]);
     expect(messages[0]!.content).toContain('<a href="https://example.org/run/1"');
 
@@ -344,9 +346,9 @@ describe("chat: threads, polls, emoji and private channels", () => {
 
     await owner.call("POST", `/threads/${thread.body.id}/messages`, { content: "Beach?" });
     await owner.call("POST", `/threads/${thread.body.id}/messages`, { content: "Or the bush" });
-    const inThread = (await owner.call<{ messages: Full[] }>("GET", `/threads/${thread.body.id}/messages`)).body.messages;
+    const inThread = (await owner.call<{ messages: Full[] }>("GET", `/threads/${thread.body.id}/messages`)).body.messages.filter(noSystem);
     expect(inThread.map((m) => m.text)).toEqual(["Beach?", "Or the bush"]);
-    const inChannel = (await owner.call<{ messages: Full[] }>("GET", `/channels/${general}/messages`)).body.messages;
+    const inChannel = (await owner.call<{ messages: Full[] }>("GET", `/channels/${general}/messages`)).body.messages.filter(noSystem);
     expect(inChannel.map((m) => [m.text, m.thread?.count])).toEqual([["Plans for Saturday", 2]]);
   });
 
@@ -367,7 +369,7 @@ describe("chat: threads, polls, emoji and private channels", () => {
     // Votes are final, as Harmony's.
     expect((await friend.call("POST", `/messages/${poll.id}/votes`, { choices: [1] })).status).toBe(422);
     await owner.call("POST", `/messages/${poll.id}/votes`, { choices: [2] });
-    const seen = (await owner.call<{ messages: Full[] }>("GET", `/channels/${general}/messages`)).body.messages[0]!;
+    const seen = (await owner.call<{ messages: Full[] }>("GET", `/channels/${general}/messages`)).body.messages.filter(noSystem)[0]!;
     expect(seen.poll!.options.map((o) => o.votes)).toEqual([0, 0, 2]);
     expect(seen.poll!.voted).toEqual([2]);
   });
@@ -408,7 +410,7 @@ describe("chat: threads, polls, emoji and private channels", () => {
 
     expect((await owner.call("POST", `/channels/${mods.id}/members/${friend.id}`)).status).toBe(204);
     expect(await names(friend)).toEqual(["general", "mods"]);
-    expect((await friend.call<{ messages: Message[] }>("GET", `/channels/${mods.id}/messages`)).body.messages.map((m) => m.text)).toEqual(["Secret plans"]);
+    expect((await friend.call<{ messages: Message[] }>("GET", `/channels/${mods.id}/messages`)).body.messages.filter(noSystem).map((m) => m.text)).toEqual(["Secret plans"]);
     expect(await names(other)).toEqual(["general"]);
 
     const group = await (await worker.fetch(server.url, AP)).json<{ "harmony:channels": { name: string; "harmony:private"?: boolean }[] }>();
@@ -427,7 +429,7 @@ describe("chat: threads, polls, emoji and private channels", () => {
     const poll = (await owner.call<Full>("POST", `/channels/${general.id}/messages`, { content: "Tea or coffee?", poll: { options: ["Tea", "Coffee"] } })).body;
     const vote = { id: "https://harmony.test/messages/eeeeeeee-4444", type: "Note", attributedTo: cam.apId, name: "Coffee", inReplyTo: poll.uri, to: [server.url] };
     expect((await deliver(path, { id: `${vote.id}#create`, type: "Create", actor: cam.apId, object: vote }, signer)).status).toBe(202);
-    const counted = (await owner.call<{ messages: Full[] }>("GET", `/channels/${general.id}/messages`)).body.messages[0]!;
+    const counted = (await owner.call<{ messages: Full[] }>("GET", `/channels/${general.id}/messages`)).body.messages.filter(noSystem)[0]!;
     expect(counted.poll!.options.map((o) => o.votes)).toEqual([0, 1]);
 
     const thread = {
@@ -450,7 +452,7 @@ describe("chat: threads, polls, emoji and private channels", () => {
       "harmony:threadId": thread.id,
     };
     await deliver(path, { id: `${note.id}#create`, type: "Create", actor: cam.apId, object: note }, signer);
-    const top = (await owner.call<{ messages: Full[] }>("GET", `/channels/${general.id}/messages`)).body.messages;
+    const top = (await owner.call<{ messages: Full[] }>("GET", `/channels/${general.id}/messages`)).body.messages.filter(noSystem);
     expect(top.map((m) => [m.text, m.thread?.name, m.thread?.count])).toEqual([["Tea or coffee?", "Brewing", 1]]);
   });
 });
@@ -516,7 +518,7 @@ describe("chat: Harmony's formats", () => {
     // The host's new counts: the Group's Update of the Question.
     await copy.send({ type: "Update", actor: copy.groupId, object: { type: "Question", id: poll.id, name: "Lunch?", oneOf: [{ type: "Note", name: "Pies", replies: { type: "Collection", totalItems: 1 } }, { type: "Note", name: "Sushi", replies: { type: "Collection", totalItems: 3 } }], votersCount: 4 } });
 
-    const shown = (await copy.me.call<{ messages: Shown[] }>("GET", `/channels/${copy.channelId}/messages`)).body.messages;
+    const shown = (await copy.me.call<{ messages: Shown[] }>("GET", `/channels/${copy.channelId}/messages`)).body.messages.filter(noSystem);
     expect(shown.map((m) => m.text)).toEqual(["Hi @hfmt@palm.test see [this](https://example.org)", "Lunch?", "", "Deploy finished"]);
     expect(shown[1]!.poll).toMatchObject({ voters: 4, options: [{ title: "Pies", votes: 1 }, { title: "Sushi", votes: 3 }] });
     expect(shown[2]).toMatchObject({ encrypted: true, envelope: null, content: "" });
@@ -592,7 +594,7 @@ describe("chat: Harmony's formats", () => {
       "harmony:serverId": server.uuid,
     };
     await deliver(path, { id: `${note.id}/activity`, type: "Create", actor: eve.apId, object: note }, signer);
-    const messages = (await owner.call<{ messages: Message[] }>("GET", `/channels/${general.id}/messages`)).body.messages;
+    const messages = (await owner.call<{ messages: Message[] }>("GET", `/channels/${general.id}/messages`)).body.messages.filter(noSystem);
     expect(messages.map((m) => m.text)).toEqual(["From Harmony"]);
   });
 });
@@ -656,7 +658,7 @@ describe("chat: roles and end-to-end encryption", () => {
     expect((await friend.call("POST", `/channels/${general.id}/messages`, { envelope })).status).toBe(422);
     const sent = await owner.call<Message & { encrypted: boolean; envelope: unknown }>("POST", `/channels/${general.id}/messages`, { envelope, mentions: [String(friend.id)] });
     expect(sent.body).toMatchObject({ encrypted: true, envelope, content: "", text: "" });
-    const seen = (await friend.call<{ messages: (Message & { envelope: unknown; mentions_me: boolean })[] }>("GET", `/channels/${general.id}/messages`)).body.messages;
+    const seen = (await friend.call<{ messages: (Message & { envelope: unknown; mentions_me: boolean })[] }>("GET", `/channels/${general.id}/messages`)).body.messages.filter(noSystem);
     expect(seen.at(-1)).toMatchObject({ envelope, mentions_me: true });
 
     const mine = (await friend.call<{ session: string; wrapped: string; from_device: { id: string } }[]>("GET", `/channels/${general.id}/keys?device=${friendDevice}&sessions=${session}`)).body;
@@ -734,5 +736,133 @@ describe("Harmony's reactions and direct messages", () => {
     }
     expect(convos[0]?.last_status).toMatchObject({ visibility: "direct" });
     expect(convos[0]!.last_status!.content).toContain("Hello from Harmony");
+  });
+});
+
+describe("chat: notices and stickers", () => {
+  const PIXEL = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPj/HwADAgH/eL9GtQAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
+  interface Noted extends Message {
+    uri: string;
+    system: { type: string; subject: { acct: string } | null; actor: { acct: string } | null } | null;
+    attachments: { url: string; sticker: { name: string; description: string } | null }[];
+  }
+
+  it("posts join, leave and removal notices in a group here, and sends them as the Group's, as Harmony does", async () => {
+    const owner = await person("noticeowner");
+    const server = (await owner.call<Server>("POST", "/servers", { name: "Notices", public: true })).body;
+    const general = server.channels[0]!;
+    const friend = await person("noticefriend");
+    await friend.call("POST", "/join", { query: server.handle });
+    await friend.call("POST", `/servers/${server.id}/leave`);
+    const path = new URL(server.url).pathname + "/inbox";
+    const fay = await remotePerson("harmony.test", "fay");
+    await deliver(path, { id: "https://harmony.test/joins/n1", type: "Join", actor: fay.apId, object: server.url }, { key: fay.key, keyId: fay.keyId });
+    await owner.call("POST", `/servers/${server.id}/members/${fay.id}`, { action: "kick" });
+
+    const messages = (await owner.call<{ messages: Noted[] }>("GET", `/channels/${general.id}/messages`)).body.messages;
+    expect(messages.map((m) => [m.system?.type, m.system?.subject?.acct, m.system?.actor?.acct ?? null])).toEqual([
+      ["member_join", "noticefriend", null],
+      ["member_leave", "noticefriend", null],
+      ["member_join", "fay@harmony.test", null],
+      ["member_kick", "fay@harmony.test", "noticeowner"],
+    ]);
+    const note = await (await worker.fetch(messages[2]!.uri, AP)).json<Record<string, unknown>>();
+    expect(note).toMatchObject({
+      attributedTo: server.url,
+      content: "<p>fay joined the server</p>",
+      "harmony:system": { type: "member_join", subject: fay.apId },
+    });
+  });
+
+  it("sends a sticker as Harmony's two message parts and reads one from a Harmony host", async () => {
+    const owner = await person("stickerowner");
+    const server = (await owner.call<Server>("POST", "/servers", { name: "Stickers", public: true })).body;
+    const general = server.channels[0]!;
+    const token = await mastodonToken(owner.id);
+    const form = new FormData();
+    form.append("file", new File([PIXEL], "wave.png", { type: "image/png" }));
+    const media = await (await worker.fetch(`${MASTODON}/api/v2/media`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: form })).json<{ id: string }>();
+    expect((await owner.call("POST", `/servers/${server.id}/stickers`, { name: "Wave", media_id: media.id })).status).toBe(422);
+    const sticker = (await owner.call<{ id: string; url: string }>("POST", `/servers/${server.id}/stickers`, { name: "Wave", description: "A hand waving", media_id: media.id })).body;
+    const sent = (await owner.call<Noted>("POST", `/channels/${general.id}/messages`, { content: "", sticker_id: sticker.id })).body;
+    expect(sent.attachments).toEqual([expect.objectContaining({ url: sticker.url, sticker: { name: "Wave", description: "A hand waving" } })]);
+    const note = await (await worker.fetch(sent.uri, AP)).json<{ "harmony:rawContent": Record<string, unknown>[]; attachment: Record<string, unknown>[] }>();
+    expect(note["harmony:rawContent"]).toEqual([
+      expect.objectContaining({ type: "sticker", url: sticker.url, name: "Wave", description: "A hand waving" }),
+      expect.objectContaining({ type: "file", fileType: "image", url: sticker.url, altText: "A hand waving" }),
+    ]);
+    expect(note.attachment).toEqual([expect.objectContaining({ type: "Document", name: "A hand waving" })]);
+
+    // From a Harmony host: the sticker part and its image as one sticker.
+    const host = await remotePerson("harmony.test", "stickergroup");
+    const uuid = crypto.randomUUID();
+    const groupId = `https://harmony.test/servers/${uuid}`;
+    await db.prepare("UPDATE remote_keys SET key_id = ?, owner = ? WHERE owner = ?").bind(`${groupId}#main-key`, groupId, host.apId).run();
+    const now = Math.floor(Date.now() / 1000);
+    const serverId = (await db
+      .prepare("INSERT INTO chat_servers (uuid, ap_id, local, domain, slug, name, inbox, created_at, updated_at) VALUES (?, ?, 0, 'harmony.test', 'stk', 'Stk', ?, ?, ?) RETURNING id")
+      .bind(uuid, groupId, `${groupId}/inbox`, now, now)
+      .first<{ id: number }>())!.id;
+    const channelUrl = `${groupId}/channels/${crypto.randomUUID()}`;
+    const channelId = (await db.prepare("INSERT INTO chat_channels (server_id, uuid, ap_id, name, created_at) VALUES (?, ?, ?, 'general', ?) RETURNING id").bind(serverId, channelUrl.split("/").at(-1), channelUrl, now).first<{ id: number }>())!.id;
+    await db.prepare("INSERT INTO chat_members (server_id, account_id, role, state, joined_at) VALUES (?, ?, 'member', 'active', ?)").bind(serverId, owner.id, now).run();
+    const gil = await remotePerson("harmony.test", "gil");
+    const url = "https://harmony.test/storage/stickers/server/x/cat.png";
+    const inner = {
+      type: "Create",
+      actor: gil.apId,
+      object: {
+        type: "Note",
+        id: "https://harmony.test/messages/stk1",
+        attributedTo: gil.apId,
+        content: "",
+        context: channelUrl,
+        "harmony:serverId": uuid,
+        "harmony:rawContent": [
+          { type: "sticker", id: "s-1", url, name: "Cat wave", description: "A cat waving", width: 160, height: 120, mimeType: "image/png" },
+          { type: "file", fileType: "image", url, fileName: "Cat wave", altText: "A cat waving", stickerId: "s-1" },
+        ],
+        attachment: [{ type: "Document", mediaType: "image/png", url, name: "A cat waving" }],
+      },
+    };
+    await deliver(`/servers/${uuid}/inbox`, { id: `${groupId}/relays/stk`, type: "Announce", actor: groupId, object: inner }, { key: host.key, keyId: `${groupId}#main-key` });
+    const got = (await owner.call<{ messages: Noted[] }>("GET", `/channels/${channelId}/messages`)).body.messages;
+    expect(got.map((m) => m.attachments)).toEqual([[expect.objectContaining({ url, sticker: { name: "Cat wave", description: "A cat waving" } })]]);
+
+    // A notice from the Group: kept as one.
+    await deliver(
+      `/servers/${uuid}/inbox`,
+      { type: "Create", actor: groupId, object: { type: "Note", id: "https://harmony.test/messages/n9", attributedTo: groupId, content: "Gil joined the server", context: channelUrl, "harmony:serverId": uuid, "harmony:system": { type: "member_join", subject: gil.apId } } },
+      { key: host.key, keyId: `${groupId}#main-key` },
+    );
+    const after = (await owner.call<{ messages: Noted[] }>("GET", `/channels/${channelId}/messages`)).body.messages;
+    expect(after.at(-1)?.system).toMatchObject({ type: "member_join", subject: { acct: "gil@harmony.test" } });
+  });
+});
+
+describe("emoji reactions on posts", () => {
+  it("keeps reactions beside favourites, shows them as Pleroma's emoji_reactions, and takes them from the Pleroma API", async () => {
+    const author = await person("reactauthor");
+    const fanHere = await person("reactfan");
+    const token = await mastodonToken(author.id);
+    const fanToken = await mastodonToken(fanHere.id);
+    const status = await (
+      await worker.fetch(`${MASTODON}/api/v1/statuses`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ status: "react" }) })
+    ).json<{ id: string; uri: string }>();
+    const fan = await remotePerson("misskey.test", "mk");
+    await cacheActor(fan);
+    const like = { "@context": "https://www.w3.org/ns/activitystreams", id: "https://misskey.test/likes/1", type: "Like", actor: fan.apId, object: status.uri, content: "🎉", _misskey_reaction: "🎉" };
+    expect((await deliver("/inbox", like, { key: fan.key, keyId: fan.keyId })).status).toBe(202);
+    const put = await worker.fetch(`${MASTODON}/api/v1/pleroma/statuses/${status.id}/reactions/${encodeURIComponent("🎉")}`, { method: "PUT", headers: { authorization: `Bearer ${fanToken}` } });
+    expect(put.status).toBe(200);
+    type R = { favourites_count: number; pleroma: { emoji_reactions: { name: string; count: number; me: boolean }[] } };
+    const seen = await put.json<R>();
+    expect(seen.pleroma.emoji_reactions).toEqual([{ name: "🎉", count: 2, me: true }]);
+    expect(seen.favourites_count).toBe(1);
+    await worker.fetch(`${MASTODON}/api/v1/pleroma/statuses/${status.id}/reactions/${encodeURIComponent("🎉")}`, { method: "DELETE", headers: { authorization: `Bearer ${fanToken}` } });
+    await deliver("/inbox", { "@context": "https://www.w3.org/ns/activitystreams", id: "https://misskey.test/likes/1/undo", type: "Undo", actor: fan.apId, object: { id: like.id, type: "Like", actor: fan.apId, object: status.uri } }, { key: fan.key, keyId: fan.keyId });
+    const after = await (await worker.fetch(`${MASTODON}/api/v1/statuses/${status.id}`, { headers: { authorization: `Bearer ${token}` } })).json<R>();
+    expect(after.pleroma.emoji_reactions).toEqual([]);
+    expect(after.favourites_count).toBe(0);
   });
 });

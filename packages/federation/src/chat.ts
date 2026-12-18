@@ -12,6 +12,7 @@ import {
   chatChannelById,
   chatChannelsOf,
   chatRoles,
+  postChatNotice,
   chatChannelAccessIds,
   chatMemberRoleIds,
   setChatMemberRoles,
@@ -31,6 +32,7 @@ import {
   replaceChatEmojis,
   setChatPoll,
   type ChatPoll,
+  type ChatSystem,
   type ChatThread,
   publicChatServers,
   setChatMentions,
@@ -164,6 +166,69 @@ function partsText(parts: unknown[]): string {
 }
 
 const ENCRYPTED_TEXT = "🔒 Encrypted message";
+
+/** Harmony's notice types (harmony:system.type). */
+const SYSTEM_TYPES = new Set([
+  "member_join",
+  "member_leave",
+  "member_kick",
+  "member_ban",
+  "thread_created",
+  "channel_encryption_enabled",
+  "channel_encryption_disabled",
+  "channel_voice_encryption_enabled",
+  "channel_voice_encryption_disabled",
+]);
+/** The notices the Group sends as they happen; the rest only show on the host. */
+const LIVE_SYSTEM_TYPES = new Set(["member_join", "member_leave", "member_kick", "member_ban"]);
+
+const httpUrl = (v: unknown) => (typeof v === "string" && /^https?:\/\//.test(v) && v.length <= 2048 ? v : null);
+
+/** A notice's harmony:system, checked; null for an ordinary message. */
+function readSystem(note: Json): ChatSystem | null {
+  const sys = h(note, "system");
+  if (!isObject(sys) || typeof sys.type !== "string" || !SYSTEM_TYPES.has(sys.type)) return null;
+  return {
+    type: sys.type,
+    subject: httpUrl(sys.subject),
+    actor: httpUrl(sys.actor),
+    actorName: str(sys.actorName)?.slice(0, 100) ?? null,
+    reason: str(sys.reason)?.slice(0, 512) ?? null,
+    thread: httpUrl(sys.thread),
+    threadName: str(sys.threadName)?.slice(0, 100) ?? null,
+  };
+}
+
+/** A sticker as Harmony's two message parts: the sticker, then its image as a file. */
+function stickerParts(a: ChatAttachment): Json[] {
+  const s = a.sticker!;
+  const size = { ...(a.width ? { width: a.width } : {}), ...(a.height ? { height: a.height } : {}) };
+  return [
+    { type: "sticker", id: s.id, url: a.url, name: s.name.slice(0, 30), description: s.description.slice(0, 300), mimeType: a.mediaType, ...size },
+    { type: "file", fileType: "image", url: a.url, fileName: s.name, altText: s.description, stickerId: s.id, mimeType: a.mediaType, ...size },
+  ];
+}
+
+/** The first well-formed sticker part in a message's parts. */
+function readSticker(parts: unknown): (ChatAttachment & { sticker: NonNullable<ChatAttachment["sticker"]> }) | null {
+  for (const p of listOf(parts)) {
+    if (!isObject(p) || p.type !== "sticker") continue;
+    const id = str(p.id);
+    const url = httpUrl(p.url);
+    const name = str(p.name)?.trim().slice(0, 30);
+    const description = str(p.description)?.trim().slice(0, 300);
+    if (!id || id.length > 200 || !url || !/^https:/.test(url) || !name || !description) continue;
+    return {
+      url,
+      mediaType: str(p.mimeType) ?? "image/png",
+      name: description,
+      width: typeof p.width === "number" ? p.width : null,
+      height: typeof p.height === "number" ? p.height : null,
+      sticker: { id, name, description },
+    };
+  }
+  return null;
+}
 
 const CONTEXT = [
   "https://www.w3.org/ns/activitystreams",
@@ -363,26 +428,27 @@ export async function groupObject(ctx: RequestContext, server: ChatServer, full:
 }
 
 const attachmentObject = (a: ChatAttachment): Json => ({
-  type: a.mediaType.startsWith("image/") ? "Image" : a.mediaType.startsWith("video/") ? "Video" : "Document",
+  // A sticker's image is a Document named by its description, as Harmony sends it.
+  type: a.sticker ? "Document" : a.mediaType.startsWith("image/") ? "Image" : a.mediaType.startsWith("video/") ? "Video" : "Document",
   // A recorded clip, as Harmony marks voice messages.
   ...(a.mediaType.startsWith("audio/") ? { "harmony:voiceMessage": { duration: null } } : {}),
   mediaType: a.mediaType,
   url: a.url,
-  name: a.name ?? "",
+  name: a.sticker ? a.sticker.description : (a.name ?? ""),
   ...(a.width ? { width: a.width } : {}),
   ...(a.height ? { height: a.height } : {}),
 });
 
 /** A message as Harmony's channel Note. */
-export async function noteObject(db: D1Database, message: ChatMessage, author: Account, server: ChatServer, channel: ChatChannel): Promise<Json> {
+export async function noteObject(db: D1Database, message: ChatMessage, author: Account | null, server: ChatServer, channel: ChatChannel): Promise<Json> {
   const reply = message.replyTo ? await chatMessageById(db, message.replyTo) : null;
   const mentionedIds = (await chatMentionedIds(db, [message.id])).get(message.id) ?? [];
   const thread = message.threadId ? await chatThreadById(db, message.threadId) : null;
   const parent = thread?.parentId ? await chatMessageById(db, thread.parentId) : null;
   const poll = message.encrypted ? null : message.poll;
   const mentioned = [...(await accountsByIds(db, mentionedIds)).values()];
-  // A webhook's message here is the Group's, naming its author, as Harmony sends them.
-  const byGroup = server.local && message.webhookId !== null;
+  // A webhook's message (or a notice) here is the Group's, naming its author, as Harmony sends them.
+  const byGroup = server.local && (message.webhookId !== null || message.system !== null);
   // Encrypted: only browsers here can read it; other instances show the lock.
   const text = message.encrypted ? ENCRYPTED_TEXT : poll ? [`📊 ${message.source}`, ...poll.options.map((o, i) => `${i + 1}. ${o.title}`)].join("\n") : message.source;
   const html = message.encrypted ? `<p>${ENCRYPTED_TEXT}</p>` : poll ? textToHtml(text) : message.contentHtml;
@@ -392,9 +458,12 @@ export async function noteObject(db: D1Database, message: ChatMessage, author: A
     ...(poll ? { "harmony:poll": { type: "Question", name: message.source.slice(0, 300), ...pollFields(poll) } } : {}),
     ...(thread ? { "harmony:threadId": thread.apId, ...(parent ? { "harmony:parentMessageId": parent.apId } : {}) } : {}),
     ...(message.encrypted ? { "harmony:encrypted": true } : {}),
-    attributedTo: byGroup ? server.apId : (author.apId ?? urls.user(author.domain, author.username)),
+    attributedTo: byGroup || !author ? server.apId : (author.apId ?? urls.user(author.domain, author.username)),
     content: html,
-    "harmony:rawContent": textParts(text),
+    "harmony:rawContent": [
+      ...message.attachments.filter((a) => a.sticker).slice(0, 1).flatMap(stickerParts),
+      ...(text ? textParts(text) : []),
+    ],
     source: { content: text, mediaType: "text/plain" },
     context: channel.apId,
     "harmony:serverId": server.uuid,
@@ -417,7 +486,12 @@ export async function noteObject(db: D1Database, message: ChatMessage, author: A
       : {}),
     ...(message.pinnedAt ? { "harmony:pinnedAt": new Date(message.pinnedAt * 1000).toISOString() } : {}),
     // A webhook's (or bridge's) message, posted under another name.
-    ...(byGroup && message.authorName
+    ...(message.system
+      ? {
+          "harmony:system": Object.fromEntries(Object.entries(message.system).filter(([, v]) => v !== null && v !== undefined)),
+        }
+      : {}),
+    ...(byGroup && message.authorName && !message.system
       ? { "harmony:author": { kind: "webhook", id: String(message.webhookId), name: message.authorName.slice(0, 100), ...(message.authorAvatar ? { icon: message.authorAvatar } : {}) } }
       : {}),
   };
@@ -521,7 +595,8 @@ export async function serveChat(request: Request, ctx: RequestContext): Promise<
     const found = await chatMessageByApId(db, urls.chatMessage(ctx.domain.domain, message[1]!));
     if (!found || found.deleted) return jsonError(404, "not_found");
     const [server, channel, author] = await Promise.all([chatServerById(db, found.serverId), chatChannelById(db, found.channelId), accountById(db, found.accountId)]);
-    if (!server || !channel || !author) return jsonError(404, "not_found");
+    // A notice has no author: it's the Group's.
+    if (!server || !channel || (!author && !found.system)) return jsonError(404, "not_found");
     if (!server.public && !(await readerIsMember(ctx, request, server))) return jsonError(404, "not_found");
     return apJson({ "@context": CONTEXT, ...(await noteObject(db, found, author, server, channel)) });
   }
@@ -713,6 +788,13 @@ async function readNote(
     const mediaType = str(a.mediaType) ?? (kind === "Image" ? "image/jpeg" : kind === "Video" ? "video/mp4" : kind === "Audio" || voice ? "audio/mpeg" : "application/octet-stream");
     attachments.push({ url, mediaType, name: str(a.name), width: typeof a.width === "number" ? a.width : null, height: typeof a.height === "number" ? a.height : null });
   }
+  // A sticker: its image is kept as the sticker, not as a picture beside it.
+  const sticker = Array.isArray(rawValue) ? readSticker(rawValue) : null;
+  if (sticker) {
+    const at = attachments.findIndex((a) => a.url === sticker.url);
+    if (at >= 0) attachments.splice(at, 1);
+    attachments.unshift(sticker);
+  }
   const inReplyTo = idOf(note.inReplyTo) ?? str(h(note, "parentMessageId"));
   const reply = inReplyTo ? await chatMessageByApId(db, inReplyTo) : null;
   // Mentions of people here (others' are theirs to count).
@@ -796,6 +878,7 @@ async function asHost(ctx: RequestContext, server: ChatServer, activity: Json, s
       if (!allowed) return void (await answer(false, server.public ? "closed" : "invite_required"));
       await addChatMember(db, server.id, person.id, "member", "active", idOf(activity));
       await emitChatEvent(db, { serverId: server.id, type: "membership" });
+      await hostNotice(ctx, server, "member_join", person);
     }
     await answer(true);
     return;
@@ -809,6 +892,7 @@ async function asHost(ctx: RequestContext, server: ChatServer, activity: Json, s
     if (!member || member.role === "owner") return;
     await removeChatMember(db, server.id, person.id);
     await emitChatEvent(db, { serverId: server.id, type: "membership" });
+    await hostNotice(ctx, server, "member_leave", person);
     return;
   }
 
@@ -933,6 +1017,15 @@ async function asHost(ctx: RequestContext, server: ChatServer, activity: Json, s
     await emitChatEvent(db, { serverId: server.id, type: "reaction", channelId: message.channelId, messageId: message.id });
     await relay(ctx, server, activity, signerHost, message.channelId);
   }
+}
+
+/** A member from another instance joined or left a group here: its notice, sent to the member instances. */
+async function hostNotice(ctx: RequestContext, server: ChatServer, type: "member_join" | "member_leave", person: Account): Promise<void> {
+  const db = ctx.bindings.DB;
+  const message = await postChatNotice(db, server, { type, subject: person.apId }, { subject: person.displayName || person.username });
+  if (!message) return;
+  ctx.activities.sendNow({ kind: "chat_message", messageId: message.id, action: "create" });
+  await emitChatEvent(db, { serverId: server.id, type: "message", channelId: message.channelId, messageId: message.id });
 }
 
 /** A ChatThread received, kept: its channel must be this group's, its parent message (if any) in it. */
@@ -1072,8 +1165,6 @@ async function asMember(ctx: RequestContext, server: ChatServer, activity: Json)
   // The Group's own messages (bots', webhooks', bridged people's), Created, Updated or Deleted by it.
   const own = isObject(activity.object) ? activity.object : null;
   if ((type === "Create" || type === "Update") && own && typeOf(own) === "Note" && idOf(own.attributedTo) === server.apId) {
-    // Join, leave and other notices: palm shows none.
-    if (h(own, "system") !== undefined) return;
     return groupMessage(ctx, server, own, type);
   }
   if (type === "Delete" && idOf(activity.object) !== server.apId) return relayed(ctx, server, activity);
@@ -1163,18 +1254,21 @@ async function groupMessage(ctx: RequestContext, server: ChatServer, note: Json,
     return;
   }
   if (existing) return;
+  // A notice (someone joined, left, was removed): kept as one, with the actors it names.
+  const system = readSystem(note);
   const stored = await createChatMessage(db, {
     apId: idOf(note)!,
     serverId: server.id,
     channelId: channel.id,
     // No account of its own: shown under the name and picture it gives.
     accountId: 0,
+    system,
     source: read.source,
     contentHtml: read.html,
     replyTo: read.replyTo,
     attachments: read.attachments,
     createdAt: publishedOf(note),
-    authorName: read.authorName ?? server.name,
+    authorName: system ? null : (read.authorName ?? server.name),
     authorAvatar: read.authorAvatar,
     threadId: read.threadId,
     poll: read.poll,
@@ -1489,9 +1583,11 @@ async function runChatTaskOnce(ctx: RequestContext, task: Extract<FederationTask
       const message = await chatMessageById(db, task.messageId);
       if (!message) return;
       const [server, channel, author] = await Promise.all([chatServerById(db, message.serverId), chatChannelById(db, message.channelId), accountById(db, message.accountId)]);
-      if (!server || !channel || !author) return;
-      // A webhook's message is the Group's: it sends the Create, Update and Delete itself.
-      if (server.local && message.webhookId !== null) {
+      if (!server || !channel || (!author && !message.system)) return;
+      // A webhook's message or a notice is the Group's: it sends the Create, Update and Delete itself.
+      if (server.local && (message.webhookId !== null || message.system)) {
+        // Notices Harmony only shows on the host (thread started, encryption changed) stay here.
+        if (message.system && !LIVE_SYSTEM_TYPES.has(message.system.type)) return;
         const activity: Json =
           task.action === "delete"
             ? { id: `${message.apId}#delete`, type: "Delete", actor: server.apId, object: message.apId, to: [`${server.apId}/members`] }
@@ -1504,6 +1600,7 @@ async function runChatTaskOnce(ctx: RequestContext, task: Extract<FederationTask
               };
         return relay(ctx, server, activity, null, channel.id, true);
       }
+      if (!author) return;
       if (author.apId) {
         // An admin here removing someone else's message: the Group says so.
         if (task.action !== "delete" || !server.local) return;

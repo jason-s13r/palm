@@ -150,6 +150,7 @@ export type FederationTask =
   | { kind: "post_deleted"; postId: number }
   /** A vote on a post or comment: 1, -1, or 0 for taking one back (a Mastodon favourite is 1). */
   | { kind: "voted"; postId: number; accountId: number; score: number; previous: number }
+  | { kind: "reacted"; postId: number; accountId: number; emoji: string; undo: boolean }
   | { kind: "boosted"; postId: number; accountId: number; undo: boolean }
   /** Following a person. `followApId` names the Follow, so it can be undone or accepted. */
   | { kind: "followed"; accountId: number; targetId: number; followApId: string; undo: boolean }

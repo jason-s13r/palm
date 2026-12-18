@@ -151,12 +151,18 @@ function timingSafeEqual(a: string, b: string): boolean {
  * nodeinfo and kept a week (server_software).
  */
 export async function showsStories(db: D1Database, host: string): Promise<boolean> {
+  const known = await serverSoftware(db, host);
+  return known.software === "pixelfed" || known.software === "palm" || (known.version ?? "").includes("+palm.");
+}
+
+/** What software a server runs, from its nodeinfo, kept a week. */
+export async function serverSoftware(db: D1Database, host: string): Promise<{ software: string | null; version: string | null }> {
   let known = await knownSoftware(db, host);
   if (!known) {
     known = await fetchSoftware(host);
     await rememberSoftware(db, host, known.software, known.version);
   }
-  return known.software === "pixelfed" || known.software === "palm" || (known.version ?? "").includes("+palm.");
+  return known;
 }
 
 async function fetchSoftware(host: string): Promise<{ software: string | null; version: string | null }> {
@@ -181,7 +187,7 @@ async function fetchSoftware(host: string): Promise<{ software: string | null; v
 // --- sending ------------------------------------------------------------------
 
 /** Signs an activity as a local person and posts it to one inbox. */
-async function deliver(ctx: RequestContext, from: Account, inbox: string, activity: Json): Promise<void> {
+export async function deliver(ctx: RequestContext, from: Account, inbox: string, activity: Json): Promise<void> {
   const { people } = await contextsFor(ctx);
   const key = (await personKeys(people, from))[0];
   if (!key) return;

@@ -14,6 +14,7 @@ import {
   Group,
   Like,
   EmojiReact,
+  Emoji,
   Move,
   QuoteRequest,
   Reject,
@@ -22,6 +23,8 @@ import {
 } from "@fedify/fedify/vocab";
 import { localPostId, urls, type RequestContext } from "@palm/core";
 import {
+  addPostReaction,
+  removePostReaction,
   addRemotePollVote,
   authorizeQuote,
   effectiveQuotePolicy,
@@ -65,6 +68,7 @@ import {
 } from "@palm/db";
 import { htmlToText, sanitizeHtml } from "@palm/core";
 import { announceToCommunity } from "./delivery.ts";
+import { reactionOf } from "./prefilter.ts";
 import { quoteAuthorizationUri } from "./objects.ts";
 import { ensureAccount, ensureActor, ensureCommunity, savePollFrom, storeRemotePost } from "./remote.ts";
 import { rawVideoJson, videoFromJson } from "./videos.ts";
@@ -312,6 +316,11 @@ async function onVote(ctx: Ctx, activity: Like | Dislike | EmojiReact, via: Via)
   if (!post || !activity.actorId) return;
   const db = ctx.data.bindings.DB;
   const score = activity instanceof Dislike ? -1 : 1;
+  // An emoji with it is a reaction too, kept beside the favourite.
+  const reaction = activity instanceof Dislike ? null : await reactionFrom(activity);
+  if (reaction) {
+    await addPostReaction(db, { postId: post.id, actor: activity.actorId.href, accountId: null, emoji: reaction.emoji, url: reaction.url, apId: activity.id?.href ?? null });
+  }
   // A vote on another server's post only moves its score: no account needed.
   if (post.apId) {
     await remoteVote(db, post.id, activity.actorId.href, score);
@@ -325,6 +334,20 @@ async function onVote(ctx: Ctx, activity: Like | Dislike | EmojiReact, via: Via)
   // A favourite on Mastodon, an upvote on Lemmy: only Mastodon apps show these.
   if (author && score === 1 && !post.communityId) await notify(db, { accountId: author, kind: "favourite", fromAccountId: voter.id, postId: post.id });
   if (!via.community) await relayIfLocalCommunity(ctx, post, activity);
+}
+
+/** The emoji of a reaction, from the parsed activity: its content, and a custom emoji's Emoji tag. */
+async function reactionFrom(activity: Like | EmojiReact): Promise<ReturnType<typeof reactionOf>> {
+  const content = activity.content?.toString();
+  if (!content) return null;
+  const tag: Record<string, unknown>[] = [];
+  for await (const t of activity.getTags({ crossOrigin: "ignore" })) {
+    if (!(t instanceof Emoji)) continue;
+    const icon = await t.getIcon({ crossOrigin: "ignore" }).catch(() => null);
+    const url = icon?.url instanceof URL ? icon.url.href : null;
+    if (t.name) tag.push({ type: "Emoji", name: t.name.toString(), icon: { url } });
+  }
+  return reactionOf({ type: activity instanceof EmojiReact ? "EmojiReact" : "Like", content, tag });
 }
 
 async function onAnnounce(ctx: Ctx, announce: Announce): Promise<void> {
@@ -366,6 +389,7 @@ async function onUndo(ctx: Ctx, undo: Undo, via: Via): Promise<void> {
     if (target && "community" in target) await removeCommunityFollower(db, target.community.id, undo.actorId.href);
   } else if (object instanceof Like || object instanceof Dislike || object instanceof EmojiReact) {
     const post = await postFor(ctx, object.objectId);
+    if (post) await removePostReaction(db, { postId: post.id, actor: undo.actorId.href, apId: object.id?.href ?? null });
     if (post?.apId) await remoteVote(db, post.id, undo.actorId.href, 0);
     else if (post) {
       const voter = await ensureAccount(ctx, undo.actorId);

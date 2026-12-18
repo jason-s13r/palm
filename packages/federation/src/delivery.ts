@@ -41,6 +41,7 @@ import {
   type Account,
   type Community,
 } from "@palm/db";
+import { deliver as deliverJson, serverSoftware } from "./stories.ts";
 import { actorUri, communityUri, createFor, followersUri, objectFor, postParts, postUri, quoteRequestId, tombstoneFor, type PostParts } from "./objects.ts";
 import type { QueueBody } from "./queue.ts";
 import { backfillProfile, backfillThread, resolve as resolveRemote, storeRemotePost } from "./remote.ts";
@@ -200,6 +201,29 @@ export async function runTask(ctx: RequestContext, task: FederationTask): Promis
         ]));
         if (to.length) await send(people, keys, to, activity, { preferSharedInbox: true });
       }
+      return;
+    }
+    case "reacted": {
+      const [parts, reactor] = await Promise.all([postParts(db, task.postId), accountById(db, task.accountId)]);
+      if (!parts || !reactor || !isLocal(reactor) || isLocal(parts.author) || !parts.author.inbox) return;
+      const host = new URL(parts.author.apId!).host;
+      const { software } = await serverSoftware(db, host);
+      const name = (software ?? "").toLowerCase();
+      // Mastodon has no reactions, and Lemmy, PeerTube and Pixelfed read any Like as a vote: nothing goes to them.
+      if (NO_REACTIONS.has(name)) return;
+      const actor = actorUri(reactor).href;
+      const object = postUri(parts.post, parts.author).href;
+      const id = `${actor}#reactions/${parts.post.id}/${encodeURIComponent(task.emoji)}`;
+      // Misskey and its forks take a Like with the emoji; everyone else FEP-c0e0's EmojiReact.
+      const misskey = MISSKEY_FAMILY.has(name);
+      const react = misskey
+        ? { id, type: "Like", actor, object, content: task.emoji, _misskey_reaction: task.emoji, to: [parts.author.apId] }
+        : { id, type: "EmojiReact", actor, object, content: task.emoji, to: [parts.author.apId] };
+      const context = ["https://www.w3.org/ns/activitystreams", { litepub: "http://litepub.social/ns#", EmojiReact: "litepub:EmojiReact", _misskey_reaction: "https://misskey-hub.net/ns#_misskey_reaction" }];
+      const activity = task.undo ? { "@context": context, id: `${id}/undo`, type: "Undo", actor, object: react, to: react.to } : { "@context": context, ...react };
+      const recipient = recipientOf(parts.author);
+      if (!recipient || !(await allowed(db, [recipient])).length) return;
+      await deliverJson(ctx, reactor, parts.author.sharedInbox ?? parts.author.inbox, activity);
       return;
     }
     case "boosted": {
@@ -544,3 +568,8 @@ async function outboxPostIds(people: Context<RequestContext>, url: string, limit
   }
   return ids;
 }
+
+/** Software with no emoji reactions, which would read a reaction's Like as a favourite or vote. */
+const NO_REACTIONS = new Set(["mastodon", "glitch-soc", "hometown", "gotosocial", "lemmy", "mbin", "kbin", "piefed", "peertube", "pixelfed", "friendica", "writefreely"]);
+/** One reaction per note, as a Like carrying the emoji. */
+const MISSKEY_FAMILY = new Set(["misskey", "sharkey", "firefish", "calckey", "foundkey", "iceshrimp", "cherrypick", "catodon", "meisskey", "magnetar"]);

@@ -26,7 +26,23 @@ export interface ChatMessage {
   account: ChatAccount | null;
   content: string;
   text: string;
-  attachments: { url: string; type: string; description: string | null; width: number | null; height: number | null }[];
+  attachments: {
+    url: string;
+    type: string;
+    description: string | null;
+    width: number | null;
+    height: number | null;
+    sticker?: { name: string; description: string } | null;
+  }[];
+  /** A notice with no author: someone joined, left, was removed, started a thread. */
+  system?: {
+    type: string;
+    subject: ChatAccount | null;
+    actor: ChatAccount | null;
+    actor_name: string | null;
+    reason: string | null;
+    thread_name: string | null;
+  } | null;
   reply_to: { id: string; account: { acct: string; display_name: string } | null; text: string; deleted: boolean } | null;
   reactions: { emoji: string; count: number; me: boolean }[];
   mentions_me: boolean;
@@ -244,6 +260,9 @@ export const chatApi = {
     call<{ session: string; wrapped: string; from_device: ChatDevice | null }[]>("GET", `${BASE}/channels/${channel}/keys`, undefined, { device, sessions: sessions.join(",") }),
   requestKeys: (channel: string, device: string, sessions: string[]) => call<null>("POST", `${BASE}/channels/${channel}/keys/requests`, { device, sessions }),
   keyRequests: (device: string) => call<{ session: string; channel_id: string; device: ChatDevice }[]>("GET", `${BASE}/keys/requests`, undefined, { device }),
+  stickers: (id: string) => call<ChatSticker[]>("GET", `${BASE}/servers/${id}/stickers`),
+  addSticker: (id: string, s: { name: string; description: string; media_id: string }) => call<ChatSticker>("POST", `${BASE}/servers/${id}/stickers`, s),
+  removeSticker: (id: string, sticker: string) => call<null>("DELETE", `${BASE}/servers/${id}/stickers/${sticker}`),
   channelMembers: (channel: string) => call<ChatAccount[]>("GET", `${BASE}/channels/${channel}/members`),
   channelMember: (channel: string, accountId: string, on: boolean) => call<null>(on ? "POST" : "DELETE", `${BASE}/channels/${channel}/members/${accountId}`),
   read: (channel: string, lastId: string) => call<null>("POST", `${BASE}/channels/${channel}/read`, { last_id: lastId }),
@@ -271,6 +290,47 @@ export interface NewMessage {
   reply_to?: string;
   media_ids?: string[];
   poll?: { options: string[]; multiple?: boolean; expires_in?: number | null };
+  sticker_id?: string;
+}
+
+export interface ChatSticker {
+  id: string;
+  name: string;
+  description: string;
+  url: string;
+  width: number | null;
+  height: number | null;
+}
+
+/** A notice's words, in palm's: "group" where Harmony says "server". */
+export function noticeText(m: Pick<ChatMessage, "system" | "text">): string {
+  const sys = m.system;
+  if (!sys) return m.text;
+  const subject = sys.subject?.display_name ?? "Someone";
+  const actor = sys.actor?.display_name ?? sys.actor_name ?? "Someone";
+  const reason = sys.reason ? `: ${sys.reason}` : "";
+  switch (sys.type) {
+    case "member_join":
+      return `${subject} joined the group`;
+    case "member_leave":
+      return `${subject} left the group`;
+    case "member_kick":
+      return sys.actor || sys.actor_name ? `${subject} was removed by ${actor}${reason}` : `${subject} was removed${reason}`;
+    case "member_ban":
+      return sys.actor || sys.actor_name ? `${subject} was banned by ${actor}${reason}` : `${subject} was banned${reason}`;
+    case "thread_created":
+      return `${actor} started a thread: ${sys.thread_name ?? "a thread"}`;
+    case "channel_encryption_enabled":
+      return `${actor} turned on end-to-end encryption`;
+    case "channel_encryption_disabled":
+      return `${actor} turned off end-to-end encryption`;
+    case "channel_voice_encryption_enabled":
+      return `${actor} turned on end-to-end encryption for calls`;
+    case "channel_voice_encryption_disabled":
+      return `${actor} turned off end-to-end encryption for calls`;
+    default:
+      return m.text;
+  }
 }
 
 /** Puts a group's custom emoji (`:shortcode:`) into a message's HTML, outside code. */

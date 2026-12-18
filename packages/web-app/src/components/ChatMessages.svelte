@@ -3,6 +3,7 @@
   import { mastodon } from "../lib/api.ts";
   import { decryptAll, encrypt, type Opened } from "../lib/e2ee.ts";
   import { markdown } from "../lib/sanitize.ts";
+  import { noticeText, type ChatSticker } from "../lib/chat.svelte.ts";
   import { chat, chatApi, withEmoji, type ChatAccount, type ChatChannel, type ChatEmoji, type ChatMessage, type ChatServer, type ChatThread, type NewMessage } from "../lib/chat.svelte.ts";
   import { auth } from "../lib/auth.svelte.ts";
   import { sanitize } from "../lib/sanitize.ts";
@@ -108,6 +109,20 @@
   // People in the group, for @-autocomplete and naming who's typing.
   let members = $state<ChatAccount[]>([]);
   let nameColors = $state<Record<string, string>>({});
+  // The group's stickers, for its members on its own instance (Harmony doesn't federate the sets).
+  let stickers = $state<ChatSticker[]>([]);
+  let stickering = $state(false);
+  async function sendSticker(st: ChatSticker) {
+    stickering = false;
+    try {
+      const sent = await post({ content: "", sticker_id: st.id, ...(replyTo ? { reply_to: replyTo.id } : {}) });
+      if (!messages.some((m) => m.id === sent.id)) messages = [...messages, sent];
+      replyTo = null;
+      await toBottom();
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
   let pins = $state<ChatMessage[]>([]);
   let showPins = $state(false);
   /** Who's typing, by account ID, until when. */
@@ -248,6 +263,7 @@
   onMount(() => {
     void load();
     void loadPins();
+    if (server.local) chatApi.stickers(server.id).then((s) => (stickers = s)).catch(() => undefined);
     chatApi
       .server(server.id)
       .then((s) => {
@@ -621,6 +637,9 @@
         <div class="day"><span>{dayLabel(m.created_at)}</span></div>
       {/if}
       {#if m.id === firstUnread}<div class="new-line"><span>New</span></div>{/if}
+      {#if m.system}
+        <div id="m-{m.id}" class="notice" role="note"><span>{noticeText(m)}</span><time datetime={m.created_at}>{new Date(m.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time></div>
+      {:else}
       <div id="m-{m.id}" class="row" class:mine={m.mine} class:run-start={startsRun(i)} class:run-end={endsRun(i)}>
         {#if !m.mine}
           <div class="gutter">
@@ -643,7 +662,9 @@
               <em class="gone">Message deleted</em>
             {:else}
               {#each m.attachments as a (a.url)}
-                {#if a.type.startsWith("image/")}
+                {#if a.sticker}
+                  <img class="sticker" src={a.url} alt={a.sticker.description} title={a.sticker.name} loading="lazy" />
+                {:else if a.type.startsWith("image/")}
                   <a class="pic" href={a.url} target="_blank" rel="noopener" onclick={(e) => e.stopPropagation()}><img src={a.url} alt={a.description ?? ""} onload={() => atBottom && scroller && (scroller.scrollTop = scroller.scrollHeight)} style:aspect-ratio={a.width && a.height ? `${a.width} / ${a.height}` : undefined} /></a>
                 {:else if a.type.startsWith("audio/")}
                   <!-- svelte-ignore a11y_media_has_caption -->
@@ -721,6 +742,7 @@
           {/if}
         </div>
       </div>
+      {/if}
     {/each}
   {/if}
 </div>
@@ -747,6 +769,13 @@
           <span>{(editing ?? replyTo) ? textOf((editing ?? replyTo)!) || "Picture" : ""}</span>
         </div>
         <button type="button" aria-label="Cancel" onclick={() => { if (editing) text = ""; replyTo = null; editing = null; }}><Icon name="close" size={16} /></button>
+      </div>
+    {/if}
+    {#if stickering}
+      <div class="sticker-grid" role="menu">
+        {#each stickers as st (st.id)}
+          <button type="button" role="menuitem" title={st.name} onclick={() => sendSticker(st)}><img src={st.url} alt={st.description} /></button>
+        {/each}
       </div>
     {/if}
     {#if polling}
@@ -783,6 +812,7 @@
         <button type="button" class="tool" aria-label="Attach a picture" disabled={uploading || files.length >= 4} onclick={() => fileInput?.click()}><Icon name="clip" size={20} /></button>
         <input bind:this={fileInput} type="file" accept="image/*,video/*" multiple hidden onchange={attach} />
         {#if !polling && !files.length}<button type="button" class="tool" aria-label="Make a poll" title="Poll" onclick={() => (polling = true)}><Icon name="poll" size={20} /></button>{/if}
+        {#if stickers.length && !polling && !files.length}<button type="button" class="tool" aria-label="Stickers" aria-expanded={stickering} title="Stickers" onclick={() => (stickering = !stickering)}><Icon name="smile" size={20} /></button>{/if}
       {/if}
       {#if recording}
         <div class="recording" role="status"><span class="dot-rec"></span>Recording {Math.floor(recordedFor / 60)}:{String(recordedFor % 60).padStart(2, "0")}<button type="button" class="cancel" onclick={() => stopRecording(false)}>Cancel</button></div>
@@ -924,6 +954,13 @@
   .poll-row label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
   .link { color: var(--accent); font-size: 13px; white-space: nowrap; }
   .sealed { color: var(--muted); font-size: 13px; }
+  .notice { display: flex; justify-content: center; align-items: baseline; gap: 6px; margin: 6px 0; font-size: 13px; color: var(--muted); text-align: center; }
+  .notice span { background: var(--sunk); padding: 3px 10px; border-radius: 999px; }
+  .notice time { font-size: 11px; }
+  .sticker { display: block; max-width: 160px; max-height: 160px; object-fit: contain; margin: 2px 0; }
+  .sticker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; max-height: 220px; overflow-y: auto; padding: 4px 2px 8px; }
+  .sticker-grid button { padding: 4px; border-radius: 8px; background: var(--sunk); aspect-ratio: 1; }
+  .sticker-grid img { width: 100%; height: 100%; object-fit: contain; }
   .e2ee-note { display: flex; align-items: center; gap: 4px; margin: 0 0 4px; font-size: 11px; color: var(--muted); }
   .readonly { border-top: 1px solid var(--line); padding: 14px; text-align: center; color: var(--muted); background: var(--surface); }
 </style>

@@ -81,6 +81,8 @@ export interface MCard {
 
 export interface MStatus {
   id: string;
+  /** Emoji reactions, as Pleroma's API gives them (palm answers it too). */
+  pleroma?: { emoji_reactions?: { name: string; count: number; me: boolean; url?: string }[] };
   created_at: string;
   in_reply_to_id: string | null;
   sensitive: boolean;
@@ -173,6 +175,7 @@ export const mastodon = {
   search: (q: string) =>
     get<{ accounts: MAccount[]; statuses: MStatus[]; hashtags: { name: string }[] }>("/api/v2/search", { q, resolve: true, limit: 20 }),
   favourite: (id: string, on: boolean) => post<MStatus>(`/api/v1/statuses/${id}/${on ? "favourite" : "unfavourite"}`),
+  react: (id: string, emoji: string, on: boolean) => call<MStatus>(on ? "PUT" : "DELETE", `/api/v1/pleroma/statuses/${id}/reactions/${encodeURIComponent(emoji)}`),
   reblog: (id: string, on: boolean) => post<MStatus>(`/api/v1/statuses/${id}/${on ? "reblog" : "unreblog"}`),
   bookmark: (id: string, on: boolean) => post<MStatus>(`/api/v1/statuses/${id}/${on ? "bookmark" : "unbookmark"}`),
   publish: (s: { status: string; visibility: string; spoiler_text?: string; media_ids?: string[]; in_reply_to_id?: string; sensitive?: boolean }) =>

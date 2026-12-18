@@ -89,9 +89,20 @@ the actor behind every signing key to check it owns the key.
   web app's `lib/e2ee.ts` encrypts with per-device keys palm never sees
   (devices, wrapped session keys and key requests under `/api/palm/v1/chat`),
   and other instances get `harmony:encrypted` Notes they can't read or answer.
-  Group DMs aren't chat: they're direct posts that mention everyone, read
-  through Mastodon's conversations. Voice and video aren't carried. Copies of
+  Notices (someone joined, left, was removed) are rows with `system` set and
+  no author, posted in the group's first open text channel and sent as the
+  Group's own Note with `harmony:system`. A sticker is an attachment with
+  `sticker` set, sent as Harmony's two message parts. Group DMs aren't chat:
+  they're direct posts that mention everyone, read through Mastodon's
+  conversations. Voice and video aren't carried. Copies of
   groups elsewhere keep 90 days of messages (the 03:00 UTC cron prunes).
+- Emoji reactions on posts (`post_reactions`): an `EmojiReact` (FEP-c0e0) or a
+  `Like` carrying an emoji (Misskey) is kept beside the favourite it also
+  counts as, and shown as Pleroma's `pleroma.emoji_reactions` on statuses,
+  with Pleroma's reaction endpoints. Sent per receiving software (nodeinfo,
+  kept a week): `EmojiReact` to Pleroma, Akkoma, Harmony and the unknown,
+  Misskey's `Like` to its family, nothing to Mastodon, Lemmy and others that
+  would read a `Like` as a favourite or vote.
 - `packages/web`: plain HTML pages for share links (profiles at `/@name`,
   posts at `/@name/id`, `/post/id` and `/comment/id`, communities at `/c/name`),
   with Open Graph tags, a few lines of CSS and no JavaScript. Browsers on an

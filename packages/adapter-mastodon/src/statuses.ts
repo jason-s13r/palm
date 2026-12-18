@@ -66,6 +66,9 @@ import {
   postById,
   postsByAccount,
   postsByIds,
+  postReactions,
+  addPostReaction,
+  removePostReaction,
   postsMarkedBy,
   publicTimeline,
   repliesTo,
@@ -353,7 +356,7 @@ async function renderStatuses(ctx: RequestContext, posts: Post[], viewer: Accoun
   const links = new Map(posts.map((p) => [p.id, previewLink(p)]));
   const authorIds = [...new Set(posts.map((p) => p.accountId))];
   // Everything that depends only on the posts, in one round.
-  const [media, mentioned, counts, parents, tags, pins, polls, choices, cards, followed, quotedPosts, videos] = await Promise.all([
+  const [media, mentioned, counts, parents, tags, pins, polls, choices, cards, followed, quotedPosts, videos, reactions] = await Promise.all([
     mediaForPosts(db, ids),
     mentionedIds(db, ids),
     interactions(db, ids, viewer?.id ?? null),
@@ -366,6 +369,7 @@ async function renderStatuses(ctx: RequestContext, posts: Post[], viewer: Accoun
     followedAmong(db, viewer, authorIds),
     nested ? Promise.resolve(new Map<string, Post>()) : quotedPostsFor(ctx, posts),
     videosByPostIds(db, ids),
+    postReactions(db, ids, viewer ? urls.user(viewer.domain, viewer.username) : null),
   ]);
   const people = await accountsByIds(db, [
     ...authorIds,
@@ -426,6 +430,10 @@ async function renderStatuses(ctx: RequestContext, posts: Post[], viewer: Accoun
         muted: false,
         bookmarked: n?.bookmarked ?? false,
         pinned: pins.has(post.id),
+        // Emoji reactions, as Pleroma and Akkoma give them; Mastodon apps ignore the field.
+        pleroma: {
+          emoji_reactions: (reactions.get(post.id) ?? []).map((e) => ({ name: e.emoji.replace(/^:|:$/g, ""), count: e.count, me: e.me, ...(e.url ? { url: e.url } : {}) })),
+        },
         content: statusHtml(
           post,
           !!post.linkUrl &&
@@ -1025,6 +1033,39 @@ async function setVote(c: C, me: Account, post: Post, score: number) {
   await vote(db, post.id, me.id, score);
   c.env.activities.enqueue({ kind: "voted", postId: post.id, accountId: me.id, score, previous });
 }
+
+// Emoji reactions, as Pleroma and Akkoma's API has them (Fedilab and other apps use it; so does palm's web app).
+const reactionEmoji = (c: C) => {
+  const raw = decodeURIComponent(c.req.param("emoji") ?? "").trim();
+  // An emoji, a few characters; custom emoji (:name:) aren't offered yet.
+  return raw && [...raw].length <= 8 && !/[\s<>:]/.test(raw) ? raw : null;
+};
+
+for (const [method, on] of [["put", true], ["delete", false]] as const) {
+  statusRoutes[method]("/api/v1/pleroma/statuses/:id/reactions/:emoji", async (c) => {
+    const me = c.get("account");
+    if (!me) return fail(c, "The access token is invalid", 401);
+    const post = await visiblePost(c);
+    if (!post) return fail(c, "Record not found", 404);
+    const emoji = reactionEmoji(c);
+    if (!emoji) return fail(c, "That isn't an emoji palm can react with", 422);
+    const db = c.env.bindings.DB;
+    const actor = urls.user(me.domain, me.username);
+    const changed = on
+      ? await addPostReaction(db, { postId: post.id, actor, accountId: me.id, emoji, apId: `${actor}#reactions/${post.id}/${encodeURIComponent(emoji)}` })
+      : (await removePostReaction(db, { postId: post.id, actor, emoji })) > 0;
+    if (changed) c.env.activities.enqueue({ kind: "reacted", postId: post.id, accountId: me.id, emoji, undo: !on });
+    return statusResponse(c, post.id);
+  });
+}
+
+statusRoutes.get("/api/v1/pleroma/statuses/:id/reactions", async (c) => {
+  const post = await visiblePost(c);
+  if (!post) return fail(c, "Record not found", 404);
+  const me = c.get("account");
+  const list = (await postReactions(c.env.bindings.DB, [post.id], me ? urls.user(me.domain, me.username) : null)).get(post.id) ?? [];
+  return c.json(list.map((e) => ({ name: e.emoji.replace(/^:|:$/g, ""), count: e.count, me: e.me, accounts: [], ...(e.url ? { url: e.url } : {}) })));
+});
 
 statusRoutes.post("/api/v1/statuses/:id/favourite", onStatus((c, me, post) => setVote(c, me, post, 1)));
 statusRoutes.post("/api/v1/statuses/:id/unfavourite", onStatus((c, me, post) => setVote(c, me, post, 0)));

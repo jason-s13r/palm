@@ -1402,6 +1402,46 @@ CREATE TABLE IF NOT EXISTS chat_key_requests (
 CREATE INDEX IF NOT EXISTS chat_key_requests_channel ON chat_key_requests (channel_id)
 `,
   },
+  {
+    version: 47,
+    name: "chat notices, stickers and emoji reactions on posts",
+    // Notices in a channel with no author (someone joined, left, was removed,
+    // started a thread), as Harmony's harmony:system. Stickers per group. Emoji
+    // reactions on posts (FEP-c0e0 EmojiReact, Misskey's Like with content), by
+    // whoever's actor ID; a reaction here also counts as a favourite, as Harmony
+    // and Pleroma count it.
+    sql: `
+ALTER TABLE chat_messages ADD COLUMN system TEXT
+;
+CREATE TABLE IF NOT EXISTS chat_stickers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  server_id INTEGER NOT NULL,
+  uuid TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL,
+  url TEXT NOT NULL,
+  media_type TEXT NOT NULL,
+  width INTEGER,
+  height INTEGER,
+  created_at INTEGER NOT NULL
+)
+;
+CREATE INDEX IF NOT EXISTS chat_stickers_server ON chat_stickers (server_id)
+;
+CREATE TABLE IF NOT EXISTS post_reactions (
+  post_id INTEGER NOT NULL,
+  actor TEXT NOT NULL,
+  account_id INTEGER,
+  emoji TEXT NOT NULL,
+  emoji_url TEXT,
+  ap_id TEXT,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (post_id, actor, emoji)
+) WITHOUT ROWID
+;
+CREATE INDEX IF NOT EXISTS post_reactions_ap_id ON post_reactions (ap_id) WHERE ap_id IS NOT NULL
+`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

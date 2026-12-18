@@ -9,7 +9,7 @@
   import { ago, type MAccount } from "../lib/api.ts";
   import { auth } from "../lib/auth.svelte.ts";
   import { answerKeyRequests } from "../lib/e2ee.ts";
-  import { chat, chatApi, chatHref, type ChatChannel, type ChatEmoji, type ChatServer, type ChatServerFull, type ChatThread } from "../lib/chat.svelte.ts";
+  import { chat, chatApi, chatHref, noticeText, type ChatChannel, type ChatEmoji, type ChatServer, type ChatServerFull, type ChatThread } from "../lib/chat.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
 
   /**
@@ -180,7 +180,13 @@
   const preview = (c: ChatChannel) => {
     const m = c.last_message;
     if (!m) return c.topic ?? "";
-    return `${m.mine ? "You" : (m.account?.display_name ?? "")}: ${m.deleted ? "deleted a message" : m.text || "📎 Attachment"}`;
+    if (m.system) return noticeText(m);
+    const body = m.deleted
+      ? "deleted a message"
+      : m.encrypted
+        ? "🔒 Encrypted message"
+        : m.text || (m.attachments[0]?.sticker ? `Sticker: ${m.attachments[0].sticker.name}` : "📎 Attachment");
+    return `${m.mine ? "You" : (m.account?.display_name ?? "")}: ${body}`;
   };
 
   const conversationId = $derived(new URLSearchParams(router.search).get("c"));

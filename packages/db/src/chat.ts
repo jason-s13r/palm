@@ -69,6 +69,19 @@ export interface ChatAttachment {
   name: string | null;
   width?: number | null;
   height?: number | null;
+  /** A sticker, as Harmony carries one: the image, with its name and description. */
+  sticker?: { id: string; name: string; description: string } | null;
+}
+
+/** A notice with no author, as Harmony's harmony:system: actor IDs for the people it names. */
+export interface ChatSystem {
+  type: string;
+  subject?: string | null;
+  actor?: string | null;
+  actorName?: string | null;
+  reason?: string | null;
+  thread?: string | null;
+  threadName?: string | null;
 }
 
 export interface ChatMessage {
@@ -94,6 +107,7 @@ export interface ChatMessage {
   poll: ChatPoll | null;
   /** Its source is an encrypted envelope (or, from another instance, unreadable). */
   encrypted: boolean;
+  system: ChatSystem | null;
 }
 
 export interface ChatPoll {
@@ -272,6 +286,7 @@ interface MessageRow {
   thread_id: number | null;
   poll: string | null;
   encrypted: number;
+  system: string | null;
 }
 
 const toMessage = (r: MessageRow): ChatMessage => ({
@@ -294,6 +309,7 @@ const toMessage = (r: MessageRow): ChatMessage => ({
   threadId: r.thread_id ?? null,
   poll: r.poll ? (JSON.parse(r.poll) as ChatPoll) : null,
   encrypted: r.encrypted === 1,
+  system: r.system ? (JSON.parse(r.system) as ChatSystem) : null,
 });
 
 interface InviteRow {
@@ -781,14 +797,15 @@ export interface NewChatMessage {
   threadId?: number | null;
   poll?: ChatPoll | null;
   encrypted?: boolean;
+  system?: ChatSystem | null;
 }
 
 /** Stores a message; a second delivery of the same one returns null. */
 export async function createChatMessage(db: D1Database, m: NewChatMessage): Promise<ChatMessage | null> {
   const row = await db
     .prepare(
-      `INSERT INTO chat_messages (ap_id, server_id, channel_id, account_id, source, content_html, reply_to, attachments, created_at, author_name, author_avatar, webhook_id, thread_id, poll, encrypted)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (ap_id) DO NOTHING RETURNING *`,
+      `INSERT INTO chat_messages (ap_id, server_id, channel_id, account_id, source, content_html, reply_to, attachments, created_at, author_name, author_avatar, webhook_id, thread_id, poll, encrypted, system)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (ap_id) DO NOTHING RETURNING *`,
     )
     .bind(
       m.apId,
@@ -806,6 +823,7 @@ export async function createChatMessage(db: D1Database, m: NewChatMessage): Prom
       m.threadId ?? null,
       m.poll ? JSON.stringify(m.poll) : null,
       m.encrypted ? 1 : 0,
+      m.system ? JSON.stringify(m.system) : null,
     )
     .first<MessageRow>();
   return row ? toMessage(row) : null;
@@ -1642,4 +1660,124 @@ export async function pruneRemoteChat(db: D1Database, days: number, limit = 2000
     ]);
   }
   return ids.length;
+}
+
+// --- stickers ---------------------------------------------------------------------
+
+export interface ChatSticker {
+  id: number;
+  serverId: number;
+  uuid: string;
+  name: string;
+  description: string;
+  url: string;
+  mediaType: string;
+  width: number | null;
+  height: number | null;
+}
+
+interface StickerRow {
+  id: number;
+  server_id: number;
+  uuid: string;
+  name: string;
+  description: string;
+  url: string;
+  media_type: string;
+  width: number | null;
+  height: number | null;
+}
+
+const toSticker = (r: StickerRow): ChatSticker => ({
+  id: r.id,
+  serverId: r.server_id,
+  uuid: r.uuid,
+  name: r.name,
+  description: r.description,
+  url: r.url,
+  mediaType: r.media_type,
+  width: r.width,
+  height: r.height,
+});
+
+export async function chatStickers(db: D1Database, serverId: number): Promise<ChatSticker[]> {
+  const { results } = await db.prepare("SELECT * FROM chat_stickers WHERE server_id = ? ORDER BY id").bind(serverId).all<StickerRow>();
+  return results.map(toSticker);
+}
+
+export async function chatStickerById(db: D1Database, id: number): Promise<ChatSticker | null> {
+  const row = await db.prepare("SELECT * FROM chat_stickers WHERE id = ?").bind(id).first<StickerRow>();
+  return row ? toSticker(row) : null;
+}
+
+export async function addChatSticker(
+  db: D1Database,
+  s: { serverId: number; name: string; description: string; url: string; mediaType: string; width: number | null; height: number | null },
+): Promise<ChatSticker> {
+  const row = await db
+    .prepare("INSERT INTO chat_stickers (server_id, uuid, name, description, url, media_type, width, height, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *")
+    .bind(s.serverId, crypto.randomUUID(), s.name, s.description, s.url, s.mediaType, s.width, s.height, now())
+    .first<StickerRow>();
+  return toSticker(row!);
+}
+
+export async function removeChatSticker(db: D1Database, serverId: number, id: number): Promise<boolean> {
+  const done = await db.prepare("DELETE FROM chat_stickers WHERE id = ? AND server_id = ?").bind(id, serverId).run();
+  return done.meta.changes > 0;
+}
+
+/** The text channel a group's notices go to: its first, as Harmony's default system channel. */
+export async function chatSystemChannel(db: D1Database, serverId: number): Promise<ChatChannel | null> {
+  return (await chatChannelsOf(db, serverId)).find((c) => c.kind === "text" && !c.private && !c.encrypted) ?? null;
+}
+
+/** A notice's text, as Harmony writes it for readers without the extension. */
+export function chatNoticeText(system: ChatSystem, names: { subject?: string | null; actor?: string | null }): string {
+  const subject = names.subject || "Someone";
+  const actor = names.actor || system.actorName || "Someone";
+  const reason = system.reason ? `: ${system.reason}` : "";
+  switch (system.type) {
+    case "member_join":
+      return `${subject} joined the server`;
+    case "member_leave":
+      return `${subject} left the server`;
+    case "member_kick":
+      return names.actor ? `${subject} was kicked by ${actor}${reason}` : `${subject} was kicked${reason}`;
+    case "member_ban":
+      return names.actor ? `${subject} was banned by ${actor}${reason}` : `${subject} was banned${reason}`;
+    case "thread_created":
+      return `${actor} started a thread: ${system.threadName || "a thread"}`;
+    case "channel_encryption_enabled":
+      return `${actor} turned on end-to-end encryption`;
+    case "channel_encryption_disabled":
+      return `${actor} turned off end-to-end encryption`;
+    default:
+      return "System notice";
+  }
+}
+
+/**
+ * Posts a notice in a group hosted here: in `channelId`, or its system channel.
+ * The caller sends it on (a chat_message task) when it's one Harmony delivers live.
+ */
+export async function postChatNotice(
+  db: D1Database,
+  server: ChatServer,
+  system: ChatSystem,
+  names: { subject?: string | null; actor?: string | null },
+  channelId?: number,
+): Promise<ChatMessage | null> {
+  const channel = channelId !== undefined ? await chatChannelById(db, channelId) : await chatSystemChannel(db, server.id);
+  if (!channel) return null;
+  const text = chatNoticeText(system, names);
+  const html = `<p>${text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>`;
+  return createChatMessage(db, {
+    apId: `https://${server.domain}/messages/${crypto.randomUUID()}`,
+    serverId: server.id,
+    channelId: channel.id,
+    accountId: 0,
+    source: text,
+    contentHtml: html,
+    system,
+  });
 }

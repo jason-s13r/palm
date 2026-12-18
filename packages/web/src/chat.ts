@@ -1,6 +1,7 @@
 import { escapeHtml, markdownToHtml, mentionsIn, urls, type RequestContext } from "@palm/core";
 import {
   accountById,
+  accountByApId,
   accountsByIds,
   addChatMember,
   addChatReaction,
@@ -38,6 +39,12 @@ import {
   chatChannelRoleIds,
   setChatChannelRole,
   setChatChannelEncrypted,
+  postChatNotice,
+  chatStickers,
+  chatStickerById,
+  addChatSticker,
+  removeChatSticker,
+  type ChatSystem,
   registerChatDevice,
   chatDevicesOf,
   chatDevicesByIds,
@@ -204,6 +211,12 @@ async function messageViews(c: C, messages: ChatMessage[]) {
   const mentioned = await chatMentionedIds(db, messages.map((m) => m.id));
   const threads = await chatThreadsFor(db, messages.filter((m) => m.threadId === null).map((m) => m.id));
   const choices = await chatPollChoices(db, messages.filter((m) => m.poll).map((m) => m.id), me.id);
+  // The people notices name, by actor ID (palm's own people by their handle).
+  const named = new Map<string, Account>();
+  for (const id of new Set(messages.flatMap((m) => (m.system ? [m.system.subject, m.system.actor] : [])).filter((v): v is string => !!v))) {
+    const account = await accountForActorId(c, id);
+    if (account) named.set(id, account);
+  }
   return messages.map((m) => {
     const author = authors.get(m.accountId);
     const reply = m.replyTo ? replies.get(m.replyTo) : undefined;
@@ -227,7 +240,16 @@ async function messageViews(c: C, messages: ChatMessage[]) {
       // End-to-end encrypted: the envelope browsers here decrypt; null when it came from another instance (unreadable).
       encrypted: m.encrypted,
       envelope: m.encrypted && !m.deleted ? envelopeOf(m.source) : null,
-      attachments: m.deleted ? [] : m.attachments.map((a) => ({ url: a.url, type: a.mediaType, description: a.name, width: a.width ?? null, height: a.height ?? null })),
+      attachments: m.deleted
+        ? []
+        : m.attachments.map((a) => ({
+            url: a.url,
+            type: a.mediaType,
+            description: a.name,
+            width: a.width ?? null,
+            height: a.height ?? null,
+            sticker: a.sticker ? { name: a.sticker.name, description: a.sticker.description } : null,
+          })),
       reply_to: reply
         ? {
             id: String(reply.id),
@@ -239,6 +261,16 @@ async function messageViews(c: C, messages: ChatMessage[]) {
         : null,
       reactions: reactions.get(m.id) ?? [],
       mentions_me: mentioned.get(m.id)?.includes(me.id) ?? false,
+      system: m.system
+        ? {
+            type: m.system.type,
+            subject: m.system.subject && named.get(m.system.subject) ? accountView(ctx, named.get(m.system.subject)!) : null,
+            actor: m.system.actor && named.get(m.system.actor) ? accountView(ctx, named.get(m.system.actor)!) : null,
+            actor_name: m.system.actorName ?? null,
+            reason: m.system.reason ?? null,
+            thread_name: m.system.threadName ?? null,
+          }
+        : null,
       thread_id: m.threadId ? String(m.threadId) : null,
       thread: threads.get(m.id) ? threadView(threads.get(m.id)!.thread, threads.get(m.id)!.count, threads.get(m.id)!.lastAt) : null,
       poll: m.poll && !m.deleted ? pollView(m.poll, choices.get(m.id) ?? []) : null,
@@ -356,6 +388,43 @@ async function readable(c: C, channelId: number | null) {
 
 const changed = (c: C, serverId: number, type: string, extra: { channelId?: number; messageId?: number } = {}) =>
   emitChatEvent(c.env.bindings.DB, { serverId, type, ...extra });
+
+/** An account by its actor ID: palm's own people by the handle in it. */
+async function accountForActorId(c: C, id: string): Promise<Account | null> {
+  const db = c.env.bindings.DB;
+  const remote = await accountByApId(db, id);
+  if (remote) return remote;
+  try {
+    const url = new URL(id);
+    const name = /^\/users\/([^/]+)$/.exec(url.pathname)?.[1];
+    const local = name ? await accountByHandle(db, decodeURIComponent(name), url.host) : null;
+    return local && !local.apId ? local : null;
+  } catch {
+    return null;
+  }
+}
+
+const actorId = (a: Account) => a.apId ?? urls.user(a.domain, a.username);
+const nameOf = (a: Account | null | undefined) => (a ? a.displayName || a.username : null);
+
+/**
+ * A notice in a group hosted here (someone joined, left, was removed, started a
+ * thread, changed encryption), as Harmony posts them. Membership notices go to
+ * the other instances too.
+ */
+async function notice(c: C, server: ChatServer, system: ChatSystem, people: { subject?: Account | null; actor?: Account | null }, channelId?: number) {
+  if (!server.local) return;
+  const message = await postChatNotice(
+    c.env.bindings.DB,
+    server,
+    { ...system, subject: people.subject ? actorId(people.subject) : null, actor: people.actor ? actorId(people.actor) : null },
+    { subject: nameOf(people.subject), actor: nameOf(people.actor) },
+    channelId,
+  );
+  if (!message) return;
+  if (system.type.startsWith("member_")) c.env.activities.sendNow({ kind: "chat_message", messageId: message.id, action: "create" });
+  await changed(c, server.id, "message", { channelId: message.channelId, messageId: message.id });
+}
 
 /**
  * A message's text as HTML: Markdown, as Harmony writes it, with @mentions of
@@ -548,6 +617,7 @@ chatApi.post("/servers/:id/leave", async (c) => {
   if (found.member.role === "owner" && found.server.local) return error(c, 422, "The owner can't leave; delete the group or make someone else owner first");
   await removeChatMember(db, found.server.id, me.id);
   if (!found.server.local) c.env.activities.sendNow({ kind: "chat_leave", serverId: found.server.id, accountId: me.id });
+  await notice(c, found.server, { type: "member_leave" }, { subject: me });
   await changed(c, found.server.id, "membership");
   return c.body(null, 204);
 });
@@ -572,6 +642,7 @@ chatApi.post("/join", async (c) => {
     if (!allowed) return error(c, 403, "That group needs an invite");
     await addChatMember(db, server.id, me.id, "member", "active", null);
     await changed(c, server.id, "membership");
+    await notice(c, server, { type: "member_join" }, { subject: me });
   } else {
     // Joined once the Group accepts; until then the server shows as waiting.
     const joinApId = `${urls.user(me.domain, me.username)}#chat-join/${crypto.randomUUID()}`;
@@ -626,6 +697,7 @@ chatApi.post("/servers/:id/members/:account", async (c) => {
     case "ban":
       if (input.action === "ban") await banFromChat(db, found.server.id, target.id);
       else await removeChatMember(db, found.server.id, target.id);
+      await notice(c, found.server, { type: input.action === "ban" ? "member_ban" : "member_kick" }, { subject: target, actor: c.get("account") });
       if (target.apId) c.env.activities.enqueue({ kind: "chat_member_removed", serverId: found.server.id, accountId: target.id, reason: input.action });
       break;
     case "unban":
@@ -693,7 +765,10 @@ chatApi.patch("/channels/:id", async (c) => {
   const input = await body<{ name: string; topic: string | null; position: number; private: boolean; encrypted: boolean }>(c);
   if (typeof input.private === "boolean" && found.channel.kind === "text") await setChatChannelPrivate(c.env.bindings.DB, found.channel.id, input.private);
   // End-to-end encryption, from now on: messages already sent stay as they are.
-  if (typeof input.encrypted === "boolean" && found.channel.kind === "text") await setChatChannelEncrypted(c.env.bindings.DB, found.channel.id, input.encrypted);
+  if (typeof input.encrypted === "boolean" && found.channel.kind === "text" && input.encrypted !== found.channel.encrypted) {
+    await setChatChannelEncrypted(c.env.bindings.DB, found.channel.id, input.encrypted);
+    await notice(c, found.server, { type: input.encrypted ? "channel_encryption_enabled" : "channel_encryption_disabled" }, { actor: c.get("account") }, found.channel.id);
+  }
   const name = input.name === undefined ? undefined : found.channel.kind === "category" ? String(input.name).trim().slice(0, 50) : channelName(input.name);
   if (name === "") return error(c, 422, "A channel needs a name");
   await updateChatChannel(c.env.bindings.DB, found.channel.id, {
@@ -776,12 +851,25 @@ function pollFrom(input: unknown): ChatPoll | null | "invalid" {
 async function send(c: C, found: NonNullable<Awaited<ReturnType<typeof writable>>>, thread: ChatThread | null) {
   const db = c.env.bindings.DB;
   const me = c.get("account");
-  const input = await body<{ content: string; reply_to: string; media_ids: string[]; poll: unknown; envelope: unknown; mentions: unknown }>(c);
+  const input = await body<{ content: string; reply_to: string; media_ids: string[]; poll: unknown; envelope: unknown; mentions: unknown; sticker_id: string }>(c);
   if (found.channel.encrypted) return sendEncrypted(c, found, thread, input);
   if (input.envelope !== undefined) return error(c, 422, "That channel isn't encrypted");
   const content = typeof input.content === "string" ? input.content.replace(/\s+$/, "").slice(0, MAX_MESSAGE) : "";
   const attachments = await attachmentsFrom(c, input.media_ids);
   if (attachments === null) return error(c, 422, "Those attachments can't be used");
+  // A sticker of this group: one a message, as on Harmony.
+  if (input.sticker_id !== undefined) {
+    const sticker = await chatStickerById(db, num(String(input.sticker_id)) ?? -1);
+    if (!sticker || sticker.serverId !== found.server.id) return error(c, 422, "There's no such sticker in this group");
+    attachments.unshift({
+      url: sticker.url,
+      mediaType: sticker.mediaType,
+      name: sticker.description,
+      width: sticker.width,
+      height: sticker.height,
+      sticker: { id: sticker.uuid, name: sticker.name, description: sticker.description },
+    });
+  }
   const poll = pollFrom(input.poll);
   if (poll === "invalid") return error(c, 422, "A poll needs 2 to 10 options");
   if (poll && !content.trim()) return error(c, 422, "A poll needs a question");
@@ -1067,6 +1155,7 @@ chatApi.post("/messages/:id/thread", async (c) => {
   const name = (typeof input.name === "string" && input.name.trim() ? input.name.trim() : found.message.source.split("\n")[0]!.trim() || "Thread").slice(0, 100);
   const me = c.get("account");
   const thread = await createChatThread(db, { serverId: found.server.id, channelId: found.message.channelId, parentId: found.message.id, name, createdBy: me.id, domain: me.domain });
+  await notice(c, found.server, { type: "thread_created", thread: thread.apId, threadName: thread.name }, { actor: me }, thread.channelId);
   c.env.activities.sendNow({ kind: "chat_thread", threadId: thread.id });
   await changed(c, found.server.id, "thread", { channelId: thread.channelId, messageId: found.message.id });
   return c.json(threadView(thread, 0, null));
@@ -1422,4 +1511,54 @@ chatApi.get("/keys/requests", async (c) => {
     out.push({ session: r.session, channel_id: String(r.channelId), device: deviceView(to) });
   }
   return c.json(out);
+});
+
+// --- stickers ------------------------------------------------------------------------
+
+const stickerView = (s: { id: number; name: string; description: string; url: string; width: number | null; height: number | null }) => ({
+  id: String(s.id),
+  name: s.name,
+  description: s.description,
+  url: s.url,
+  width: s.width,
+  height: s.height,
+});
+
+chatApi.get("/servers/:id/stickers", async (c) => {
+  const found = await seen(c, num(c.req.param("id")));
+  if (!found) return error(c, 404, "There's no such group here");
+  return c.json((await chatStickers(c.env.bindings.DB, found.server.id)).map(stickerView));
+});
+
+chatApi.post("/servers/:id/stickers", async (c) => {
+  const db = c.env.bindings.DB;
+  const found = await seen(c, num(c.req.param("id")));
+  if (!found || !manages(found.server, found.member)) return error(c, 403, "Only the group's admins can add stickers");
+  const input = await body<{ name: string; description: string; media_id: string }>(c);
+  const name = typeof input.name === "string" ? input.name.trim().slice(0, 30) : "";
+  const description = typeof input.description === "string" ? input.description.trim().slice(0, 300) : "";
+  if (!name || !description) return error(c, 422, "A sticker needs a name and a description of what it shows");
+  const media = typeof input.media_id === "string" ? await mediaById(db, input.media_id) : null;
+  if (!media || media.accountId !== c.get("account").id || !media.contentType.startsWith("image/")) return error(c, 422, "Upload the sticker's picture first");
+  if (media.size > 512 * 1024) return error(c, 422, "Sticker pictures can be up to 512 KB");
+  if ((await chatStickers(db, found.server.id)).length >= 60) return error(c, 422, "A group can have up to 60 stickers");
+  const sticker = await addChatSticker(db, {
+    serverId: found.server.id,
+    name,
+    description,
+    url: urls.media(c.env.domain.domain, media.file),
+    mediaType: media.contentType,
+    width: media.width,
+    height: media.height,
+  });
+  await changed(c, found.server.id, "server");
+  return c.json(stickerView(sticker));
+});
+
+chatApi.delete("/servers/:id/stickers/:sticker", async (c) => {
+  const found = await seen(c, num(c.req.param("id")));
+  if (!found || !manages(found.server, found.member)) return error(c, 403, "Only the group's admins can remove stickers");
+  if (!(await removeChatSticker(c.env.bindings.DB, found.server.id, num(c.req.param("sticker")) ?? -1))) return error(c, 404, "There's no such sticker");
+  await changed(c, found.server.id, "server");
+  return c.body(null, 204);
 });

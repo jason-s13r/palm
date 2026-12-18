@@ -580,3 +580,56 @@ export async function postIdsByApIds(db: D1Database, apIds: string[]): Promise<M
   }
   return out;
 }
+
+// --- emoji reactions -----------------------------------------------------------------
+
+/** One emoji on a post, as apps show it: how many, whether you, and a custom emoji's picture. */
+export interface PostReactionCount {
+  emoji: string;
+  url: string | null;
+  count: number;
+  me: boolean;
+}
+
+/** Adds a reaction (once per actor and emoji). Returns whether it was new. */
+export async function addPostReaction(
+  db: D1Database,
+  r: { postId: number; actor: string; accountId: number | null; emoji: string; url?: string | null; apId?: string | null },
+): Promise<boolean> {
+  const done = await db
+    .prepare(
+      `INSERT INTO post_reactions (post_id, actor, account_id, emoji, emoji_url, ap_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (post_id, actor, emoji) DO NOTHING`,
+    )
+    .bind(r.postId, r.actor, r.accountId, r.emoji, r.url ?? null, r.apId ?? null, Math.floor(Date.now() / 1000))
+    .run();
+  return done.meta.changes > 0;
+}
+
+/** Takes a reaction back: by its activity's ID, or an emoji, or all of an actor's on the post. */
+export async function removePostReaction(db: D1Database, r: { postId: number; actor: string; emoji?: string | null; apId?: string | null }): Promise<number> {
+  const done = r.apId
+    ? await db.prepare("DELETE FROM post_reactions WHERE post_id = ? AND actor = ? AND ap_id = ?").bind(r.postId, r.actor, r.apId).run()
+    : r.emoji
+      ? await db.prepare("DELETE FROM post_reactions WHERE post_id = ? AND actor = ? AND emoji = ?").bind(r.postId, r.actor, r.emoji).run()
+      : await db.prepare("DELETE FROM post_reactions WHERE post_id = ? AND actor = ?").bind(r.postId, r.actor).run();
+  // An Undo naming an ID palm didn't keep: the actor's reactions on the post go.
+  if (r.apId && !done.meta.changes) return removePostReaction(db, { postId: r.postId, actor: r.actor });
+  return done.meta.changes;
+}
+
+/** Reactions on posts, counted per emoji, with whether `actor` is among them. */
+export async function postReactions(db: D1Database, postIds: number[], actor: string | null): Promise<Map<number, PostReactionCount[]>> {
+  const out = new Map<number, PostReactionCount[]>();
+  if (!postIds.length) return out;
+  const ids = [...new Set(postIds)];
+  const { results } = await db
+    .prepare(
+      `SELECT post_id, emoji, MAX(emoji_url) AS url, COUNT(*) AS n, MAX(actor = ?) AS me FROM post_reactions
+       WHERE post_id IN (${ids.map(() => "?").join(", ")}) GROUP BY post_id, emoji ORDER BY MIN(created_at)`,
+    )
+    .bind(actor ?? "", ...ids)
+    .all<{ post_id: number; emoji: string; url: string | null; n: number; me: number }>();
+  for (const r of results) out.set(r.post_id, [...(out.get(r.post_id) ?? []), { emoji: r.emoji, url: r.url, count: r.n, me: r.me === 1 }]);
+  return out;
+}

@@ -80,8 +80,11 @@ export {
   restorePost,
   updateRemotePost,
   onNewPost,
+  addPostReaction,
+  removePostReaction,
+  postReactions,
 } from "./posts.ts";
-export type { NewPost, Page, Post, PostClient, RemoteAttachment, Visibility } from "./posts.ts";
+export type { NewPost, Page, Post, PostClient, PostReactionCount, RemoteAttachment, Visibility } from "./posts.ts";
 export {
   acceptSubscription,
   addCommunityFollower,
@@ -389,6 +392,13 @@ export {
   requestChatKeys,
   chatKeyRequestsFor,
   pruneRemoteChat,
+  chatStickers,
+  chatStickerById,
+  addChatSticker,
+  removeChatSticker,
+  chatSystemChannel,
+  chatNoticeText,
+  postChatNotice,
   voteChatPoll,
   chatWebhook,
   chatWebhooksOf,
@@ -450,6 +460,8 @@ export type {
   ChatEmoji,
   ChatPoll,
   ChatGroupRole,
+  ChatSticker,
+  ChatSystem,
   RemoteRole,
   ChatDevice,
   ChatKeyShare,

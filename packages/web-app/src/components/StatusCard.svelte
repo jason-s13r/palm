@@ -75,6 +75,33 @@
     e.preventDefault();
   }
 
+  // Emoji reactions: shown when anyone reacted, and added from a small picker.
+  const REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🎉", "🔥", "🙏"];
+  let picking = $state(false);
+  const reactions = $derived(s.pleroma?.emoji_reactions ?? []);
+  async function react(emoji: string) {
+    picking = false;
+    if (!auth.current) return beginSignIn();
+    if (origin && !local) {
+      const here = await localStatus(s).catch(() => null);
+      if (!here) return;
+      local = here;
+    }
+    const was = { ...s };
+    const mine = reactions.find((r) => r.name === emoji)?.me ?? false;
+    const next = mine
+      ? reactions.map((r) => (r.name === emoji ? { ...r, count: r.count - 1, me: false } : r)).filter((r) => r.count > 0)
+      : reactions.some((r) => r.name === emoji)
+        ? reactions.map((r) => (r.name === emoji ? { ...r, count: r.count + 1, me: true } : r))
+        : [...reactions, { name: emoji, count: 1, me: true }];
+    local = { ...s, pleroma: { ...s.pleroma, emoji_reactions: next } };
+    try {
+      local = await mastodon.react(s.id, emoji, !mine);
+    } catch {
+      local = was;
+    }
+  }
+
   async function toggle(kind: "favourite" | "reblog" | "bookmark") {
     if (!auth.current) return beginSignIn();
     // Another server's post palm doesn't hold yet: fetched in first.
@@ -170,10 +197,27 @@
     </a>
   {/if}
 
+  {#if reactions.length}
+    <div class="reactions">
+      {#each reactions as r (r.name)}
+        <button class:me={r.me} aria-pressed={r.me} title={r.name} onclick={() => react(r.name)}>
+          {#if r.url}<img src={r.url} alt=":{r.name}:" />{:else}{r.name}{/if}<span>{r.count}</span>
+        </button>
+      {/each}
+    </div>
+  {/if}
   <footer class="actions">
     <a href={href} aria-label="Replies, {s.replies_count}"><Icon name="reply" size={16} />{count(s.replies_count)}</a>
     <button class:on={s.reblogged} aria-pressed={!!s.reblogged} aria-label="Boost" onclick={() => toggle("reblog")}><Icon name="boost" size={16} />{count(s.reblogs_count)}</button>
     <button class:on={s.favourited} aria-pressed={!!s.favourited} aria-label="Favourite" onclick={() => toggle("favourite")}><Icon name="heart" size={16} />{count(s.favourites_count)}</button>
+    <span class="react-wrap">
+      <button aria-label="React" aria-expanded={picking} onclick={() => (picking = !picking)}><Icon name="smile" size={16} /></button>
+      {#if picking}
+        <span class="picker" role="menu">
+          {#each REACTIONS as e (e)}<button role="menuitem" onclick={() => react(e)}>{e}</button>{/each}
+        </span>
+      {/if}
+    </span>
     <button class:on={s.bookmarked} aria-pressed={!!s.bookmarked} aria-label="Save" onclick={() => toggle("bookmark")}><Icon name="bookmark" size={16} /></button>
     {#if queueItem}<button class:on={inQueue} aria-pressed={inQueue} aria-label={inQueue ? "Remove from the queue" : "Add to the queue"} onclick={() => (inQueue ? player.remove(queueItem.id) : player.enqueue(queueItem))}><Icon name="queue" size={16} />{inQueue ? "queued" : "queue"}</button>{/if}
   </footer>
@@ -181,6 +225,14 @@
 {/if}
 
 <style>
+  .reactions { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 0; }
+  .reactions button { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); font-size: 14px; color: var(--ink); }
+  .reactions button.me { border-color: var(--accent); background: var(--accent-soft); }
+  .reactions span { font-size: 12px; color: var(--ink-2); }
+  .reactions img { width: 18px; height: 18px; object-fit: contain; }
+  .react-wrap { position: relative; display: inline-flex; }
+  .picker { position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%); display: flex; gap: 2px; padding: 4px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 4px 16px rgb(0 0 0 / 0.15); z-index: 5; }
+  .picker button { font-size: 20px; padding: 4px; line-height: 1; }
   .status { padding: var(--pad) var(--pad) 2px; }
   .boosted { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
   header { display: flex; align-items: center; gap: 10px; }

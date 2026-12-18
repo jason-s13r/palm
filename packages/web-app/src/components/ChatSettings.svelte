@@ -3,7 +3,7 @@
   import { router } from "../lib/router.svelte.ts";
   import { mastodon } from "../lib/api.ts";
   import { auth } from "../lib/auth.svelte.ts";
-  import { chat, chatApi, type ChatAccount, type ChatDevice, type ChatServerFull } from "../lib/chat.svelte.ts";
+  import { chat, chatApi, type ChatAccount, type ChatDevice, type ChatServerFull, type ChatSticker } from "../lib/chat.svelte.ts";
   import { fingerprint, forgetThisDevice, thisDevice } from "../lib/e2ee.ts";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
@@ -163,6 +163,36 @@
       await load();
     }
   };
+  // Stickers.
+  let stickers = $state<ChatSticker[]>([]);
+  let stickerName = $state("");
+  let stickerDescription = $state("");
+  let stickerFile = $state<HTMLInputElement>();
+  let stickerBusy = $state(false);
+  const loadStickers = async () => (stickers = await chatApi.stickers(serverId).catch(() => []));
+  $effect(() => {
+    if (server?.local) void loadStickers();
+  });
+  const addSticker = async (e: Event) => {
+    e.preventDefault();
+    const file = stickerFile?.files?.[0];
+    if (!file || !stickerName.trim() || !stickerDescription.trim()) return void (error = "Pick a picture, a name and a description");
+    stickerBusy = true;
+    const done = await run(async () => {
+      const media = await mastodon.upload(file, stickerDescription.trim());
+      return chatApi.addSticker(serverId, { name: stickerName.trim(), description: stickerDescription.trim(), media_id: media.id });
+    }, `Added ${stickerName.trim()}`);
+    stickerBusy = false;
+    if (done) {
+      stickerName = "";
+      stickerDescription = "";
+      if (stickerFile) stickerFile.value = "";
+      await loadStickers();
+    }
+  };
+  const dropSticker = async (st: ChatSticker) => {
+    if (confirm(`Remove the sticker ${st.name}?`) && (await run(() => chatApi.removeSticker(serverId, st.id)))) await loadStickers();
+  };
   const dropEmoji = async (code: string) => {
     if (confirm(`Remove :${code}:?`) && (await run(() => chatApi.removeEmoji(serverId, code)))) await load();
   };
@@ -293,6 +323,26 @@
           <input bind:this={emojiFile} type="file" accept="image/png,image/gif,image/webp,image/jpeg" aria-label="Emoji picture" />
           <input bind:value={emojiCode} placeholder="shortcode" maxlength="32" pattern="[A-Za-z0-9_:]+" />
           <button class="btn" type="submit" disabled={emojiBusy}>{emojiBusy ? "Adding…" : "Add"}</button>
+        </form>
+      </section>
+    {/if}
+
+    {#if server.can_manage && server.local}
+      <section class="card">
+        <h3>Stickers</h3>
+        <p class="muted">Pictures members here can send as a message on their own. Members on other instances see them; they pick from their own instance's.</p>
+        {#if stickers.length}
+          <ul class="stickers">
+            {#each stickers as st (st.id)}
+              <li><img src={st.url} alt={st.description} /><span>{st.name}</span><button class="danger" aria-label="Remove {st.name}" onclick={() => dropSticker(st)}><Icon name="close" size={12} /></button></li>
+            {/each}
+          </ul>
+        {/if}
+        <form class="inline" onsubmit={addSticker}>
+          <input bind:this={stickerFile} type="file" accept="image/png,image/gif,image/webp,image/jpeg" aria-label="Sticker picture" />
+          <input bind:value={stickerName} placeholder="Name" maxlength="30" />
+          <input bind:value={stickerDescription} placeholder="What it shows" maxlength="300" />
+          <button class="btn" type="submit" disabled={stickerBusy}>{stickerBusy ? "Adding…" : "Add"}</button>
         </form>
       </section>
     {/if}
@@ -461,6 +511,10 @@
   .error { color: var(--danger); margin: 0; }
   .ok { color: var(--accent); margin: 0; }
   section { margin: 0; }
+  .stickers { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
+  .stickers li { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px; border: 1px solid var(--line); border-radius: 8px; font-size: 11px; color: var(--ink-2); }
+  .stickers img { width: 64px; height: 64px; object-fit: contain; }
+  .stickers button { position: absolute; top: 2px; right: 2px; padding: 2px; display: flex; }
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
   .held { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
   .tag { display: inline-flex; align-items: center; font-size: 11px; padding: 1px 6px; border: 1px solid; border-radius: 999px; color: var(--ink-2); }

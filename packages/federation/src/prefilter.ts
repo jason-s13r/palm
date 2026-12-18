@@ -1,4 +1,4 @@
-import { remoteVote, setPostFlag } from "@palm/db";
+import { addPostReaction, remoteVote, removePostReaction, setPostFlag } from "@palm/db";
 
 /**
  * A cheap first look at a delivery, before Fedify parses it and checks its
@@ -31,12 +31,41 @@ const typeOf = (value: unknown): string | null => {
 const idOf = (value: unknown): string | null =>
   typeof value === "string" ? value : isObject(value) && typeof value.id === "string" ? value.id : null;
 
-const VOTES = new Set(["Like", "Dislike", "EmojiReact"]);
+const VOTES = new Set(["Like", "Dislike", "EmojiReact", "EmojiReaction"]);
+
+export interface Reaction {
+  emoji: string;
+  /** A custom emoji's picture, from its Emoji tag. */
+  url: string | null;
+}
+
+const HEARTS = new Set(["❤", "❤️", "♥", "♥️"]);
+
+/**
+ * The emoji of a reaction: an EmojiReact (FEP-c0e0: Pleroma, Akkoma, Harmony),
+ * or a Like carrying one (Misskey's _misskey_reaction, or content). A Like with
+ * no emoji, or a heart, is a plain favourite.
+ */
+export function reactionOf(activity: Json): Reaction | null {
+  const type = typeOf(activity);
+  const raw = typeof activity._misskey_reaction === "string" ? activity._misskey_reaction : typeof activity.content === "string" ? activity.content : null;
+  const emoji = raw?.trim().slice(0, 64) ?? "";
+  if (!emoji || (type === "Like" && HEARTS.has(emoji))) return null;
+  if (type !== "Like" && type !== "EmojiReact" && type !== "EmojiReaction") return null;
+  let url: string | null = null;
+  const name = emoji.replace(/^:|:$/g, "");
+  for (const tag of Array.isArray(activity.tag) ? activity.tag : activity.tag ? [activity.tag] : []) {
+    if (!isObject(tag) || typeOf(tag) !== "Emoji" || typeof tag.name !== "string" || tag.name.replace(/^:|:$/g, "") !== name) continue;
+    const icon = isObject(tag.icon) ? tag.icon.url : null;
+    url = typeof icon === "string" && /^https:\/\//.test(icon) ? icon : null;
+  }
+  return { emoji, url };
+}
 
 /** What an activity does to something palm must already hold, if that's all it does. */
 export type Act =
-  | { kind: "vote"; target: string; voter: string | null; score: number }
-  | { kind: "unvote"; target: string; voter: string | null }
+  | { kind: "vote"; target: string; voter: string | null; score: number; reaction: Reaction | null; id: string | null }
+  | { kind: "unvote"; target: string; voter: string | null; id: string | null }
   | { kind: "delete"; target: string }
   | { kind: "unboost"; target: string }
   /** A Lemmy community's moderators locking or pinning a post (Fedify doesn't know Lock). */
@@ -50,8 +79,8 @@ export function actOf(activity: unknown): Act | null {
   const actor = idOf(inner.actor);
   if (type && VOTES.has(type)) {
     const target = idOf(inner.object);
-    // An emoji reaction counts as an upvote, as Lemmy shows them.
-    return target ? { kind: "vote", target, voter: actor, score: type === "Dislike" ? -1 : 1 } : null;
+    // An emoji reaction counts as an upvote (a favourite), as Lemmy and Harmony count them.
+    return target ? { kind: "vote", target, voter: actor, score: type === "Dislike" ? -1 : 1, reaction: reactionOf(inner), id: idOf(inner) } : null;
   }
   if (type === "Lock") {
     const target = idOf(inner.object);
@@ -69,7 +98,7 @@ export function actOf(activity: unknown): Act | null {
     const undone = typeOf(inner.object);
     const target = idOf(inner.object.object);
     if (!target) return null;
-    if (undone && VOTES.has(undone)) return { kind: "unvote", target, voter: idOf(inner.object.actor) ?? actor };
+    if (undone && VOTES.has(undone)) return { kind: "unvote", target, voter: idOf(inner.object.actor) ?? actor, id: idOf(inner.object) };
     if (undone === "Announce") return { kind: "unboost", target };
     if (undone === "Lock") return { kind: "lock", target, value: false };
   }
@@ -156,5 +185,10 @@ export async function triage(
   if (!wrapped && signerHost !== voterHost) return "fedify";
   if (wrapped && signer !== idOf((activity as Json).actor)) return "fedify";
   await remoteVote(db, post.id, act.voter, act.kind === "vote" ? act.score : 0);
+  if (act.kind === "vote" && act.reaction) {
+    await addPostReaction(db, { postId: post.id, actor: act.voter, accountId: null, emoji: act.reaction.emoji, url: act.reaction.url, apId: act.id });
+  } else if (act.kind === "unvote") {
+    await removePostReaction(db, { postId: post.id, actor: act.voter, apId: act.id });
+  }
   return "handled";
 }
