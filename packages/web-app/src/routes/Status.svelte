@@ -195,7 +195,8 @@
   /* Deep threads stop stepping in, so cards keep their width on a phone. */
   .branch.deep { margin-left: 4px; padding-left: 6px; }
   /* Off the path: on the page's background, muted. */
-  .offpath { padding: 0 var(--pad) 0 4px; opacity: 0.8; }
+  /* Muted by colour, not opacity: opacity would trap their menus and sheets beneath the page. */
+  .offpath { padding: 0 var(--pad) 0 4px; color: var(--ink-2); --ink: var(--ink-2); }
   .discussion { padding: var(--pad) calc(var(--pad) + 4px) calc(var(--pad) + 4px); }
   .new { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
   .bar { padding: 0 0 6px; border-bottom: 1px solid var(--line-soft); }
