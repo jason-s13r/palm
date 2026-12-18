@@ -135,6 +135,15 @@
     }
   }
 
+  async function askAgain() {
+    if (!community) return;
+    community = (await lemmy.follow(community.community.id, true)).community_view;
+  }
+  async function cancelRequest() {
+    if (!community) return;
+    community = (await lemmy.follow(community.community.id, false)).community_view;
+  }
+
   async function join() {
     if (!auth.current) return beginSignIn();
     if (!community) return;
@@ -162,9 +171,17 @@
           {#if channel}<div class="kind">PeerTube channel{#if channel.ownerAccount}{" · by "}<a href="/@{channel.ownerAccount.host === location.host ? channel.ownerAccount.name : `${channel.ownerAccount.name}@${channel.ownerAccount.host}`}">{channel.ownerAccount.name}</a>{/if}</div>{/if}
         </div>
         {#if canEdit && !editing}<button class="btn quiet" onclick={startEdit}>Edit</button>{/if}
-        <button class="btn {community.subscribed === 'Subscribed' ? 'quiet' : 'primary'}" onclick={join}>
-          {community.subscribed === "Subscribed" ? (channel ? "Subscribed" : "Joined") : community.subscribed === "Pending" ? "Pending" : channel ? "Subscribe" : "Join"}
+{#if community.subscribed === "Pending"}
+          <!-- Waiting for the other server to accept: ask again (the same request, resent) or give up. -->
+          <span class="pending">
+            <button class="btn quiet" title="Sent again: the request or its answer may have gone missing" onclick={askAgain}>Ask again</button>
+            <button class="btn quiet" onclick={cancelRequest}>Cancel request</button>
+          </span>
+        {:else}
+                  <button class="btn {community.subscribed === 'Subscribed' ? 'quiet' : 'primary'}" onclick={join}>
+          {community.subscribed === "Subscribed" ? (channel ? "Subscribed" : "Joined") : channel ? "Subscribe" : "Join"}
         </button>
+        {/if}
       </div>
       {#if editing}
         <form class="edit stack" onsubmit={saveEdit}>
@@ -239,6 +256,8 @@
   .top .names { flex: 1; min-width: 0; }
   .top .names .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .top .btn { flex-shrink: 0; }
+  .pending { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
+  .pending .btn { min-height: 34px; font-size: 13px; }
   h1 { margin: 0; font-size: 21px; }
   .desc { margin-top: 8px; font-size: 14px; }
   .stats { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 10px; }
