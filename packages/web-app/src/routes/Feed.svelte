@@ -454,14 +454,12 @@
   .scope { position: relative; display: inline-flex; align-items: center; flex-shrink: 0; }
   .scope select {
     appearance: none; min-height: 32px; padding: 0 28px 0 12px; border-radius: var(--radius-sm);
-    background: var(--ink); color: var(--bg); border: 0; font-size: 13px; font-weight: 600; cursor: pointer;
+    background: var(--chip); color: var(--ink); border: 0; font-size: 13px; font-weight: 600; cursor: pointer;
   }
-  .scope :global(svg) { position: absolute; right: 8px; color: var(--bg); pointer-events: none; }
+  .scope :global(svg) { position: absolute; right: 8px; color: var(--ink); pointer-events: none; }
   .welcome { display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: var(--pad) calc(var(--pad) + 4px); }
   .welcome p { margin: 4px 0 0; font-size: 14px; }
   .more { align-self: center; margin-top: 8px; }
-  .sort select { background: var(--chip); color: var(--ink); }
-  .sort :global(svg) { color: var(--ink); }
   .back { text-align: center; margin: 4px 0 0; }
   @media (max-width: 760px) { .welcome { flex-direction: column; align-items: flex-start; } }
 </style>

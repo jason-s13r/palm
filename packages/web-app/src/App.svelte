@@ -67,6 +67,10 @@
     drawer = false;
   });
 
+  // /me shows as your own shareable address.
+  $effect(() => {
+    if (r.name === "me" && auth.current) router.go(`/@${auth.current.acct}`, true);
+  });
   const isMe = $derived(r.name === "me" || (r.name === "profile" && !!auth.current && r.acct === auth.current.acct));
 
   /** A list's feed: Home with that list picked. */
@@ -117,7 +121,7 @@
     <a href="/explore" aria-current={r.name === "explore" ? "page" : undefined}><Icon name="compass" size={18} />Explore</a>
     <a href="/videos" aria-current={r.name === "videos" ? "page" : undefined}><Icon name="video" size={18} />Videos</a>
     {#if auth.current}
-      <a href="/me" aria-current={isMe ? "page" : undefined}><Icon name="user" size={18} />Profile</a>
+      <a href={auth.current ? `/@${auth.current.acct}` : "/me"} aria-current={isMe ? "page" : undefined}><Icon name="user" size={18} />Profile</a>
       <a href="/saved" aria-current={r.name === "saved" ? "page" : undefined}><Icon name="bookmark" size={18} />Saved</a>
     {/if}
     {#if communities.length}
@@ -222,7 +226,7 @@
     <a href="/" aria-current={r.name === "home" ? "page" : undefined}><Icon name="home" />Home</a>
     <a href="/explore" aria-current={r.name === "explore" ? "page" : undefined}><Icon name="compass" />Explore</a>
     <a href="/videos" aria-current={r.name === "videos" ? "page" : undefined}><Icon name="video" />Videos</a>
-    <a href="/me" aria-current={isMe ? "page" : undefined}><Icon name="user" />Profile</a>
+    <a href={auth.current ? `/@${auth.current.acct}` : "/me"} aria-current={isMe ? "page" : undefined}><Icon name="user" />Profile</a>
   </nav>
 {/if}
 

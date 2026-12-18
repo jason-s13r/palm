@@ -10,7 +10,7 @@
 
 <div class="menu card" role="menu">
   {#if auth.current}
-    <a role="menuitem" class="me" href="/me" onclick={onclose}>
+    <a role="menuitem" class="me" href={auth.current ? `/@${auth.current.acct}` : "/me"} onclick={onclose}>
       <Avatar src={auth.current.avatar} name={auth.current.displayName} size={40} />
       <span><strong>{auth.current.displayName}</strong><span class="meta">@{auth.current.acct}@{site.domain}</span></span>
     </a>

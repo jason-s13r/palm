@@ -1,3 +1,4 @@
+import { auth } from "./auth.svelte.ts";
 /**
  * A small router over the History API. Links are ordinary <a href>s; clicks on
  * palm's own app routes are caught and handled here, so the page (and any
@@ -171,7 +172,7 @@ export function parentOf(route: Route): string | null {
     case "saved":
     case "creator":
     case "admin":
-      return "/me";
+      return auth.current ? `/@${auth.current.acct}` : "/me";
     default:
       return "/";
   }
