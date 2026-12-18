@@ -111,7 +111,14 @@
       .filter((c) => c.accounts.length === 1)
       .map((c) => {
         const other = c.accounts[0]!;
-        const text = (c.last_status?.content ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replace(/^(@[\w.-]+(@[\w.-]+)?\s*)+/, "").trim();
+        // Inline tags (mention links) go without a gap, so "@jason" stays one word; blocks and breaks become spaces.
+        const text = (c.last_status?.content ?? "")
+          .replace(/<(br|\/p|\/div|\/li)\b[^>]*>/gi, " ")
+          .replace(/<[^>]+>/g, "")
+          .replace(/&nbsp;|\s+/g, " ")
+          .trim()
+          .replace(/^(@[\w.-]+(@[\w.-]+)?\s*)+/, "")
+          .trim();
         return {
           key: c.id,
           href: `/chat/dm/${other.id}?c=${c.id}`,

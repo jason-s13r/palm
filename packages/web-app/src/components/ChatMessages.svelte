@@ -37,6 +37,8 @@
       const res = await chatApi.messages(channel.id, { limit: 50 });
       messages = res.messages;
       older = res.messages.length === 50;
+      // Drawn first, then scrolled: the list only shows once loading is done.
+      loading = false;
       await toBottom();
       markRead();
     } catch (e) {
@@ -303,7 +305,7 @@
             {:else}
               {#each m.attachments as a (a.url)}
                 {#if a.type.startsWith("image/")}
-                  <a class="pic" href={a.url} target="_blank" rel="noopener" onclick={(e) => e.stopPropagation()}><img src={a.url} alt={a.description ?? ""} loading="lazy" style:aspect-ratio={a.width && a.height ? `${a.width} / ${a.height}` : undefined} /></a>
+                  <a class="pic" href={a.url} target="_blank" rel="noopener" onclick={(e) => e.stopPropagation()}><img src={a.url} alt={a.description ?? ""} onload={() => atBottom && scroller && (scroller.scrollTop = scroller.scrollHeight)} style:aspect-ratio={a.width && a.height ? `${a.width} / ${a.height}` : undefined} /></a>
                 {:else if a.type.startsWith("video/")}
                   <!-- svelte-ignore a11y_media_has_caption -->
                   <video class="pic" src={a.url} controls preload="metadata"></video>
@@ -396,7 +398,7 @@
   .stack { display: flex; flex-direction: column; align-items: flex-start; max-width: min(78%, 560px); min-width: 0; }
   .mine .stack { align-items: flex-end; }
   .bubble {
-    position: relative; padding: 6px 10px 18px; background: var(--surface); border: 1px solid var(--line-soft);
+    position: relative; padding: 6px 10px 4px; background: var(--surface); border: 1px solid var(--line-soft);
     border-radius: 16px; font-size: var(--text); line-height: 1.4; overflow-wrap: anywhere; min-width: 64px; cursor: default;
   }
   .row:not(.mine).run-end .bubble { border-bottom-left-radius: 4px; }
@@ -413,7 +415,8 @@
   .text :global(p) { margin: 0; }
   .text :global(p + p) { margin-top: 6px; }
   .gone { color: var(--muted); font-size: 14px; }
-  .meta { position: absolute; right: 10px; bottom: 3px; font-size: 11px; color: var(--muted); }
+  /* The time sits under the text, at the right, so a short message can't run into it. */
+  .meta { display: block; text-align: right; margin-top: 1px; font-size: 11px; color: var(--muted); white-space: nowrap; }
   .pic { display: block; margin: 2px -4px 4px; max-width: 320px; border-radius: 12px; overflow: hidden; }
   .pic img, video.pic { display: block; width: 100%; max-height: 360px; object-fit: cover; }
   .file { display: inline-flex; align-items: center; gap: 6px; }

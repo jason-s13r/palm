@@ -150,9 +150,10 @@
   .day span { font-size: 12px; font-weight: 600; color: var(--muted); background: var(--sunk); padding: 3px 10px; border-radius: 999px; }
   .row { display: flex; }
   .row.mine { justify-content: flex-end; }
-  .bubble { position: relative; max-width: min(78%, 520px); padding: 6px 10px 18px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line-soft); overflow-wrap: anywhere; white-space: pre-wrap; min-width: 60px; }
+  .bubble { position: relative; max-width: min(78%, 520px); padding: 6px 10px 4px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line-soft); overflow-wrap: anywhere; min-width: 60px; }
+  .text { white-space: pre-wrap; }
   .mine .bubble { background: var(--accent-soft); border-color: transparent; }
-  .meta { position: absolute; right: 10px; bottom: 3px; font-size: 11px; color: var(--muted); }
+  .meta { display: block; text-align: right; margin-top: 1px; font-size: 11px; color: var(--muted); white-space: nowrap; }
   .del { position: absolute; left: 6px; bottom: 2px; color: var(--muted); opacity: 0; }
   .bubble:hover .del, .del:focus { opacity: 1; }
   .pic { display: block; max-width: 280px; border-radius: 12px; overflow: hidden; margin-bottom: 4px; }
