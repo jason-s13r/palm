@@ -41,14 +41,14 @@
 <div class="card invite">
   {#if !auth.current}
     <h1>You've been invited to chat</h1>
-    <p>Sign in to {location.host} to join. On another palm or a Harmony instance? Paste this link into Join a server there.</p>
+    <p>Sign in to {location.host} to join. On another palm or a Harmony instance? Paste this link into Join a group there.</p>
     <button class="btn primary" onclick={() => beginSignIn()}>Sign in</button>
   {:else if server}
     <Avatar src={server.icon} name={server.name} size={72} />
     <h1>{server.name}</h1>
     {#if server.description}<p>{server.description}</p>{/if}
     <p class="muted">{server.member_count} {server.member_count === 1 ? "member" : "members"} · {server.handle}</p>
-    <button class="btn primary" disabled={busy} onclick={join}>{busy ? "Joining…" : "Join server"}</button>
+    <button class="btn primary" disabled={busy} onclick={join}>{busy ? "Joining…" : "Join group"}</button>
   {:else if error}
     <h1>That invite doesn't work</h1>
     <p class="muted">{error}</p>

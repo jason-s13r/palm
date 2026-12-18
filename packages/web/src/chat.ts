@@ -251,8 +251,8 @@ chatApi.post("/servers", async (c) => {
   const me = c.get("account");
   const input = await body<{ name: string; slug: string; description: string; public: boolean }>(c);
   const name = typeof input.name === "string" ? input.name.trim().slice(0, 100) : "";
-  if (!name) return error(c, 422, "A server needs a name");
-  if ((await chatServersOf(db, me.id)).length >= MAX_SERVERS) return error(c, 422, `You can be in up to ${MAX_SERVERS} servers`);
+  if (!name) return error(c, 422, "A group needs a name");
+  if ((await chatServersOf(db, me.id)).length >= MAX_SERVERS) return error(c, 422, `You can be in up to ${MAX_SERVERS} groups`);
   let slug = typeof input.slug === "string" && input.slug.trim() ? input.slug.trim().toLowerCase() : sluggify(name);
   if (!/^[a-z0-9_]{1,30}$/.test(slug)) return error(c, 422, "The handle can have letters, numbers and underscores (up to 30)");
   if (typeof input.slug !== "string" || !input.slug.trim()) {
@@ -296,23 +296,23 @@ async function fullServer(c: C, id: number) {
 
 chatApi.get("/servers/uuid/:uuid", async (c) => {
   const server = await chatServerByUuid(c.env.bindings.DB, c.req.param("uuid"), c.env.domain.domain);
-  if (!server || !(await seen(c, server.id))) return error(c, 404, "There's no such server here");
+  if (!server || !(await seen(c, server.id))) return error(c, 404, "There's no such group here");
   return c.json(await fullServer(c, server.id));
 });
 
 chatApi.get("/servers/:id", async (c) => {
   const found = await seen(c, num(c.req.param("id")));
-  if (!found) return error(c, 404, "There's no such server here");
+  if (!found) return error(c, 404, "There's no such group here");
   return c.json(await fullServer(c, found.server.id));
 });
 
 chatApi.patch("/servers/:id", async (c) => {
   const found = await seen(c, num(c.req.param("id")));
-  if (!found) return error(c, 404, "There's no such server here");
-  if (!manages(found.server, found.member)) return error(c, 403, "Only the server's admins can change it");
+  if (!found) return error(c, 404, "There's no such group here");
+  if (!manages(found.server, found.member)) return error(c, 403, "Only the group's admins can change it");
   const input = await body<{ name: string; description: string | null; public: boolean; icon_url: string | null }>(c);
   const name = typeof input.name === "string" ? input.name.trim().slice(0, 100) : undefined;
-  if (name === "") return error(c, 422, "A server needs a name");
+  if (name === "") return error(c, 422, "A group needs a name");
   const icon = input.icon_url === null ? null : typeof input.icon_url === "string" && /^https:\/\//.test(input.icon_url) ? input.icon_url : undefined;
   await updateChatServer(c.env.bindings.DB, found.server.id, {
     name,
@@ -328,8 +328,8 @@ chatApi.patch("/servers/:id", async (c) => {
 chatApi.delete("/servers/:id", async (c) => {
   const db = c.env.bindings.DB;
   const found = await seen(c, num(c.req.param("id")));
-  if (!found) return error(c, 404, "There's no such server here");
-  if (!found.server.local || found.member?.role !== "owner") return error(c, 403, "Only the owner can delete a server");
+  if (!found) return error(c, 404, "There's no such group here");
+  if (!found.server.local || found.member?.role !== "owner") return error(c, 403, "Only the owner can delete a group");
   const hosts = await chatMemberHosts(db, found.server.id);
   const memberIds = (await chatMembers(db, found.server.id, 1000)).flatMap((m) => (m.apId ? [m.apId] : []));
   await changed(c, found.server.id, "server_deleted");
@@ -342,8 +342,8 @@ chatApi.post("/servers/:id/leave", async (c) => {
   const db = c.env.bindings.DB;
   const me = c.get("account");
   const found = await seen(c, num(c.req.param("id")));
-  if (!found?.member) return error(c, 404, "You're not in that server");
-  if (found.member.role === "owner" && found.server.local) return error(c, 422, "The owner can't leave; delete the server or make someone else owner first");
+  if (!found?.member) return error(c, 404, "You're not in that group");
+  if (found.member.role === "owner" && found.server.local) return error(c, 422, "The owner can't leave; delete the group or make someone else owner first");
   await removeChatMember(db, found.server.id, me.id);
   if (!found.server.local) c.env.activities.sendNow({ kind: "chat_leave", serverId: found.server.id, accountId: me.id });
   await changed(c, found.server.id, "membership");
@@ -357,17 +357,17 @@ chatApi.post("/join", async (c) => {
   const me = c.get("account");
   const input = await body<{ query: string }>(c);
   const query = typeof input.query === "string" ? input.query.trim() : "";
-  if (!query) return error(c, 422, "Paste an invite link, a server's address or its handle (name@host)");
-  if ((await chatServersOf(db, me.id)).length >= MAX_SERVERS) return error(c, 422, `You can be in up to ${MAX_SERVERS} servers`);
+  if (!query) return error(c, 422, "Paste an invite link, a group's address or its handle (name@host)");
+  if ((await chatServersOf(db, me.id)).length >= MAX_SERVERS) return error(c, 422, `You can be in up to ${MAX_SERVERS} groups`);
   const found = await c.env.activities.resolveChatServer(query, me.id).catch(() => null);
-  if (!found) return error(c, 404, "palm couldn't find a chat server there");
+  if (!found) return error(c, 404, "palm couldn't find a chat group there");
   const server = (await chatServerById(db, found.serverId))!;
   const existing = await chatMember(db, server.id, me.id);
   if (existing?.state === "active") return c.json(await fullServer(c, server.id));
   if (server.local) {
-    if (await isBannedFromChat(db, server.id, me.id)) return error(c, 403, "You can't join that server");
+    if (await isBannedFromChat(db, server.id, me.id)) return error(c, 403, "You can't join that group");
     const allowed = server.public || (found.invite !== null && (await useChatInvite(db, found.invite, server.id)));
-    if (!allowed) return error(c, 403, "That server needs an invite");
+    if (!allowed) return error(c, 403, "That group needs an invite");
     await addChatMember(db, server.id, me.id, "member", "active", null);
     await changed(c, server.id, "membership");
   } else {
@@ -390,8 +390,8 @@ chatApi.get("/invites/:code", async (c) => {
 
 chatApi.post("/servers/:id/invites", async (c) => {
   const found = await seen(c, num(c.req.param("id")));
-  if (!found) return error(c, 404, "There's no such server here");
-  if (!found.server.local || !active(found.member)) return error(c, 403, "Invites are made on the server's own instance");
+  if (!found) return error(c, 404, "There's no such group here");
+  if (!found.server.local || !active(found.member)) return error(c, 403, "Invites are made on the group's own instance");
   const input = await body<{ max_uses: number | null; expires_in: number | null }>(c);
   const maxUses = typeof input.max_uses === "number" && input.max_uses > 0 ? Math.min(Math.floor(input.max_uses), 1000) : null;
   const expiresIn = typeof input.expires_in === "number" && input.expires_in > 0 ? Math.min(Math.floor(input.expires_in), 30 * 86400) : 7 * 86400;
@@ -412,8 +412,8 @@ chatApi.delete("/invites/:code", async (c) => {
 chatApi.post("/servers/:id/members/:account", async (c) => {
   const db = c.env.bindings.DB;
   const found = await seen(c, num(c.req.param("id")));
-  if (!found) return error(c, 404, "There's no such server here");
-  if (!manages(found.server, found.member)) return error(c, 403, "Only the server's admins can do that");
+  if (!found) return error(c, 404, "There's no such group here");
+  if (!manages(found.server, found.member)) return error(c, 403, "Only the group's admins can do that");
   const target = await accountById(db, num(c.req.param("account")) ?? -1);
   if (!target) return error(c, 404, "There's no such person");
   const theirs = await chatMember(db, found.server.id, target.id);
@@ -432,7 +432,7 @@ chatApi.post("/servers/:id/members/:account", async (c) => {
     case "admin":
     case "member":
       if (found.member?.role !== "owner") return error(c, 403, "Only the owner can choose admins");
-      if (!theirs) return error(c, 404, "They're not in this server");
+      if (!theirs) return error(c, 404, "They're not in this group");
       await setChatMemberRole(db, found.server.id, target.id, input.action);
       break;
     default:
@@ -456,14 +456,14 @@ const channelName = (v: unknown) =>
 
 chatApi.post("/servers/:id/channels", async (c) => {
   const found = await seen(c, num(c.req.param("id")));
-  if (!found) return error(c, 404, "There's no such server here");
-  if (!manages(found.server, found.member)) return error(c, 403, "Only the server's admins can add channels");
+  if (!found) return error(c, 404, "There's no such group here");
+  if (!manages(found.server, found.member)) return error(c, 403, "Only the group's admins can add channels");
   const input = await body<{ name: string; kind: string; topic: string }>(c);
   const kind = input.kind === "category" ? "category" : "text";
   const name = kind === "category" ? (typeof input.name === "string" ? input.name.trim().slice(0, 50) : "") : channelName(input.name);
   if (!name) return error(c, 422, "A channel needs a name");
   const db = c.env.bindings.DB;
-  if ((await chatChannelsOf(db, found.server.id)).length >= 200) return error(c, 422, "A server can have up to 200 channels");
+  if ((await chatChannelsOf(db, found.server.id)).length >= 200) return error(c, 422, "A group can have up to 200 channels");
   const channel = await createChatChannel(db, found.server, { name, kind, topic: typeof input.topic === "string" ? input.topic.trim().slice(0, 300) || null : null });
   await updateChatServer(db, found.server.id, {});
   c.env.activities.enqueue({ kind: "chat_server_updated", serverId: found.server.id });
@@ -499,7 +499,7 @@ chatApi.delete("/channels/:id", async (c) => {
   const found = await managedChannel(c);
   if (!found) return error(c, 404, "There's no such channel you can change");
   const text = (await chatChannelsOf(c.env.bindings.DB, found.server.id)).filter((ch) => ch.kind === "text");
-  if (found.channel.kind === "text" && text.length <= 1) return error(c, 422, "A server keeps at least one channel");
+  if (found.channel.kind === "text" && text.length <= 1) return error(c, 422, "A group keeps at least one channel");
   await removeChatChannel(c.env.bindings.DB, found.channel.id);
   c.env.activities.enqueue({ kind: "chat_server_updated", serverId: found.server.id });
   await changed(c, found.server.id, "server");
@@ -596,7 +596,7 @@ chatApi.delete("/messages/:id", async (c) => {
   const found = await ownMessage(c);
   if (!found) return error(c, 404, "You can't delete that message");
   const mine = found.message.accountId === c.get("account").id;
-  if (!mine && !manages(found.server, found.member)) return error(c, 403, "Only its author or the server's admins can delete a message");
+  if (!mine && !manages(found.server, found.member)) return error(c, 403, "Only its author or the group's admins can delete a message");
   await deleteChatMessage(c.env.bindings.DB, found.message.id);
   c.env.activities.sendNow({ kind: "chat_message", messageId: found.message.id, action: "delete" });
   await changed(c, found.server.id, "message_deleted", { channelId: found.message.channelId, messageId: found.message.id });

@@ -208,7 +208,7 @@
   <div class="empty card">Sign in to chat.</div>
 {:else}
   <div class="chat" class:open>
-    <nav class="rail" aria-label="Servers">
+    <nav class="rail" aria-label="Groups">
       <a class="tab" href="/chat" aria-current={!serverId ? "page" : undefined} title="Direct messages" aria-label="Direct messages">
         <span class="pill"></span>
         <span class="icon-tile"><Icon name="chat" size={22} /></span>
@@ -225,18 +225,18 @@
       {#if visiting}
         <a class="tab" href={chatHref(visiting)} aria-current="page" title={visiting.name}><span class="pill"></span><Avatar src={visiting.icon} name={visiting.name} size={44} /></a>
       {/if}
-      <button class="tab action" title="New server" aria-label="New server" onclick={() => (dialog = "create")}><span class="icon-tile"><Icon name="plus" size={22} /></span></button>
-      <button class="tab action" title="Join a server" aria-label="Join a server" onclick={() => (dialog = "join")}><span class="icon-tile"><Icon name="compass" size={22} /></span></button>
+      <button class="tab action" title="New group" aria-label="New group" onclick={() => (dialog = "create")}><span class="icon-tile"><Icon name="plus" size={22} /></span></button>
+      <button class="tab action" title="Join a group" aria-label="Join a group" onclick={() => (dialog = "join")}><span class="icon-tile"><Icon name="compass" size={22} /></span></button>
     </nav>
 
     <aside class="list" aria-label={current ? `${current.name} channels` : "Direct messages"}>
       {#if current}
         <header>
-          <button class="heading" onclick={() => current?.state && (settings = true)} disabled={!current.state} aria-label="{current.name}: server settings">
+          <button class="heading" onclick={() => current?.state && (settings = true)} disabled={!current.state} aria-label="{current.name}: group settings">
             <strong>{current.name}</strong>
             <small>{current.handle}{#if !current.local} · on {current.domain}{/if}</small>
           </button>
-          {#if current.state}<button class="icon" aria-label="Server settings" onclick={() => (settings = true)}><Icon name="gear" size={19} /></button>{/if}
+          {#if current.state}<button class="icon" aria-label="Group settings" onclick={() => (settings = true)}><Icon name="gear" size={19} /></button>{/if}
         </header>
         {#if current.channels.length > 6}<input class="filter" type="search" placeholder="Find a channel" bind:value={filter} />{/if}
         <nav class="rows">
@@ -244,7 +244,7 @@
             <div class="hello">
               {#if current.description}<p>{current.description}</p>{/if}
               <p>{current.member_count} members. Join to read and write here.</p>
-              <button class="btn primary" disabled={busy} onclick={() => join(current!.handle)}>Join server</button>
+              <button class="btn primary" disabled={busy} onclick={() => join(current!.handle)}>Join group</button>
               {#if error}<p class="error">{error}</p>{/if}
             </div>
           {:else if current.state === "pending"}
@@ -268,7 +268,7 @@
           {/each}
         </nav>
       {:else if serverId && chat.loaded}
-        <div class="hello"><p>That server isn't here, or you're not in it.</p></div>
+        <div class="hello"><p>That group isn't here, or you're not in it.</p></div>
       {:else}
         <header>
           <span class="heading"><strong>Direct messages</strong></span>
@@ -293,8 +293,8 @@
                 <button class="btn" onclick={() => (dialog = "dm")}>New message</button>
               {:else}
                 <p>No chats yet.</p>
-                <p>Start a server for your friends, join one with an invite link or a handle like <code>name@instance</code>, or message someone directly.</p>
-                <button class="btn primary" onclick={() => (dialog = "create")}>New server</button>
+                <p>Start a group for your friends, join one with an invite link or a handle like <code>name@instance</code>, or message someone directly.</p>
+                <button class="btn primary" onclick={() => (dialog = "create")}>New group</button>
               {/if}
             </div>
           {/each}
@@ -319,7 +319,7 @@
       {:else}
         <div class="nothing">
           <Icon name="chat" size={40} />
-          <p>{current ? (texts.length ? "Pick a channel." : "This server has no text channels yet.") : "Pick a chat, or start one."}</p>
+          <p>{current ? (texts.length ? "Pick a channel." : "This group has no text channels yet.") : "Pick a chat, or start one."}</p>
         </div>
       {/if}
     </section>
@@ -332,17 +332,17 @@
     <div class="dialog" role="dialog" aria-modal="true">
       {#if dialog === "create"}
         <form onsubmit={create}>
-          <h2>New server</h2>
+          <h2>New group</h2>
           <p class="muted">A place to talk with channels, hosted here at {location.host}. People join from palm or from Harmony instances.</p>
-          <label>Name <input bind:value={newName} placeholder="Server name" maxlength="100" required /></label>
+          <label>Name <input bind:value={newName} placeholder="Group name" maxlength="100" required /></label>
           <label class="check"><input type="checkbox" bind:checked={newPublic} /> Public: anyone can find and join it by its handle. Otherwise people need an invite link.</label>
           {#if error}<p class="error">{error}</p>{/if}
           <div class="actions"><button type="button" class="btn" onclick={close}>Cancel</button><button class="btn primary" type="submit" disabled={busy || !newName.trim()}>Create</button></div>
         </form>
       {:else if dialog === "join"}
         <form onsubmit={(e) => join(joinQuery, e)}>
-          <h2>Join a server</h2>
-          <p class="muted">Paste an invite link, a server's address, or its handle (<code>name@instance</code>). Servers on other palm or Harmony instances ask their host to let you in.</p>
+          <h2>Join a group</h2>
+          <p class="muted">Paste an invite link, a group's address, or its handle (<code>name@instance</code>). Groups on other palm or Harmony instances ask their host to let you in.</p>
           <input bind:value={joinQuery} placeholder="Invite link or name@instance" required />
           {#if error}<p class="error">{error}</p>{/if}
           <div class="actions"><button type="button" class="btn" onclick={close}>Cancel</button><button class="btn primary" type="submit" disabled={busy || !joinQuery.trim()}>{busy ? "Looking…" : "Join"}</button></div>

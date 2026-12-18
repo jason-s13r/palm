@@ -375,7 +375,7 @@
     </div>
   </form>
 {:else}
-  <div class="readonly">{server.state === "pending" ? `Waiting for ${server.domain} to let you in…` : "Join this server to write here."}</div>
+  <div class="readonly">{server.state === "pending" ? `Waiting for ${server.domain} to let you in…` : "Join this group to write here."}</div>
 {/if}
 
 <style>

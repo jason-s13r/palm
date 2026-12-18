@@ -93,7 +93,7 @@
     }
   };
   const destroy = async () => {
-    if (!server || prompt(`Type the server's name to delete it and all its messages: ${server.name}`) !== server.name) return;
+    if (!server || prompt(`Type the group's name to delete it and all its messages: ${server.name}`) !== server.name) return;
     if (await run(() => chatApi.remove(serverId))) {
       onclose();
       router.go("/chat");
@@ -101,9 +101,9 @@
   };
 </script>
 
-<div class="sheet" role="dialog" aria-modal="true" aria-label="Server settings">
+<div class="sheet" role="dialog" aria-modal="true" aria-label="Group settings">
   <header>
-    <h2>{server?.name ?? "Server"}</h2>
+    <h2>{server?.name ?? "Group"}</h2>
     <button class="x" aria-label="Close" onclick={onclose}><Icon name="close" size={20} /></button>
   </header>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
@@ -185,9 +185,9 @@
 
     <section class="card danger-zone">
       {#if server.role === "owner" && server.local}
-        <button class="btn danger" onclick={destroy}>Delete server</button>
+        <button class="btn danger" onclick={destroy}>Delete group</button>
       {:else if server.role}
-        <button class="btn danger" onclick={leave}>Leave server</button>
+        <button class="btn danger" onclick={leave}>Leave group</button>
       {/if}
     </section>
   {/if}
