@@ -280,7 +280,7 @@
   .link { display: inline-flex; gap: 6px; align-items: center; margin-top: 8px; font-size: 14px; word-break: break-all; }
   .pic { margin-top: 10px; border-radius: var(--radius-sm); max-height: 520px; }
   .body { margin-top: 10px; }
-  .votes { margin: 8px -8px 0; }
+  .thread > .actions { margin: 8px -8px 0; }
   .on { color: var(--accent) !important; font-weight: 600; }
   .down { color: var(--danger) !important; }
   .discussion { padding: var(--pad) calc(var(--pad) + 4px) calc(var(--pad) + 4px); }
