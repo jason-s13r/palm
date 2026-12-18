@@ -278,7 +278,7 @@
         <form onsubmit={create}>
           <h2>New server</h2>
           <p class="muted">A place to talk with channels, hosted here at {location.host}. People join from palm or from Harmony instances.</p>
-          <label>Name <input bind:value={newName} placeholder="The Whānau" maxlength="100" required /></label>
+          <label>Name <input bind:value={newName} placeholder="Server name" maxlength="100" required /></label>
           <label class="check"><input type="checkbox" bind:checked={newPublic} /> Public: anyone can find and join it by its handle. Otherwise people need an invite link.</label>
           {#if error}<p class="error">{error}</p>{/if}
           <div class="actions"><button type="button" class="btn" onclick={close}>Cancel</button><button class="btn primary" type="submit" disabled={busy || !newName.trim()}>Create</button></div>
@@ -356,13 +356,13 @@
   .error { color: var(--danger); font-size: 13px; margin: 0; }
 
   .scrim { position: fixed; inset: 0; z-index: 40; background: rgb(0 0 0 / 0.35); }
-  .dialog { position: fixed; z-index: 41; left: 50%; top: 12vh; transform: translateX(-50%); width: min(440px, calc(100vw - 24px)); background: var(--surface); border-radius: var(--radius); padding: 16px; box-shadow: 0 10px 40px rgb(0 0 0 / 0.25); }
+  .dialog { position: fixed; z-index: 41; left: 12px; right: 12px; top: 12vh; margin: 0 auto; max-width: 440px; box-sizing: border-box; background: var(--surface); border-radius: var(--radius); padding: 16px; box-shadow: 0 10px 40px rgb(0 0 0 / 0.25); }
   .dialog form, .dialog > div { display: flex; flex-direction: column; gap: 10px; }
   .dialog h2 { margin: 0; font-size: 18px; }
   .dialog p { margin: 0; }
   .dialog label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; }
   .dialog label.check { flex-direction: row; align-items: flex-start; font-weight: 400; gap: 8px; }
-  .dialog input:not([type="checkbox"]) { height: 38px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0 10px; background: var(--bg); color: var(--ink); font-size: 15px; }
+  .dialog input:not([type="checkbox"]) { width: 100%; box-sizing: border-box; min-width: 0; height: 38px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0 10px; background: var(--bg); color: var(--ink); font-size: 15px; }
   .actions { display: flex; justify-content: flex-end; gap: 8px; }
   .people { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow-y: auto; }
   .people a { display: flex; align-items: center; gap: 10px; padding: 6px; border-radius: 8px; color: var(--ink); }
