@@ -278,6 +278,8 @@ export interface ThreadContext {
   community: StoredCommunity;
   subscribed: boolean;
   pending: boolean;
+  /** The creator moderates the community (palm knows its own communities' moderators). */
+  moderator?: boolean;
 }
 
 /** A link's picture type, from its extension; uploads here (pictrs) are pictures whatever their name. */
@@ -334,8 +336,8 @@ export function postView(ctx: RequestContext, p: ThreadPost, t: ThreadContext): 
     community: community(ctx, t.community),
     creator_banned_from_community: false,
     banned_from_community: false,
-    creator_is_moderator: false,
-    creator_is_admin: t.creator.role === "admin",
+    creator_is_moderator: t.moderator === true,
+    creator_is_admin: t.creator.role === "admin" && t.creator.apId === null,
     counts: {
       post_id: p.id,
       comments: p.comments,
@@ -389,8 +391,8 @@ export function commentView(ctx: RequestContext, c: ThreadComment, onPost: Threa
     },
     creator_banned_from_community: false,
     banned_from_community: false,
-    creator_is_moderator: false,
-    creator_is_admin: t.creator.role === "admin",
+    creator_is_moderator: t.moderator === true,
+    creator_is_admin: t.creator.role === "admin" && t.creator.apId === null,
     subscribed: subscribedType(t),
     saved: c.saved,
     creator_blocked: false,

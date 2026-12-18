@@ -194,11 +194,19 @@ interface Placed {
 async function contextFor(c: C, items: Placed[]) {
   const db = c.env.bindings.DB;
   const viewer = c.get("auth")?.account ?? null;
-  const [byId, communities, subscribed, following] = await Promise.all([
+  const communityIds = [...new Set(items.map((i) => i.communityId).filter((id): id is number => id !== null))].slice(0, 90);
+  const [byId, communities, subscribed, following, mods] = await Promise.all([
     accountsByIds(db, items.flatMap((i) => [i.accountId, i.ownerId ?? i.accountId])),
     communitiesByIds(db, items.map((i) => i.communityId ?? 0)),
     viewer ? subscriptions(db, viewer.id) : Promise.resolve([]),
     followStates(db, viewer?.id ?? null),
+    communityIds.length
+      ? db
+          .prepare(`SELECT community_id, account_id FROM community_mods WHERE community_id IN (${communityIds.map(() => "?").join(", ")})`)
+          .bind(...communityIds)
+          .all<{ community_id: number; account_id: number }>()
+          .then((r) => new Set(r.results.map((m) => `${m.community_id}:${m.account_id}`)))
+      : Promise.resolve(new Set<string>()),
   ]);
   const states = new Map(subscribed.map((s) => [s.id, s.pending]));
   return (item: Placed): ThreadContext | null => {
@@ -213,7 +221,7 @@ async function contextFor(c: C, items: Placed[]) {
     const community = communities.get(item.communityId);
     if (!community) return null;
     const pending = states.get(community.id);
-    return { creator, community, subscribed: pending === false, pending: pending === true };
+    return { creator, community, subscribed: pending === false, pending: pending === true, moderator: mods.has(`${community.id}:${creator.id}`) };
   };
 }
 

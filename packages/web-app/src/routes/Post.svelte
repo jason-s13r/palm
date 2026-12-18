@@ -3,6 +3,7 @@
   import { lightbox } from "../lib/lightbox.svelte.ts";
   import { untrack } from "svelte";
   import Avatar from "../components/Avatar.svelte";
+  import HumanBadge from "../components/HumanBadge.svelte";
   import Comments, { tree } from "../components/Comments.svelte";
   import Icon from "../components/Icon.svelte";
   import VideoCard from "../components/VideoCard.svelte";
@@ -10,6 +11,8 @@
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { fromLemmyPost, player, videoSpot, type Playable } from "../lib/player.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
+  import { site } from "../lib/site.svelte.ts";
+  import { personUrl } from "../lib/humans.svelte.ts";
   import { markdown } from "../lib/sanitize.ts";
   import { crossPost } from "../lib/crosspost.ts";
   import { resolveHref } from "../lib/remote.ts";
@@ -242,11 +245,15 @@
   </section>
 {:else if view}
   <article class="card thread">
-    <div class="where">
-      <a class="community" href="/c/{acctOf(view.community)}">{view.community.title || view.community.name}</a>
-      <span class="meta">!{acctOf(view.community)}</span>
-      <span class="meta">· <a href="/@{acctOf(view.creator)}">{acctOf(view.creator)}</a> · {ago(view.post.published)}</span>
-    </div>
+    <!-- As the list cards have it: who posted, in which community. -->
+    <header class="where">
+      <a href="/@{acctOf(view.creator)}" class="who"><Avatar src={view.creator.avatar} name={view.creator.display_name || view.creator.name} size={40} /></a>
+      <span class="names">
+        <span class="line1"><a href="/@{acctOf(view.creator)}" class="name">{view.creator.display_name || view.creator.name}</a><HumanBadge url={personUrl(view.creator.actor_id, site.domain)} />{#if view.creator_is_admin}<span class="role admin">admin</span>{/if}{#if view.creator_is_moderator}<span class="role mod">mod</span>{/if}<span class="muted">{" in "}</span><a class="community" href="/c/{acctOf(view.community)}">{view.community.title || view.community.name}</a></span>
+        <a class="meta" href="/c/{acctOf(view.community)}">!{acctOf(view.community)}</a>
+      </span>
+      <span class="meta when">{ago(view.post.published)}</span>
+    </header>
     <h1>{view.post.name}</h1>
     {#if view.post.url && isImageLink(view.post)}
       <!-- A picture post: the picture, whatever else the post says. -->
@@ -356,8 +363,17 @@
   .watch h2 { font-size: 16px; margin: 18px 0 8px; }
   .next { display: flex; flex-direction: column; gap: var(--gap); }
   .thread { padding: var(--pad) calc(var(--pad) + 4px); }
-  .where { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  .community { font-size: 12px; font-weight: 600; color: var(--community); }
+  .where { display: flex; align-items: center; gap: 10px; }
+  .where .who { flex-shrink: 0; }
+  .names { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+  .line1 { font-size: 15px; overflow-wrap: anywhere; }
+  .name { color: var(--ink); font-weight: 600; }
+  .names a.meta { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .where .when { align-self: flex-start; }
+  .role { margin-left: 5px; font-size: 11px; font-weight: 600; font-family: var(--mono, monospace); }
+  .role.admin { color: var(--danger, #b3261e); }
+  .role.mod { color: var(--accent); }
+  .community { font-weight: 600; color: var(--community); }
   .thread h1 { margin: 8px 0 0; font-size: 22px; line-height: 1.3; }
   .pic { margin-top: 10px; border-radius: var(--radius-sm); max-height: 520px; }
   .body { margin-top: 10px; }

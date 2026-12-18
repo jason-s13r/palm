@@ -253,6 +253,9 @@ export interface LPostView {
   my_vote?: number;
   saved: boolean;
   subscribed?: string;
+  /** The creator is an admin of their instance (palm knows its own), or moderates the community. */
+  creator_is_admin?: boolean;
+  creator_is_moderator?: boolean;
 }
 
 export interface LCommentView {
@@ -261,6 +264,8 @@ export interface LCommentView {
   post: LPost;
   counts: { score: number; child_count: number };
   my_vote?: number;
+  creator_is_admin?: boolean;
+  creator_is_moderator?: boolean;
 }
 
 export interface LCommunityView {
@@ -523,8 +528,37 @@ export const palm = {
     withdrawInvite: (code: string) => call<null>("DELETE", `/api/palm/v1/admin/invites/${encodeURIComponent(code)}`),
     spareKeys: () => get<{ count: number }>("/api/palm/v1/admin/spare-keys"),
     addSpareKeys: (keySets: ActorKeyPair[][]) => post<{ count: number }>("/api/palm/v1/admin/spare-keys", { key_sets: keySets }),
+    video: () => get<AdminVideo>("/api/palm/v1/admin/video"),
+    videoQuota: (id: string, mb: number | null) =>
+      call<{ quota_mb: number | null; quota_bytes: number }>("PUT", `/api/palm/v1/admin/people/${id}/video-quota`, { json: { mb } }),
+    retryJob: (uuid: string) => post<{ ok: true }>(`/api/palm/v1/admin/video/jobs/${encodeURIComponent(uuid)}/retry`, {}),
+    diagnostics: () => get<{ bindings: Record<string, boolean>; backlog: Record<string, number> }>("/api/palm/v1/admin/diagnostics"),
   },
 };
+
+export interface AdminVideo {
+  uploads: boolean;
+  transcoder: "stream" | "runner" | null;
+  frames: boolean;
+  default_quota_mb: number;
+  people: { id: string; username: string; used_bytes: number; videos: number; quota_mb: number | null; quota_bytes: number }[];
+  runners: { id: number; name: string; description: string | null; last_contact: string | null; created_at: string; working: number }[];
+  jobs: {
+    counts: Record<string, number>;
+    recent: {
+      uuid: string;
+      post_id: string;
+      type: string;
+      resolution: number;
+      state: string;
+      progress: number | null;
+      failures: number;
+      error: string | null;
+      runner: string | null;
+      updated_at: string | null;
+    }[];
+  };
+}
 
 export interface ActorKeyPair {
   algorithm: "RSASSA-PKCS1-v1_5" | "Ed25519";

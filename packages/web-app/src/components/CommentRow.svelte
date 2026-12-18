@@ -34,7 +34,7 @@
     <a href="/@{acctOf(view.creator)}" class="who">
       <Avatar src={view.creator.avatar} name={who} size={36} />
       <span class="names">
-        <strong>{who}<HumanBadge url={view.creator.actor_id} /></strong>
+        <strong>{who}<HumanBadge url={view.creator.actor_id} />{#if view.creator_is_admin}<span class="role admin">admin</span>{/if}{#if view.creator_is_moderator}<span class="role mod">mod</span>{/if}</strong>
         <span class="meta">@{acctOf(view.creator)}</span>
       </span>
     </a>
@@ -65,4 +65,7 @@
   .on .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .content { margin-top: 8px; display: -webkit-box; -webkit-line-clamp: 8; line-clamp: 8; -webkit-box-orient: vertical; overflow: hidden; }
   .content :global(p) { margin: 0.3em 0; }
+  .role { margin-left: 5px; font-size: 11px; font-weight: 600; font-family: var(--mono, monospace); }
+  .role.admin { color: var(--danger, #b3261e); }
+  .role.mod { color: var(--accent); }
 </style>

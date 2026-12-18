@@ -62,6 +62,7 @@
   width={size}
   height={size}
   viewBox="0 0 24 24"
+  data-icon={name}
   fill={FILLED.has(name) ? "currentColor" : "none"}
   stroke={FILLED.has(name) ? "none" : "currentColor"}
   stroke-width="1.8"

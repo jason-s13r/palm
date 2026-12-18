@@ -195,3 +195,12 @@ input, textarea, select { font: inherit; color: var(--ink); background: var(--su
   input, textarea, select { font-size: 16px !important; }
 }
 html, body { overflow-x: clip; }
+
+/* A toggle that's on (voted, favourited, saved, boosted) shows its icon filled, so it reads at a glance. */
+button[aria-pressed="true"] svg[data-icon]:not([data-icon="boost"]):not([data-icon="reply"]) {
+  fill: currentColor;
+}
+/* Boost is open lines, with nothing to fill: drawn heavier instead. */
+button[aria-pressed="true"] svg[data-icon="boost"] {
+  stroke-width: 2.8;
+}

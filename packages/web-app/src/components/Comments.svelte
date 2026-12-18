@@ -21,6 +21,7 @@
 </script>
 
 <script lang="ts">
+  import HumanBadge from "./HumanBadge.svelte";
   import Editor from "./Editor.svelte";
   import { acctOf, ago, count, lemmy } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
@@ -73,8 +74,10 @@
     <div class="head meta">
       <button class="fold" aria-label={collapsed[v.comment.id] ? "Expand thread" : "Collapse thread"} onclick={() => (collapsed[v.comment.id] = !collapsed[v.comment.id])}>[{collapsed[v.comment.id] ? "+" : "−"}]</button>
       <Avatar src={v.creator.avatar} name={v.creator.name} size={20} />
-      <a class="who" href="/@{acctOf(v.creator)}">{acctOf(v.creator)}</a>
+      <a class="who" href="/@{acctOf(v.creator)}">{acctOf(v.creator)}</a><HumanBadge url={v.creator.actor_id} />
       {#if v.creator.id === opId}<span class="op">op</span>{/if}
+      {#if v.creator_is_admin}<span class="role admin" title="An admin of {v.creator.actor_id ? new URL(v.creator.actor_id).host : 'this server'}">admin</span>{/if}
+      {#if v.creator_is_moderator}<span class="role mod" title="Moderates this community">mod</span>{/if}
       <span>· {ago(v.comment.published)}</span>
       {#if collapsed[v.comment.id] && node.children.length}<span>· {node.children.length} replies hidden</span>{/if}
     </div>
@@ -114,6 +117,9 @@
   .fold { color: var(--muted); font-family: var(--mono); }
   .who { color: var(--ink); font-weight: 600; }
   .op { color: var(--community); font-weight: 600; }
+  .role { font-weight: 600; }
+  .role.admin { color: var(--danger, #b3261e); }
+  .role.mod { color: var(--accent); }
   .content { margin: 4px 0 0; font-size: var(--text); }
   .actions { margin-left: -8px; }
   .actions button, .actions a { min-height: 30px; }

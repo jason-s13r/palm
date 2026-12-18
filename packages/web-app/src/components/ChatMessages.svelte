@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HumanBadge from "./HumanBadge.svelte";
   import { onMount, tick, untrack } from "svelte";
   import { mastodon } from "../lib/api.ts";
   import { decryptAll, encrypt, type Opened } from "../lib/e2ee.ts";
@@ -650,7 +651,7 @@
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
           <div class="bubble" class:deleted={m.deleted} class:selected={selected === m.id} class:mentioned={m.mentions_me} onclick={() => select(m)}>
             {#if !m.mine && startsRun(i) && m.account}
-              <a class="who" href="/@{m.account.acct}" style:color={nameColors[m.account.id]} onclick={(e) => e.stopPropagation()}>{m.account.display_name}{#if m.webhook}<span class="bot">bot</span>{:else}<span class="acct">@{m.account.acct}</span>{/if}</a>
+              <a class="who" href="/@{m.account.acct}" style:color={nameColors[m.account.id]} onclick={(e) => e.stopPropagation()}>{m.account.display_name}{#if m.webhook}<span class="bot">bot</span>{:else}<HumanBadge url={m.account.url} size={13} /><span class="acct">@{m.account.acct}</span>{/if}</a>
             {/if}
             {#if m.reply_to}
               <button class="quote" onclick={(e) => (e.stopPropagation(), jumpTo(m.reply_to!.id))}>

@@ -86,7 +86,7 @@
       <Avatar src={v.creator.avatar} name={v.creator.display_name || v.creator.name} size={36} />
     </a>
     <span class="names">
-      <span class="line1"><a href="/@{acctOf(v.creator)}" class="name">{v.creator.display_name || v.creator.name}</a><HumanBadge url={personUrl(v.creator.actor_id, site.domain)} />{#if showCommunity}<span class="muted">{" in "}</span><a class="community" href="/c/{acctOf(v.community)}">{v.community.title || v.community.name}</a>{/if}</span>
+      <span class="line1"><a href="/@{acctOf(v.creator)}" class="name">{v.creator.display_name || v.creator.name}</a><HumanBadge url={personUrl(v.creator.actor_id, site.domain)} />{#if v.creator_is_admin}<span class="role admin">admin</span>{/if}{#if v.creator_is_moderator}<span class="role mod">mod</span>{/if}{#if showCommunity}<span class="muted">{" in "}</span><a class="community" href="/c/{acctOf(v.community)}">{v.community.title || v.community.name}</a>{/if}</span>
       {#if showCommunity}<a class="meta" href="/c/{acctOf(v.community)}">!{acctOf(v.community)}</a>{:else}<a class="meta" href="/@{acctOf(v.creator)}">@{acctOf(v.creator)}</a>{/if}
     </span>
     <a class="meta when" href={href}>{ago(p.published)}</a>
@@ -164,4 +164,7 @@
   .votes button { padding: 0 6px !important; }
   .on { color: var(--accent) !important; font-weight: 600; }
   .down { color: var(--danger) !important; font-weight: 600; }
+  .role { margin-left: 5px; font-size: 11px; font-weight: 600; font-family: var(--mono, monospace); }
+  .role.admin { color: var(--danger, #b3261e); }
+  .role.mod { color: var(--accent); }
 </style>

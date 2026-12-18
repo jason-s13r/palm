@@ -33,11 +33,19 @@
   const href = $derived(origin && !local ? resolveHref(s.uri ?? s.url ?? "") : statusHref(s));
   const titled = $derived(!origin && !s.in_reply_to_id && /^<p><strong>[^<]+<\/strong><\/p>/.test(s.content));
   let communityPost = $state<LPostView | null>(null);
+  // Until the community post arrives, a placeholder rather than the status, which would show and then change.
+  let lookingUp = $state(false);
   $effect(() => {
     const id = s.id;
     communityPost = null;
+    lookingUp = titled;
     if (!titled) return;
-    untrack(() => lemmy.post(id).then((x) => (communityPost = x.post_view), () => undefined));
+    untrack(() =>
+      lemmy.post(id).then(
+        (x) => ((communityPost = x.post_view), (lookingUp = false)),
+        () => (lookingUp = false),
+      ),
+    );
   });
 
   // Sensitive pictures stay covered until tapped, as Mastodon's apps do.
@@ -128,6 +136,12 @@
 <!-- A direct message: shown in Chat, not here. -->
 {:else if communityPost}
 <CommunityPostCard view={communityPost} />
+{:else if lookingUp}
+<div class="card status pending" aria-busy="true" aria-label="Loading post">
+  <div class="line wide"></div>
+  <div class="line"></div>
+  <div class="line short"></div>
+</div>
 {:else}
 <article class="card status" use:tapToOpen={detail ? null : href}>
   {#if boostedBy}
@@ -271,4 +285,8 @@
   .link-card > span { display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 8px 10px 8px 0; min-width: 0; font-size: 14px; }
   .link-card > span:only-child { padding-left: 10px; }
   footer { margin: 2px -8px 0; }
+  .pending { display: flex; flex-direction: column; gap: 10px; min-height: 120px; }
+  .pending .line { height: 14px; border-radius: 7px; background: var(--sunk); width: 70%; }
+  .pending .line.wide { width: 90%; height: 18px; }
+  .pending .line.short { width: 40%; }
 </style>

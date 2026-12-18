@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HumanBadge from "../components/HumanBadge.svelte";
   import { appendUnique } from "../lib/unique.ts";
   import { untrack } from "svelte";
   import Avatar from "../components/Avatar.svelte";
@@ -58,7 +59,7 @@
       <a class="card note dm" href={directHref(n.status, auth.current?.id)}>
         <Avatar src={n.account.avatar} name={n.account.display_name || n.account.username} size={32} />
         <div class="text">
-          <strong>{n.account.display_name || n.account.username}</strong>
+          <strong>{n.account.display_name || n.account.username}</strong><HumanBadge url={n.account.url} />
           sent you a message
           <span class="meta">· {ago(n.created_at)}</span>
           <span class="excerpt muted">{textOf(n.status.content).replace(/^(@[\w.-]+(@[\w.-]+)?\s*)+/, "").slice(0, 140) || "a picture"}</span>
@@ -70,7 +71,7 @@
       <div class="card note">
         <Avatar src={n.account.avatar} name={n.account.display_name || n.account.username} size={32} />
         <div class="text">
-          <a href="/@{n.account.acct}"><strong>{n.account.display_name || n.account.username}</strong></a>
+          <a href="/@{n.account.acct}"><strong>{n.account.display_name || n.account.username}</strong><HumanBadge url={n.account.url} /></a>
           {WORDS[n.type] ?? n.type}
           <span class="meta">· {ago(n.created_at)}</span>
           {#if n.status}<a class="excerpt muted" href={statusHref(n.status)}>{textOf(n.status.content).slice(0, 140) || "a post"}</a>{/if}

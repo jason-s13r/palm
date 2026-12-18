@@ -22,6 +22,7 @@
 </script>
 
 <script lang="ts">
+  import HumanBadge from "./HumanBadge.svelte";
   import Editor from "./Editor.svelte";
   import { ago, count, mastodon, statusHref, VISIBILITY } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
@@ -83,7 +84,7 @@
     <div class="head meta">
       <button class="fold" aria-label={collapsed[s.id] ? "Expand thread" : "Collapse thread"} onclick={() => (collapsed[s.id] = !collapsed[s.id])}>[{collapsed[s.id] ? "+" : "−"}]</button>
       <Avatar src={s.account.avatar} name={s.account.display_name || s.account.username} size={20} />
-      <a class="who" href="/@{s.account.acct}">{s.account.display_name || s.account.username}</a>
+      <a class="who" href="/@{s.account.acct}">{s.account.display_name || s.account.username}</a><HumanBadge url={s.account.url} />
       {#if s.account.id === opId}<span class="op">op</span>{/if}
       <span>@{s.account.acct} · {ago(s.created_at)}</span>
       {#if s.visibility !== "public" && VISIBILITY[s.visibility]}<span class="vis" title={VISIBILITY[s.visibility]!.label} role="img" aria-label={VISIBILITY[s.visibility]!.label}><Icon name={VISIBILITY[s.visibility]!.icon} size={12} /></span>{/if}
