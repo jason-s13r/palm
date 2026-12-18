@@ -184,6 +184,9 @@ don't overlap: Lemmy's API is `/api/v3`, Mastodon's `/api/v1`, `/api/v2` and
 
 - **Work goes straight to `main`.** No PRs or feature branches for now.
 - **No session references in commits or PR text.** A Co-Authored-By line is fine.
+- **Commit messages are one line, 100 characters at most, with no body.** dispat
+  copies a commit's body into the changelog, so a body makes the release notes
+  balloon. A Co-Authored-By trailer is fine.
 - **Commits are conventional and scoped to a package folder**: `feat(core):`,
   `fix(worker):`, `feat(core,worker)!:`. Repo-wide changes use `repo`
   (`chore(repo):`, `ci(repo):`, `docs(repo):`). dispat computes versions from
