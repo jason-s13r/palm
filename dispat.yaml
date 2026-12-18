@@ -26,7 +26,9 @@ scripts:
   # Regenerates pnpm-lock.yaml after the version stage, so the release commit
   # never carries a lockfile that disagrees with the manifests beside it.
   sync-lock: pnpm install --lockfile-only
-  build-worker: pnpm build
+  # The web app is built again first: it carries the changelogs for its About
+  # page, and the build from pnpm install predates this release's notes.
+  build-worker: pnpm --filter @palm/web-app build && pnpm --filter @jason-s13r/palm-worker build
   # The worker is the one published package: a self-contained bundle with
   # @palm/* inlined, on GitHub Packages. The registry comes from the package's
   # publishConfig; the token from NODE_AUTH_TOKEN, which the release workflow
