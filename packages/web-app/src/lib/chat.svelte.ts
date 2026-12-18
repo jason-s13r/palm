@@ -29,6 +29,8 @@ export interface ChatMessage {
   attachments: { url: string; type: string; description: string | null; width: number | null; height: number | null }[];
   reply_to: { id: string; account: { acct: string; display_name: string } | null; text: string; deleted: boolean } | null;
   reactions: { emoji: string; count: number; me: boolean }[];
+  mentions_me: boolean;
+  pinned_at: string | null;
   created_at: string;
   edited_at: string | null;
   deleted: boolean;
@@ -45,6 +47,7 @@ export interface ChatChannel {
   position: number;
   url: string;
   unread?: number;
+  mentions?: number;
   last_read_id?: string;
   last_message?: ChatMessage | null;
 }
@@ -103,6 +106,7 @@ export interface ChatEvent {
   type: string;
   channel_id?: string;
   message_id?: string;
+  by?: string;
 }
 
 type Query = Record<string, string | number | undefined>;
@@ -148,6 +152,9 @@ export const chatApi = {
   edit: (id: string, content: string) => call<ChatMessage>("PATCH", `${BASE}/messages/${id}`, { content }),
   del: (id: string) => call<null>("DELETE", `${BASE}/messages/${id}`),
   react: (id: string, emoji: string) => call<ChatMessage>("POST", `${BASE}/messages/${id}/reactions`, { emoji }),
+  pins: (channel: string) => call<{ messages: ChatMessage[] }>("GET", `${BASE}/channels/${channel}/pins`),
+  pin: (id: string, on: boolean) => call<ChatMessage>(on ? "POST" : "DELETE", `${BASE}/messages/${id}/pin`),
+  typing: (channel: string) => call<null>("POST", `${BASE}/channels/${channel}/typing`),
   unreact: (id: string, emoji: string) => call<ChatMessage>("DELETE", `${BASE}/messages/${id}/reactions`, undefined, { emoji }),
   // Direct messages.
   conversations: () => call<MConversation[]>("GET", "/api/v1/conversations", undefined, { limit: 40 }),
@@ -212,6 +219,7 @@ class Chat {
       const ch = s.channels.find((c) => c.id === channelId);
       if (ch && Number(messageId) > Number(ch.last_read_id ?? 0)) {
         ch.unread = 0;
+        ch.mentions = 0;
         ch.last_read_id = messageId;
       }
     }
@@ -266,7 +274,8 @@ class Chat {
         if (data.event !== "palm.chat" || !data.payload) return;
         const event = JSON.parse(data.payload) as ChatEvent;
         for (const listener of this.#listeners) listener(event);
-        void this.refresh();
+        // Typing changes nothing in the list.
+        if (event.type !== "typing") void this.refresh();
       } catch {
         // Not ours.
       }

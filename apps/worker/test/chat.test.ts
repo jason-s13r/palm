@@ -255,3 +255,34 @@ describe("chat over federation", () => {
     expect((await me.call<{ servers: Server[] }>("GET", "")).body.servers.find((s) => s.url === groupId)).toBeUndefined();
   });
 });
+
+describe("chat: Markdown, mentions, pins and the directory", () => {
+  it("renders Markdown, links and counts mentions, pins for admins, and lists public groups", async () => {
+    const owner = await person("mdowner");
+    const pal = await person("mdpal");
+    const group = (await owner.call<Server>("POST", "/servers", { name: "Markdown", public: true })).body;
+    await pal.call("POST", "/join", { query: group.handle });
+    const channel = group.channels[0]!.id;
+
+    const sent = await owner.call<Message & { mentions_me: boolean }>("POST", `/channels/${channel}/messages`, { content: "**hi** @mdpal, see `code`" });
+    expect(sent.body.content).toContain("<strong>hi</strong>");
+    expect(sent.body.content).toContain("<code>code</code>");
+    expect(sent.body.content).toContain('href="https://palm.test/@mdpal"');
+
+    // Pal has one unread mention, and sees the message as mentioning them.
+    const list = await pal.call<{ servers: (Server & { channels: { mentions: number }[] })[] }>("GET", "");
+    expect(list.body.servers.find((s) => s.id === group.id)!.channels[0]!.mentions).toBe(1);
+    const seenByPal = await pal.call<{ messages: (Message & { mentions_me: boolean })[] }>("GET", `/channels/${channel}/messages`);
+    expect(seenByPal.body.messages[0]!.mentions_me).toBe(true);
+
+    // Pins: admins only.
+    expect((await pal.call("POST", `/messages/${sent.body.id}/pin`)).status).toBe(403);
+    expect((await owner.call<Message & { pinned_at: string | null }>("POST", `/messages/${sent.body.id}/pin`)).body.pinned_at).not.toBeNull();
+    expect((await pal.call<{ messages: Message[] }>("GET", `/channels/${channel}/pins`)).body.messages.map((m) => m.id)).toEqual([sent.body.id]);
+
+    expect((await pal.call("POST", `/channels/${channel}/typing`)).status).toBe(204);
+
+    const dir = await (await worker.fetch(`${SITE}/servers/directory`, AP)).json<{ orderedItems: { id: string }[] }>();
+    expect(dir.orderedItems.map((i) => i.id)).toContain(group.url);
+  });
+});

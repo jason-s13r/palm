@@ -190,6 +190,8 @@ export type FederationTask =
   | { kind: "chat_message"; messageId: number; action: "create" | "update" | "delete" }
   /** Someone here reacting to a chat message, or taking it back. */
   | { kind: "chat_reaction"; messageId: number; accountId: number; emoji: string; apId: string; undo: boolean }
+  /** A message pinned to (or taken from) its channel in a group here: to the member instances. */
+  | { kind: "chat_pinned"; messageId: number; pinned: boolean }
   /** Someone here joining a server on another instance (a Join to its Group). */
   | { kind: "chat_join"; serverId: number; accountId: number; invite: string | null }
   /** Someone here leaving a server on another instance (a Leave). */

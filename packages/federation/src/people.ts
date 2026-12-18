@@ -235,7 +235,8 @@ builder.setNodeInfoDispatcher("/nodeinfo/2.1", async (ctx) => ({
   metadata: {
     nodeName: ctx.data.config.instance.name,
     palm: { version: ctx.data.version },
-    features: ["discord_like_servers", "emoji_reactions", "mastodon_compatible"],
+    features: ["discord_like_servers", "emoji_reactions", "mastodon_compatible", "server_directory"],
+    serverDirectory: `https://${ctx.data.domain.domain}/servers/directory`,
   },
 }));
 

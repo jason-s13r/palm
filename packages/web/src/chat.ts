@@ -1,4 +1,4 @@
-import { textToHtml, urls, type RequestContext } from "@palm/core";
+import { escapeHtml, markdownToHtml, mentionsIn, urls, type RequestContext } from "@palm/core";
 import {
   accountById,
   accountsByIds,
@@ -12,6 +12,11 @@ import {
   chatMember,
   chatMemberHosts,
   chatMembers,
+  chatMentionedIds,
+  chatPins,
+  setChatMentions,
+  setChatPinned,
+  accountByHandle,
   chatMessageById,
   chatMessagesByIds,
   chatMessagesIn,
@@ -111,7 +116,7 @@ function accountView(ctx: RequestContext, a: Account) {
   };
 }
 
-const channelView = (ch: ChatChannel, extra: { unread?: number; last_read_id?: number; last?: unknown } = {}) => ({
+const channelView = (ch: ChatChannel, extra: { unread?: number; mentions?: number; last_read_id?: number; last?: unknown } = {}) => ({
   id: String(ch.id),
   server_id: String(ch.serverId),
   name: ch.name,
@@ -120,7 +125,7 @@ const channelView = (ch: ChatChannel, extra: { unread?: number; last_read_id?: n
   category_id: ch.categoryId ? String(ch.categoryId) : null,
   position: ch.position,
   url: ch.apId,
-  ...("unread" in extra ? { unread: extra.unread ?? 0, last_read_id: String(extra.last_read_id ?? 0) } : {}),
+  ...("unread" in extra ? { unread: extra.unread ?? 0, mentions: extra.mentions ?? 0, last_read_id: String(extra.last_read_id ?? 0) } : {}),
   ...("last" in extra ? { last_message: extra.last ?? null } : {}),
 });
 
@@ -151,6 +156,7 @@ async function messageViews(c: C, messages: ChatMessage[]) {
   const replies = await chatMessagesByIds(db, replyIds);
   const authors = await accountsByIds(db, [...new Set([...messages.map((m) => m.accountId), ...[...replies.values()].map((r) => r.accountId)])]);
   const reactions = await chatReactionsFor(db, messages.map((m) => m.id), me.id);
+  const mentioned = await chatMentionedIds(db, messages.map((m) => m.id));
   return messages.map((m) => {
     const author = authors.get(m.accountId);
     const reply = m.replyTo ? replies.get(m.replyTo) : undefined;
@@ -173,6 +179,8 @@ async function messageViews(c: C, messages: ChatMessage[]) {
           }
         : null,
       reactions: reactions.get(m.id) ?? [],
+      mentions_me: mentioned.get(m.id)?.includes(me.id) ?? false,
+      pinned_at: iso(m.pinnedAt),
       created_at: iso(m.createdAt),
       edited_at: iso(m.editedAt),
       deleted: m.deleted,
@@ -209,6 +217,44 @@ async function writable(c: C, channelId: number | null) {
 const changed = (c: C, serverId: number, type: string, extra: { channelId?: number; messageId?: number } = {}) =>
   emitChatEvent(c.env.bindings.DB, { serverId, type, ...extra });
 
+/**
+ * A message's text as HTML: Markdown, as Harmony writes it, with @mentions of
+ * people palm knows linked to them. Returns the people mentioned too.
+ */
+async function render(c: C, source: string): Promise<{ html: string; mentioned: Account[] }> {
+  const db = c.env.bindings.DB;
+  const domain = c.env.domain.domain;
+  const links = new Map<string, string>();
+  const mentioned: Account[] = [];
+  for (const handle of mentionsIn(source).slice(0, 20)) {
+    const [name, host] = handle.split("@");
+    const account = await accountByHandle(db, name!, (host ?? domain).toLowerCase()).catch(() => null);
+    if (!account || account.deleted || (host === undefined && account.apId)) continue;
+    mentioned.push(account);
+    links.set(handle.toLowerCase(), account.apId ? (account.profileUrl ?? account.apId) : `https://${domain}/@${account.username}`);
+  }
+  if (!source.trim()) return { html: "", mentioned };
+  // Mentions are linked in the text between tags, outside links and code.
+  let inside = 0;
+  const html = markdownToHtml(source)
+    .split(/(<[^>]+>)/)
+    .map((part) => {
+      if (part.startsWith("<")) {
+        if (/^<(a|code|pre)\b/i.test(part)) inside++;
+        else if (/^<\/(a|code|pre)>/i.test(part)) inside = Math.max(0, inside - 1);
+        return part;
+      }
+      if (inside) return part;
+      return part.replace(/(^|[^\w@])@([\w.-]+(?:@[\w.-]+\.\w+)?)/g, (match, before: string, handle: string) => {
+        const url = links.get(handle.toLowerCase());
+        if (!url) return match;
+        return `${before}<span class="h-card"><a href="${escapeHtml(url)}" class="u-url mention" rel="nofollow noopener" target="_blank">@<span>${escapeHtml(handle.split("@")[0]!)}</span></a></span>`;
+      });
+    })
+    .join("");
+  return { html, mentioned };
+}
+
 const sluggify = (name: string) =>
   name
     .toLowerCase()
@@ -233,7 +279,7 @@ chatApi.get("/", async (c) => {
     servers: mine.map(({ server, member }) => ({
       ...serverView(server, member),
       channels: (channelsBy.get(server.id) ?? []).map((ch) =>
-        ch.kind === "text" ? channelView(ch, { unread: unread.get(ch.id)?.unread ?? 0, last_read_id: unread.get(ch.id)?.lastReadId ?? 0, last: lastViews.get(String(ch.id)) ?? null }) : channelView(ch),
+        ch.kind === "text" ? channelView(ch, { unread: unread.get(ch.id)?.unread ?? 0, mentions: unread.get(ch.id)?.mentions ?? 0, last_read_id: unread.get(ch.id)?.lastReadId ?? 0, last: lastViews.get(String(ch.id)) ?? null }) : channelView(ch),
       ),
     })),
   });
@@ -544,16 +590,18 @@ chatApi.post("/channels/:id/messages", async (c) => {
   if (attachments === null) return error(c, 422, "Those attachments can't be used");
   if (!content.trim() && !attachments.length) return error(c, 422, "A message needs some text or a picture");
   const reply = input.reply_to ? await chatMessageById(db, num(String(input.reply_to)) ?? -1) : null;
+  const rendered = await render(c, content);
   const message = await createChatMessage(db, {
     apId: urls.chatMessage(me.domain, crypto.randomUUID()),
     serverId: found.server.id,
     channelId: found.channel.id,
     accountId: me.id,
     source: content,
-    contentHtml: content.trim() ? textToHtml(content) : "",
+    contentHtml: rendered.html,
     replyTo: reply && reply.channelId === found.channel.id ? reply.id : null,
     attachments,
   });
+  if (rendered.mentioned.length) await setChatMentions(db, message!.id, rendered.mentioned.map((a) => a.id));
   await markChatRead(db, me.id, found.channel.id, message!.id);
   c.env.activities.sendNow({ kind: "chat_message", messageId: message!.id, action: "create" });
   await changed(c, found.server.id, "message", { channelId: found.channel.id, messageId: message!.id });
@@ -586,7 +634,9 @@ chatApi.patch("/messages/:id", async (c) => {
   const input = await body<{ content: string }>(c);
   const content = typeof input.content === "string" ? input.content.replace(/\s+$/, "").slice(0, MAX_MESSAGE) : "";
   if (!content.trim() && !found.message.attachments.length) return error(c, 422, "A message needs some text");
-  await editChatMessage(c.env.bindings.DB, found.message.id, content, content.trim() ? textToHtml(content) : "");
+  const rendered = await render(c, content);
+  await editChatMessage(c.env.bindings.DB, found.message.id, content, rendered.html);
+  await setChatMentions(c.env.bindings.DB, found.message.id, rendered.mentioned.map((a) => a.id));
   c.env.activities.sendNow({ kind: "chat_message", messageId: found.message.id, action: "update" });
   await changed(c, found.server.id, "message_updated", { channelId: found.message.channelId, messageId: found.message.id });
   return c.json((await messageViews(c, [(await chatMessageById(c.env.bindings.DB, found.message.id))!]))[0]);
@@ -630,4 +680,34 @@ chatApi.delete("/messages/:id/reactions", async (c) => {
     await changed(c, found.server.id, "reaction", { channelId: found.message.channelId, messageId: found.message.id });
   }
   return c.json((await messageViews(c, [found.message]))[0]);
+});
+
+// --- pins and typing ------------------------------------------------------------
+
+chatApi.get("/channels/:id/pins", async (c) => {
+  const db = c.env.bindings.DB;
+  const channel = await chatChannelById(db, num(c.req.param("id")) ?? -1);
+  if (!channel || channel.removed || !(await seen(c, channel.serverId))) return error(c, 404, "There's no such channel");
+  return c.json({ messages: await messageViews(c, await chatPins(db, channel.id)) });
+});
+
+for (const [method, pinned] of [["post", true], ["delete", false]] as const) {
+  chatApi[method]("/messages/:id/pin", async (c) => {
+    const found = await ownMessage(c);
+    if (!found) return error(c, 404, "There's no such message");
+    if (!manages(found.server, found.member)) return error(c, 403, "Only the group's admins can pin messages");
+    await setChatPinned(c.env.bindings.DB, found.message.id, pinned);
+    c.env.activities.sendNow({ kind: "chat_pinned", messageId: found.message.id, pinned });
+    await changed(c, found.server.id, "pins", { channelId: found.message.channelId, messageId: found.message.id });
+    return c.json((await messageViews(c, [(await chatMessageById(c.env.bindings.DB, found.message.id))!]))[0]);
+  });
+}
+
+/** Someone typing in a channel: the others here watching it hear of it (it isn't federated, as in Harmony). */
+chatApi.post("/channels/:id/typing", async (c) => {
+  const found = await writable(c, num(c.req.param("id")));
+  if (!found) return error(c, 404, "You can't write in that channel");
+  const me = c.get("account");
+  await emitChatEvent(c.env.bindings.DB, { serverId: found.server.id, type: "typing", channelId: found.channel.id, by: me.id });
+  return c.body(null, 204);
 });

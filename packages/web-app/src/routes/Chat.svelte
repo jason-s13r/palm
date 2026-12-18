@@ -77,6 +77,13 @@
   });
 
   const unreadIn = (s: ChatServer) => s.channels.reduce((n, c) => n + (c.unread ?? 0), 0);
+  const mentionsIn = (s: ChatServer) => s.channels.reduce((n, c) => n + (c.mentions ?? 0), 0);
+  // Public groups here, offered in the join dialog.
+  let directory = $state<ChatServer[]>([]);
+  $effect(() => {
+    if (dialog !== "join") return;
+    untrack(() => chatApi.directory().then((d) => (directory = d.servers.filter((s) => !chat.servers.some((x) => x.id === s.id))), () => (directory = [])));
+  });
   const dmUnread = $derived(chat.conversations.filter((c) => c.unread && c.accounts.length === 1).length);
 
   /** Channels in order, each under its category (uncategorised first). */
@@ -219,7 +226,7 @@
         <a class="tab" href={chatHref(s)} aria-current={s.id === serverId ? "page" : undefined} title={s.name} aria-label={s.name} class:pending={s.state === "pending"}>
           <span class="pill" class:dot={unreadIn(s) > 0}></span>
           <Avatar src={s.icon} name={s.name} size={44} />
-          {#if unreadIn(s)}<span class="badge">{unreadIn(s) > 99 ? "99+" : unreadIn(s)}</span>{/if}
+          {#if mentionsIn(s)}<span class="badge">@{mentionsIn(s) > 1 ? mentionsIn(s) : ""}</span>{:else if unreadIn(s)}<span class="badge quiet">{unreadIn(s) > 99 ? "99+" : unreadIn(s)}</span>{/if}
         </a>
       {/each}
       {#if visiting}
@@ -258,7 +265,7 @@
                   <span class="hash"><Icon name="hash" size={18} /></span>
                   <span class="body">
                     <span class="line"><strong>{c.name}</strong>{#if c.last_message}<time>{ago(c.last_message.created_at)}</time>{/if}</span>
-                    {#if preview(c)}<span class="line"><span class="preview">{preview(c)}</span>{#if c.unread}<span class="count">{c.unread > 98 ? "99+" : c.unread}</span>{/if}</span>{/if}
+                    {#if preview(c)}<span class="line"><span class="preview">{preview(c)}</span>{#if c.mentions}<span class="count at" title="Mentions you">@</span>{/if}{#if c.unread}<span class="count">{c.unread > 98 ? "99+" : c.unread}</span>{/if}</span>{/if}
                   </span>
                 </a>
               {:else}
@@ -345,6 +352,14 @@
           <p class="muted">Paste an invite link, a group's address, or its handle (<code>name@instance</code>). Groups on other palm or Harmony instances ask their host to let you in.</p>
           <input bind:value={joinQuery} placeholder="Invite link or name@instance" required />
           {#if error}<p class="error">{error}</p>{/if}
+          {#if directory.length}
+            <h3 class="dir">Public groups on {location.host}</h3>
+            <ul class="people">
+              {#each directory as s (s.id)}
+                <li><button type="button" class="dir-row" onclick={() => join(s.handle)}><Avatar src={s.icon} name={s.name} size={32} /><span><strong>{s.name}</strong><small>{s.member_count} members{#if s.description} · {s.description}{/if}</small></span></button></li>
+              {/each}
+            </ul>
+          {/if}
           <div class="actions"><button type="button" class="btn" onclick={close}>Cancel</button><button class="btn primary" type="submit" disabled={busy || !joinQuery.trim()}>{busy ? "Looking…" : "Join"}</button></div>
         </form>
       {:else}
@@ -384,6 +399,7 @@
   .tab:hover .pill { height: 20px; }
   .tab[aria-current="page"] .pill { height: 36px; }
   .badge { position: absolute; right: 8px; bottom: -2px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--badge); color: #fff; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 0 0 3px var(--sunk); }
+  .badge.quiet { background: var(--ink-2); }
   .tab.pending { opacity: 0.55; }
   .sep { width: 32px; border-top: 2px solid var(--line); flex-shrink: 0; }
 
@@ -412,6 +428,7 @@
   .line time { color: var(--muted); font-size: 12px; }
   .preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }
   .count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; }
+  .count.at { background: var(--badge); color: #fff; }
   .count.dotted { min-width: 10px; width: 10px; height: 10px; padding: 0; }
   .hello { padding: 16px; color: var(--muted); font-size: 14px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; margin: 0; }
   .hello p { margin: 0; }
@@ -445,6 +462,11 @@
   .people a:hover { background: var(--chip); text-decoration: none; }
   .people span { display: flex; flex-direction: column; }
   .people small { color: var(--muted); }
+  .dir { margin: 6px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); }
+  .dir-row { display: flex; align-items: center; gap: 10px; padding: 6px; border-radius: 8px; color: var(--ink); width: 100%; text-align: left; }
+  .dir-row:hover { background: var(--chip); }
+  .dir-row span { display: flex; flex-direction: column; min-width: 0; }
+  .dir-row small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   @media (max-width: 1000px) { .chat { grid-template-columns: 72px 220px minmax(0, 1fr); } }
   @media (max-width: 760px) {

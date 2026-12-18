@@ -79,6 +79,7 @@ export interface ChatMessage {
   createdAt: number;
   editedAt: number | null;
   deleted: boolean;
+  pinnedAt: number | null;
 }
 
 export interface ChatInvite {
@@ -204,6 +205,7 @@ interface MessageRow {
   created_at: number;
   edited_at: number | null;
   deleted: number;
+  pinned_at: number | null;
 }
 
 const toMessage = (r: MessageRow): ChatMessage => ({
@@ -219,6 +221,7 @@ const toMessage = (r: MessageRow): ChatMessage => ({
   createdAt: r.created_at,
   editedAt: r.edited_at,
   deleted: r.deleted === 1,
+  pinnedAt: r.pinned_at ?? null,
 });
 
 interface InviteRow {
@@ -841,22 +844,61 @@ export async function markChatRead(db: D1Database, accountId: number, channelId:
     .run();
 }
 
-/** Unread messages from others in each channel (counted to 99), and where reading left off. */
-export async function chatUnread(db: D1Database, accountId: number, channelIds: number[]): Promise<Map<number, { unread: number; lastReadId: number }>> {
-  const out = new Map<number, { unread: number; lastReadId: number }>();
+/** Unread messages from others in each channel (counted to 99), those mentioning the person, and where reading left off. */
+export async function chatUnread(
+  db: D1Database,
+  accountId: number,
+  channelIds: number[],
+): Promise<Map<number, { unread: number; mentions: number; lastReadId: number }>> {
+  const out = new Map<number, { unread: number; mentions: number; lastReadId: number }>();
   if (!channelIds.length) return out;
   const { results } = await db
     .prepare(
       `SELECT c.id AS channel_id, COALESCE(r.last_read_id, 0) AS last_read_id,
          (SELECT COUNT(*) FROM (SELECT 1 FROM chat_messages m WHERE m.channel_id = c.id AND m.id > COALESCE(r.last_read_id, 0)
-            AND m.account_id != ?1 AND m.deleted = 0 LIMIT 99)) AS unread
+            AND m.account_id != ?1 AND m.deleted = 0 LIMIT 99)) AS unread,
+         (SELECT COUNT(*) FROM (SELECT 1 FROM chat_mentions x JOIN chat_messages m ON m.id = x.message_id
+            WHERE x.account_id = ?1 AND m.channel_id = c.id AND m.id > COALESCE(r.last_read_id, 0) AND m.deleted = 0 LIMIT 99)) AS mentions
        FROM chat_channels c LEFT JOIN chat_reads r ON r.channel_id = c.id AND r.account_id = ?1
        WHERE c.id IN (${channelIds.map((_, i) => `?${i + 2}`).join(", ")})`,
     )
     .bind(accountId, ...channelIds)
-    .all<{ channel_id: number; last_read_id: number; unread: number }>();
-  for (const r of results) out.set(r.channel_id, { unread: r.unread, lastReadId: r.last_read_id });
+    .all<{ channel_id: number; last_read_id: number; unread: number; mentions: number }>();
+  for (const r of results) out.set(r.channel_id, { unread: r.unread, mentions: r.mentions, lastReadId: r.last_read_id });
   return out;
+}
+
+// --- mentions and pins ------------------------------------------------------------
+
+export async function setChatMentions(db: D1Database, messageId: number, accountIds: number[]): Promise<void> {
+  const unique = [...new Set(accountIds)];
+  const statements = [db.prepare("DELETE FROM chat_mentions WHERE message_id = ?").bind(messageId)];
+  for (const id of unique) statements.push(db.prepare("INSERT OR IGNORE INTO chat_mentions (message_id, account_id) VALUES (?, ?)").bind(messageId, id));
+  await db.batch(statements);
+}
+
+export async function chatMentionedIds(db: D1Database, messageIds: number[]): Promise<Map<number, number[]>> {
+  const out = new Map<number, number[]>();
+  if (!messageIds.length) return out;
+  const { results } = await db
+    .prepare(`SELECT message_id, account_id FROM chat_mentions WHERE message_id IN (${messageIds.map(() => "?").join(", ")})`)
+    .bind(...messageIds)
+    .all<{ message_id: number; account_id: number }>();
+  for (const r of results) out.set(r.message_id, [...(out.get(r.message_id) ?? []), r.account_id]);
+  return out;
+}
+
+export async function setChatPinned(db: D1Database, messageId: number, pinned: boolean): Promise<void> {
+  await db.prepare("UPDATE chat_messages SET pinned_at = ? WHERE id = ?").bind(pinned ? now() : null, messageId).run();
+}
+
+/** A channel's pinned messages, newest pin first. */
+export async function chatPins(db: D1Database, channelId: number): Promise<ChatMessage[]> {
+  const { results } = await db
+    .prepare("SELECT * FROM chat_messages WHERE channel_id = ? AND pinned_at IS NOT NULL AND deleted = 0 ORDER BY pinned_at DESC LIMIT 50")
+    .bind(channelId)
+    .all<MessageRow>();
+  return results.map(toMessage);
 }
 
 // --- events -------------------------------------------------------------------
@@ -868,6 +910,8 @@ export interface ChatEvent {
   type: string;
   channelId?: number;
   messageId?: number;
+  /** Who did it, for typing. */
+  by?: number;
   /** Only these people; every local member when absent. */
   accounts?: number[];
 }

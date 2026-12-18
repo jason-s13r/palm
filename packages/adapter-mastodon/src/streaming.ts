@@ -177,6 +177,7 @@ onChatEvent(async (db, e) => {
     type: e.type,
     ...(e.channelId ? { channel_id: String(e.channelId) } : {}),
     ...(e.messageId ? { message_id: String(e.messageId) } : {}),
+    ...(e.by ? { by: String(e.by) } : {}),
   });
   publish(ctx, { accounts, stream: "palm:chat", event: "palm.chat", payload });
 });

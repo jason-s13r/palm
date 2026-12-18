@@ -1211,6 +1211,26 @@ CREATE TABLE IF NOT EXISTS chat_reads (
 )
 `,
   },
+  {
+    version: 43,
+    name: "chat mentions and pins",
+    // Who a chat message mentions (for their unread-mention counts and the
+    // Mention tags it federates with), and when a message was pinned to its
+    // channel.
+    sql: `
+ALTER TABLE chat_messages ADD COLUMN pinned_at INTEGER
+;
+CREATE INDEX IF NOT EXISTS chat_messages_pinned ON chat_messages (channel_id, pinned_at) WHERE pinned_at IS NOT NULL
+;
+CREATE TABLE IF NOT EXISTS chat_mentions (
+  message_id INTEGER NOT NULL,
+  account_id INTEGER NOT NULL,
+  PRIMARY KEY (message_id, account_id)
+)
+;
+CREATE INDEX IF NOT EXISTS chat_mentions_account ON chat_mentions (account_id, message_id)
+`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

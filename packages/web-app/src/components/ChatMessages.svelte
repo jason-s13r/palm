@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { mastodon } from "../lib/api.ts";
-  import { chat, chatApi, type ChatChannel, type ChatMessage, type ChatServer } from "../lib/chat.svelte.ts";
+  import { chat, chatApi, type ChatAccount, type ChatChannel, type ChatMessage, type ChatServer } from "../lib/chat.svelte.ts";
+  import { auth } from "../lib/auth.svelte.ts";
   import { sanitize } from "../lib/sanitize.ts";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
@@ -27,6 +28,59 @@
   let input = $state<HTMLTextAreaElement>();
   let fileInput = $state<HTMLInputElement>();
   let atBottom = true;
+
+  // People in the group, for @-autocomplete and naming who's typing.
+  let members = $state<ChatAccount[]>([]);
+  let pins = $state<ChatMessage[]>([]);
+  let showPins = $state(false);
+  /** Who's typing, by account ID, until when. */
+  let typers = $state<Record<string, number>>({});
+  let now = $state(Date.now());
+  let lastTyped = 0;
+  let suggest = $state<ChatAccount[]>([]);
+  let suggestAt = -1;
+
+  const nameOf = (id: string) => {
+    const m = members.find((a) => a.id === id) ?? messages.find((x) => x.account?.id === id)?.account;
+    return m?.display_name ?? "Someone";
+  };
+  const typing = $derived(Object.entries(typers).filter(([, until]) => until > now).map(([id]) => nameOf(id)));
+
+  async function loadPins() {
+    pins = (await chatApi.pins(channel.id).catch(() => ({ messages: [] }))).messages;
+  }
+
+  /** Tells the others, at most every few seconds, that this person is typing. */
+  function typed() {
+    if (Date.now() - lastTyped < 3000 || !text.trim()) return;
+    lastTyped = Date.now();
+    void chatApi.typing(channel.id).catch(() => undefined);
+  }
+
+  /** @-autocomplete: the people whose name starts with what's after the @ before the caret. */
+  function findMention() {
+    const caret = input?.selectionStart ?? text.length;
+    const m = /(^|\s)@([\w.-]*)$/.exec(text.slice(0, caret));
+    if (!m) {
+      suggest = [];
+      return;
+    }
+    suggestAt = caret - m[2]!.length - 1;
+    const q = m[2]!.toLowerCase();
+    const me = auth.current?.id;
+    suggest = members.filter((a) => a.id !== me && (a.username.toLowerCase().startsWith(q) || a.display_name.toLowerCase().startsWith(q))).slice(0, 6);
+  }
+
+  function pickMention(a: ChatAccount) {
+    const caret = input?.selectionStart ?? text.length;
+    text = `${text.slice(0, suggestAt)}@${a.acct} ${text.slice(caret)}`;
+    suggest = [];
+    void tick().then(() => {
+      const at = suggestAt + a.acct.length + 2;
+      input?.focus();
+      input?.setSelectionRange(at, at);
+    });
+  }
 
   const newest = () => messages.at(-1)?.id;
 
@@ -100,8 +154,19 @@
 
   onMount(() => {
     void load();
+    void loadPins();
+    chatApi.server(server.id).then((s) => (members = s.members.flatMap((m) => (m.account ? [m.account] : [])))).catch(() => undefined);
+    const tickTyping = setInterval(() => (now = Date.now()), 1000);
     const off = chat.on((e) => {
-      if (e.channel_id === channel.id) void catchUp(e.type === "message" ? undefined : e.message_id);
+      if (e.channel_id !== channel.id) return;
+      if (e.type === "typing") {
+        if (e.by && e.by !== auth.current?.id) typers = { ...typers, [e.by]: Date.now() + 6000 };
+        return;
+      }
+      if (e.type === "pins") void loadPins();
+      // A new message from someone ends their typing.
+      if (e.type === "message") typers = {};
+      void catchUp(e.type === "message" ? undefined : e.message_id);
     });
     // Without the streaming socket, look for new messages every few seconds.
     const poll = setInterval(() => {
@@ -112,6 +177,7 @@
     return () => {
       off();
       clearInterval(poll);
+      clearInterval(tickTyping);
       document.removeEventListener("visibilitychange", visible);
     };
   });
@@ -149,6 +215,11 @@
   }
 
   function keydown(e: KeyboardEvent) {
+    if (suggest.length && (e.key === "Enter" || e.key === "Tab")) {
+      e.preventDefault();
+      pickMention(suggest[0]!);
+      return;
+    }
     // Enter sends; Shift+Enter is a new line (on phones the keyboard's return is a new line).
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) void send(e);
     if (e.key === "Escape") {
@@ -221,6 +292,17 @@
     messages = messages.map((x) => (x.id === m.id ? { ...x, deleted: true, content: "", text: "", attachments: [], reactions: [] } : x));
   }
 
+  async function pin(m: ChatMessage) {
+    selected = null;
+    try {
+      const updated = await chatApi.pin(m.id, !m.pinned_at);
+      messages = messages.map((x) => (x.id === updated.id ? updated : x));
+      await loadPins();
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
+
   async function toggle(m: ChatMessage, emoji: string) {
     picking = null;
     selected = null;
@@ -264,6 +346,18 @@
   const firstUnread = $derived(unreadFrom ? messages.find((m) => Number(m.id) > Number(unreadFrom) && !m.mine)?.id : undefined);
 </script>
 
+{#if pins.length}
+  <div class="pinbar">
+    <button onclick={() => (showPins = !showPins)} aria-expanded={showPins}>📌 {pins.length} pinned {pins.length === 1 ? "message" : "messages"}</button>
+    {#if showPins}
+      <ul>
+        {#each pins as p (p.id)}
+          <li><button onclick={() => ((showPins = false), jumpTo(p.id))}><strong>{p.account?.display_name ?? ""}</strong> {p.text || "Picture"}</button></li>
+        {/each}
+      </ul>
+    {/if}
+  </div>
+{/if}
 <div class="messages" bind:this={scroller} onscroll={onScroll}>
   {#if loading}
     <p class="note">Loading…</p>
@@ -290,7 +384,7 @@
         {/if}
         <div class="stack">
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-          <div class="bubble" class:deleted={m.deleted} class:selected={selected === m.id} onclick={() => select(m)}>
+          <div class="bubble" class:deleted={m.deleted} class:selected={selected === m.id} class:mentioned={m.mentions_me} onclick={() => select(m)}>
             {#if !m.mine && startsRun(i) && m.account}
               <a class="who" href="/@{m.account.acct}" onclick={(e) => e.stopPropagation()}>{m.account.display_name}<span class="acct">@{m.account.acct}</span></a>
             {/if}
@@ -315,7 +409,7 @@
               {/each}
               {#if m.content}<div class="text">{@html sanitize(m.content)}</div>{/if}
             {/if}
-            <span class="meta">{#if m.edited_at}edited · {/if}{time(m.created_at)}</span>
+            <span class="meta">{#if m.pinned_at}📌 {/if}{#if m.edited_at}edited · {/if}{time(m.created_at)}</span>
           </div>
           {#if m.reactions.length}
             <div class="reactions">
@@ -330,6 +424,7 @@
               <button onclick={() => (picking = picking === m.id ? null : m.id)} aria-label="More reactions"><Icon name="smile" size={18} /></button>
               {#if canWrite}<button onclick={() => startReply(m)} aria-label="Reply"><Icon name="reply" size={18} /></button>{/if}
               {#if m.mine}<button onclick={() => startEdit(m)} aria-label="Edit"><Icon name="edit" size={18} /></button>{/if}
+              {#if canModerate && server.local}<button onclick={() => pin(m)} aria-label={m.pinned_at ? "Unpin" : "Pin"} title={m.pinned_at ? "Unpin" : "Pin"}>{m.pinned_at ? "📍" : "📌"}</button>{/if}
               {#if m.mine || canModerate}<button class="danger" onclick={() => remove(m)} aria-label="Delete"><Icon name="trash" size={18} /></button>{/if}
             </div>
             {#if picking === m.id}
@@ -347,6 +442,14 @@
 
 {#if canWrite}
   <form class="composer" onsubmit={send}>
+    {#if typing.length}<p class="typing">{typing.length === 1 ? `${typing[0]} is typing…` : `${typing.slice(0, 2).join(" and ")}${typing.length > 2 ? " and others" : ""} are typing…`}</p>{/if}
+    {#if suggest.length}
+      <ul class="suggest" role="listbox">
+        {#each suggest as a (a.id)}
+          <li><button type="button" onclick={() => pickMention(a)}><img src={a.avatar} alt="" /><strong>{a.display_name}</strong><span>@{a.acct}</span></button></li>
+        {/each}
+      </ul>
+    {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     {#if replyTo || editing}
       <div class="context">
@@ -370,7 +473,7 @@
         <button type="button" class="tool" aria-label="Attach a picture" disabled={uploading || files.length >= 4} onclick={() => fileInput?.click()}><Icon name="clip" size={20} /></button>
         <input bind:this={fileInput} type="file" accept="image/*,video/*" multiple hidden onchange={attach} />
       {/if}
-      <textarea bind:this={input} bind:value={text} rows="1" placeholder={uploading ? "Uploading…" : `Message #${channel.name}`} oninput={resize} onkeydown={keydown} maxlength="4000"></textarea>
+      <textarea bind:this={input} bind:value={text} rows="1" placeholder={uploading ? "Uploading…" : `Message #${channel.name}`} oninput={() => (resize(), typed(), findMention())} onclick={findMention} onkeydown={keydown} maxlength="4000"></textarea>
       <button class="send" type="submit" aria-label={editing ? "Save" : "Send"} disabled={sending || uploading || (!text.trim() && !files.length)}><Icon name={editing ? "edit" : "send"} size={20} /></button>
     </div>
   </form>
@@ -405,6 +508,25 @@
   .mine .bubble { background: var(--accent-soft); border-color: transparent; }
   .mine.run-end .bubble { border-bottom-right-radius: 4px; }
   .bubble.selected { box-shadow: 0 0 0 2px var(--accent); }
+  .bubble.mentioned { border-left: 3px solid var(--warn, #c9a227); background: color-mix(in srgb, var(--warn, #c9a227) 10%, var(--surface)); }
+  .text :global(pre) { background: var(--sunk); padding: 6px 8px; border-radius: 6px; overflow-x: auto; margin: 4px 0; font-size: 13px; }
+  .text :global(code) { font-family: var(--mono); font-size: 0.9em; }
+  .text :global(:not(pre) > code) { background: var(--sunk); padding: 1px 4px; border-radius: 4px; }
+  .text :global(blockquote) { margin: 4px 0; padding-left: 8px; border-left: 3px solid var(--line); color: var(--ink-2); }
+  .text :global(ul), .text :global(ol) { margin: 2px 0; padding-left: 20px; }
+  .text :global(h1), .text :global(h2), .text :global(h3) { font-size: 1.05em; margin: 4px 0; }
+  .text :global(.mention) { font-weight: 600; }
+  .pinbar { border-bottom: 1px solid var(--line); background: var(--surface); position: relative; z-index: 2; }
+  .pinbar > button { width: 100%; text-align: left; padding: 8px 14px; font-size: 13px; color: var(--ink-2); }
+  .pinbar ul { list-style: none; margin: 0; padding: 0 0 6px; max-height: 40vh; overflow-y: auto; }
+  .pinbar li button { width: 100%; text-align: left; padding: 6px 14px; font-size: 14px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pinbar li button:hover { background: var(--sunk); }
+  .typing { margin: 0 0 4px 6px; font-size: 12px; color: var(--muted); font-style: italic; }
+  .suggest { list-style: none; margin: 0 0 6px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: 0 4px 16px rgb(0 0 0 / 0.08); }
+  .suggest button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border-radius: 6px; text-align: left; color: var(--ink); }
+  .suggest button:hover { background: var(--chip); }
+  .suggest img { width: 24px; height: 24px; border-radius: 6px; object-fit: cover; }
+  .suggest span { color: var(--muted); font-size: 13px; }
   .bubble.deleted { background: transparent; border-style: dashed; }
   :global(.flash) .bubble { animation: flash 1.2s ease; }
   @keyframes flash { 0%, 60% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: none; } }

@@ -17,6 +17,11 @@ import {
   chatMemberByJoin,
   chatMemberHosts,
   chatMembers,
+  chatMentionedIds,
+  publicChatServers,
+  setChatMentions,
+  setChatPinned,
+  accountsByIds,
   chatMessageByApId,
   chatMessageById,
   chatReactionByApId,
@@ -120,9 +125,10 @@ const SERVER_PATH = /^\/servers\/([0-9A-Za-z-]{8,64})(?:\/(inbox|members|outbox|
 const GROUP_PATH = /^\/servers\/[0-9A-Za-z-]{8,64}$/;
 const MESSAGE_PATH = /^\/messages\/([0-9A-Za-z-]{8,64})$/;
 const INVITE_PATH = /^\/api\/federation\/invites\/([0-9A-Za-z_-]{4,64})$/;
+const DIRECTORY_PATH = "/servers/directory";
 
 /** Paths this module answers (for ActivityPub requests and deliveries; browsers get the web app). */
-export const isChatPath = (path: string) => SERVER_PATH.test(path) || MESSAGE_PATH.test(path) || INVITE_PATH.test(path);
+export const isChatPath = (path: string) => path === DIRECTORY_PATH || SERVER_PATH.test(path) || MESSAGE_PATH.test(path) || INVITE_PATH.test(path);
 
 /** Whether a delivery to a person's or the shared inbox is from a chat server (a Group at /servers/...). */
 export function isChatDelivery(activity: Json): boolean {
@@ -291,6 +297,8 @@ const attachmentObject = (a: ChatAttachment): Json => ({
 /** A message as Harmony's channel Note. */
 export async function noteObject(db: D1Database, message: ChatMessage, author: Account, server: ChatServer, channel: ChatChannel): Promise<Json> {
   const reply = message.replyTo ? await chatMessageById(db, message.replyTo) : null;
+  const mentionedIds = (await chatMentionedIds(db, [message.id])).get(message.id) ?? [];
+  const mentioned = [...(await accountsByIds(db, mentionedIds)).values()];
   return {
     id: message.apId,
     type: "Note",
@@ -308,6 +316,16 @@ export async function noteObject(db: D1Database, message: ChatMessage, author: A
     ...(message.editedAt ? { updated: new Date(message.editedAt * 1000).toISOString() } : {}),
     ...(reply ? { inReplyTo: reply.apId } : {}),
     ...(message.attachments.length ? { attachment: message.attachments.map(attachmentObject) } : {}),
+    ...(mentioned.length
+      ? {
+          tag: mentioned.map((a) => ({
+            type: "Mention",
+            href: a.apId ?? urls.user(a.domain, a.username),
+            name: `@${a.username}@${a.domain}`,
+          })),
+        }
+      : {}),
+    ...(message.pinnedAt ? { "harmony:pinnedAt": new Date(message.pinnedAt * 1000).toISOString() } : {}),
   };
 }
 
@@ -340,6 +358,10 @@ export async function serveChat(request: Request, ctx: RequestContext): Promise<
   const db = ctx.bindings.DB;
   const invite = INVITE_PATH.exec(url.pathname);
   if (invite && request.method === "GET") return invitePreview(ctx, invite[1]!);
+  if (url.pathname === DIRECTORY_PATH) {
+    if (request.method !== "GET" || !wantsActivityJson(request)) return null;
+    return apJson(await directory(ctx), "public, max-age=300");
+  }
   const message = MESSAGE_PATH.exec(url.pathname);
   if (message) {
     if (request.method !== "GET" || !wantsActivityJson(request)) return null;
@@ -388,6 +410,24 @@ export async function serveChat(request: Request, ctx: RequestContext): Promise<
     return apJson({ "@context": CONTEXT, ...channelObject(channel, channels) });
   }
   return jsonError(404, "not_found");
+}
+
+/** The public groups hosted here, as Harmony's server directory: a collection other instances list. */
+async function directory(ctx: RequestContext): Promise<Json> {
+  const servers = await publicChatServers(ctx.bindings.DB, ctx.domain.domain, 200);
+  const items = servers.map((s) => ({
+    id: s.apId,
+    type: "Group",
+    "harmony:type": "ChatServer",
+    preferredUsername: s.slug,
+    name: s.name,
+    summary: s.description ?? "",
+    ...(s.iconUrl ? { icon: { type: "Image", url: s.iconUrl } } : {}),
+    "harmony:memberCount": s.memberCount,
+    "harmony:public": true,
+    "harmony:federationEnabled": true,
+  }));
+  return { "@context": CONTEXT, id: `https://${ctx.domain.domain}${DIRECTORY_PATH}`, type: "OrderedCollection", totalItems: items.length, orderedItems: items };
 }
 
 /** GET /api/federation/invites/{code}: what an invite link leads to, as Harmony previews them. */
@@ -485,7 +525,7 @@ async function personFor(ctx: RequestContext, apId: string): Promise<Account | n
 }
 
 /** A received Note's text, attachments and reply, as palm keeps them. */
-async function readNote(db: D1Database, note: Json): Promise<{ source: string; html: string; attachments: ChatAttachment[]; replyTo: number | null }> {
+async function readNote(db: D1Database, note: Json, localHosts: string[] = []): Promise<{ source: string; html: string; attachments: ChatAttachment[]; replyTo: number | null; mentions: number[] }> {
   const raw = str(h(note, "rawContent"));
   const content = str(note.content) ?? "";
   const html = content ? sanitizeHtml(content) : textToHtml(raw ?? "");
@@ -501,7 +541,23 @@ async function readNote(db: D1Database, note: Json): Promise<{ source: string; h
   }
   const inReplyTo = idOf(note.inReplyTo) ?? str(h(note, "parentMessageId"));
   const reply = inReplyTo ? await chatMessageByApId(db, inReplyTo) : null;
-  return { source, html, attachments, replyTo: reply?.id ?? null };
+  // Mentions of people here (others' are theirs to count).
+  const mentions: number[] = [];
+  for (const t of listOf(note.tag).slice(0, 20)) {
+    if (!isObject(t) || typeOf(t) !== "Mention") continue;
+    const href = idOf(t.href);
+    const host = hostOf(href);
+    if (!href || !host) continue;
+    if (localHosts.includes(host)) {
+      const name = /\/users\/([^/]+)$/.exec(new URL(href).pathname)?.[1];
+      const found = name ? await accountByHandle(db, decodeURIComponent(name), host) : null;
+      if (found && !found.apId) mentions.push(found.id);
+    } else {
+      const found = await accountByApId(db, href);
+      if (found) mentions.push(found.id);
+    }
+  }
+  return { source, html, attachments, replyTo: reply?.id ?? null, mentions };
 }
 
 const reactionEmoji = (activity: Json): string => {
@@ -577,7 +633,7 @@ async function asHost(ctx: RequestContext, server: ChatServer, activity: Json, s
     if (!note || typeOf(note) !== "Note" || idOf(note.attributedTo) !== actor || hostOf(idOf(note)) !== signerHost) return;
     const channel = await channelFor(db, server, note);
     if (!channel) return;
-    const read = await readNote(db, note);
+    const read = await readNote(db, note, ctx.config.domains.map((d) => d.domain.toLowerCase()));
     if (type === "Create") {
       const stored = await createChatMessage(db, {
         apId: idOf(note)!,
@@ -591,6 +647,7 @@ async function asHost(ctx: RequestContext, server: ChatServer, activity: Json, s
         createdAt: publishedOf(note),
       });
       if (!stored) return;
+      if (read.mentions.length) await setChatMentions(db, stored.id, read.mentions);
       await emitChatEvent(db, { serverId: server.id, type: "message", channelId: channel.id, messageId: stored.id });
     } else {
       const existing = await chatMessageByApId(db, idOf(note)!);
@@ -700,6 +757,16 @@ async function asMember(ctx: RequestContext, server: ChatServer, activity: Json)
   // A Create straight from the Group (not wrapped): handled as a relay.
   if (type === "Create" && isObject(activity.object)) return relayed(ctx, server, activity);
 
+  // A message pinned to (or taken from) a channel's pins.
+  if ((type === "Add" || type === "Remove") && /\/pins$/.test(idOf(activity.target) ?? "")) {
+    const id = idOf(activity.object);
+    const message = id ? await chatMessageByApId(db, id) : null;
+    if (!message || message.serverId !== server.id) return;
+    await setChatPinned(db, message.id, type === "Add");
+    await emitChatEvent(db, { serverId: server.id, type: "pins", channelId: message.channelId, messageId: message.id });
+    return;
+  }
+
   if (type === "Remove") {
     const object = idOf(activity.object);
     const target = idOf(activity.target) ?? "";
@@ -756,8 +823,9 @@ async function relayed(ctx: RequestContext, server: ChatServer, inner: Json): Pr
       if (!existing || existing.serverId !== server.id) return;
       const author = await accountById(db, existing.accountId);
       if ((author?.apId ?? (author ? urls.user(author.domain, author.username) : null)) !== actor) return;
-      const read = await readNote(db, note);
+      const read = await readNote(db, note, ctx.config.domains.map((d) => d.domain.toLowerCase()));
       await editChatMessage(db, existing.id, read.source, read.html, read.attachments);
+      await setChatMentions(db, existing.id, read.mentions);
       await emitChatEvent(db, { serverId: server.id, type: "message_updated", channelId: existing.channelId, messageId: existing.id });
       return;
     }
@@ -765,7 +833,7 @@ async function relayed(ctx: RequestContext, server: ChatServer, inner: Json): Pr
     if (await chatMessageByApId(db, idOf(note)!)) return;
     const author = await personFor(ctx, actor);
     if (!author || author.banned) return;
-    const read = await readNote(db, note);
+    const read = await readNote(db, note, ctx.config.domains.map((d) => d.domain.toLowerCase()));
     const stored = await createChatMessage(db, {
       apId: idOf(note)!,
       serverId: server.id,
@@ -777,6 +845,7 @@ async function relayed(ctx: RequestContext, server: ChatServer, inner: Json): Pr
       attachments: read.attachments,
       createdAt: publishedOf(note),
     });
+    if (stored && read.mentions.length) await setChatMentions(db, stored.id, read.mentions);
     if (stored) await emitChatEvent(db, { serverId: server.id, type: "message", channelId: channel.id, messageId: stored.id });
     return;
   }
@@ -969,7 +1038,7 @@ export async function resolveChatServer(ctx: RequestContext, query: string, asAc
 
 // --- sending --------------------------------------------------------------------
 
-const chatTasks = new Set<FederationTask["kind"]>(["chat_message", "chat_reaction", "chat_join", "chat_leave", "chat_server_updated", "chat_member_removed", "chat_server_deleted"]);
+const chatTasks = new Set<FederationTask["kind"]>(["chat_message", "chat_pinned", "chat_reaction", "chat_join", "chat_leave", "chat_server_updated", "chat_member_removed", "chat_server_deleted"]);
 export const isChatTask = (task: FederationTask): task is Extract<FederationTask, { kind: `chat_${string}` }> => chatTasks.has(task.kind);
 
 export async function runChatTask(ctx: RequestContext, task: Extract<FederationTask, { kind: `chat_${string}` }>): Promise<void> {
@@ -1012,6 +1081,24 @@ async function runChatTaskOnce(ctx: RequestContext, task: Extract<FederationTask
               to: [`${server.apId}/members`],
             };
       return sendFromMember(ctx, server, author, activity);
+    }
+    case "chat_pinned": {
+      const message = await chatMessageById(db, task.messageId);
+      const server = message ? await chatServerById(db, message.serverId) : null;
+      const channel = message ? await chatChannelById(db, message.channelId) : null;
+      if (!message || !server?.local || !channel) return;
+      const signer = await groupSigner(db, server);
+      if (!signer) return;
+      const activity = {
+        id: `${server.apId}#pins/${crypto.randomUUID()}`,
+        type: task.pinned ? "Add" : "Remove",
+        actor: server.apId,
+        object: message.apId,
+        target: `${channel.apId}/pins`,
+        to: [`${server.apId}/members`],
+      };
+      await Promise.all((await chatMemberHosts(db, server.id)).map((host) => deliver(copyInbox(host, server), activity, signer)));
+      return;
     }
     case "chat_reaction": {
       const message = await chatMessageById(db, task.messageId);
