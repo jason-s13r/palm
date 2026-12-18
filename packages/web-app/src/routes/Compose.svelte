@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Editor from "../components/Editor.svelte";
   import { acctOf, lemmy, mastodon, type LCommunityView } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
@@ -230,9 +231,11 @@
     {#if showCw && (kind === "note" || kind === "photo")}
       <label class="field">Content warning<input bind:value={cw} /></label>
     {/if}
-    <label class="field">{kind === "community" ? "Body" : kind === "video" ? "Description" : "What's on your mind?"}
-      <textarea rows={kind === "note" ? 6 : 4} bind:value={text}></textarea>
-    </label>
+    <div class="field">
+      <span>{kind === "community" ? "Body" : kind === "video" ? "Description" : "What's on your mind?"}{#if kind === "community" || kind === "video"} <span class="muted">Markdown</span>{/if}</span>
+      <!-- Lemmy and PeerTube bodies are Markdown; Mastodon and Pixelfed posts are plain text. -->
+      <Editor markdown={kind === "community" || kind === "video"} rows={kind === "note" ? 5 : 4} autofocus={kind === "note"} bind:value={text} label="Text" />
+    </div>
 
     {#if kind === "photo" || kind === "video"}
       <div class="files">

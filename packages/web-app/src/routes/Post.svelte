@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Editor from "../components/Editor.svelte";
   import { lightbox } from "../lib/lightbox.svelte.ts";
   import { untrack } from "svelte";
   import Avatar from "../components/Avatar.svelte";
@@ -216,7 +217,7 @@
     {#if auth.current}
       <form class="new" onsubmit={send}>
         <label class="meta" for="new-comment">comment as {auth.current.acct}@{location.host}</label>
-        <textarea id="new-comment" rows="3" bind:value={draft}></textarea>
+        <Editor id="new-comment" markdown bind:value={draft} placeholder="Add a comment" />
         <div><button class="btn primary" disabled={sending || !draft.trim()}>Comment</button></div>
       </form>
     {:else}
@@ -259,7 +260,6 @@
   .down { color: var(--danger) !important; }
   .discussion { padding: var(--pad) calc(var(--pad) + 4px) calc(var(--pad) + 4px); }
   .new { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
-  .new textarea { width: 100%; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px; }
   .bar { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
   .bar button.on { color: var(--ink); font-weight: 600; text-decoration: underline; }
   .pic-button { display: block; padding: 0; width: 100%; cursor: zoom-in; }

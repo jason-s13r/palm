@@ -20,6 +20,7 @@
 </script>
 
 <script lang="ts">
+  import Editor from "./Editor.svelte";
   import { ago, count, mastodon, statusHref } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { sanitize } from "../lib/sanitize.ts";
@@ -91,7 +92,7 @@
       {#if replyingTo === s.id}
         <form class="form" onsubmit={(e) => (e.preventDefault(), send(s))}>
           <label class="sr" for="r{s.id}">Reply to {s.account.acct}</label>
-          <textarea id="r{s.id}" rows="3" bind:value={draft}></textarea>
+          <Editor id="r{s.id}" autofocus bind:value={draft} />
           <div><button class="btn primary" disabled={sending || !draft.trim()}>Reply</button> <button type="button" class="btn quiet" onclick={() => (replyingTo = null)}>Cancel</button></div>
         </form>
       {/if}
@@ -116,5 +117,4 @@
   .on { color: var(--accent) !important; }
   .children { margin-left: 4px; padding-left: 12px; border-left: 2px solid var(--line); }
   .form { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; }
-  .form textarea { width: 100%; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px; }
 </style>

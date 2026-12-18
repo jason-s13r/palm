@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Editor from "../components/Editor.svelte";
   import Replies, { replyTree } from "../components/Replies.svelte";
   import StatusCard from "../components/StatusCard.svelte";
   import { mastodon, type MStatus } from "../lib/api.ts";
@@ -73,7 +74,7 @@
     {#if auth.current}
       <form class="new" onsubmit={reply}>
         <label class="meta" for="reply">reply as {auth.current.acct}</label>
-        <textarea id="reply" rows="3" bind:value={draft}></textarea>
+        <Editor id="reply" bind:value={draft} placeholder="Write a reply" />
         <div><button class="btn primary" disabled={sending || !draft.trim()}>Reply</button></div>
       </form>
     {:else}
@@ -91,6 +92,5 @@
   .ancestor { opacity: 0.85; }
   .discussion { padding: var(--pad) calc(var(--pad) + 4px) calc(var(--pad) + 4px); }
   .new { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
-  .new textarea { width: 100%; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px; }
   .bar { padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
 </style>

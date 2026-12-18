@@ -21,6 +21,7 @@
 </script>
 
 <script lang="ts">
+  import Editor from "./Editor.svelte";
   import { acctOf, ago, count, lemmy } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { markdown } from "../lib/sanitize.ts";
@@ -89,7 +90,7 @@
       {#if replyingTo === v.comment.id}
         <form class="reply" onsubmit={(e) => (e.preventDefault(), send(v))}>
           <label class="sr" for="r{v.comment.id}">Reply to {v.creator.name}</label>
-          <textarea id="r{v.comment.id}" rows="3" bind:value={draft} placeholder="Reply as {auth.current?.acct}"></textarea>
+          <Editor id="r{v.comment.id}" markdown autofocus bind:value={draft} placeholder="Reply as {auth.current?.acct}" />
           <div><button class="btn primary" disabled={sending || !draft.trim()}>Reply</button> <button type="button" class="btn quiet" onclick={() => (replyingTo = null)}>Cancel</button></div>
         </form>
       {/if}
@@ -116,5 +117,4 @@
   .down { color: var(--danger) !important; }
   .children { margin-left: 4px; padding-left: 12px; border-left: 2px solid var(--line); }
   .reply { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; }
-  .reply textarea { width: 100%; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px; }
 </style>
