@@ -1,6 +1,6 @@
 import { type Context } from "@fedify/fedify";
 import { Temporal } from "temporal-polyfill";
-import { Endpoints, Hashtag, Image, Object as APObject, Person, QuoteAuthorization, Tombstone } from "@fedify/fedify/vocab";
+import { Endpoints, Hashtag, Image, Link, Object as APObject, Person, QuoteAuthorization, Tombstone } from "@fedify/fedify/vocab";
 import { nodeinfoVersion, presentationFor, urls, type RequestContext } from "@palm/core";
 import {
   quoteAuthorization,
@@ -64,6 +64,11 @@ export async function personFor(ctx: Context<RequestContext>, account: Account):
     featured: ctx.getFeaturedUri(identifier),
     featuredTags: ctx.getFeaturedTagsUri(identifier),
     discoverable: true,
+    // Their human.json (codeberg.org/robida/human.json), for software that
+    // reads it from the actor rather than the profile page. Bots have none.
+    ...(account.actorType !== "Service" && !account.banned
+      ? { attachments: [new Link({ href: new URL(`/@${encodeURIComponent(account.username)}/human.json`, `https://${account.domain}`), rel: "human-json", mediaType: "application/json" })] }
+      : {}),
     icon: new Image({
       url: new URL(account.avatarUrl ?? urls.avatar(ctx.data.domain.domain, urls.user(account.domain, account.username))),
       mediaType: account.avatarUrl ? null : "image/png",

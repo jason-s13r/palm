@@ -19,6 +19,10 @@ describe("human.json", () => {
     const page = await (await worker.fetch(`${SITE}/@ada`, { headers: { accept: "text/html" } })).text();
     expect(page).toContain('<link rel="human-json" href="/@ada/human.json">');
 
+    // So does the ActivityPub actor, for software that reads it from there.
+    const actor = await (await worker.fetch(`${SITE}/users/ada`, { headers: { accept: "application/activity+json" } })).json<{ attachment?: unknown }>();
+    expect([actor.attachment].flat()).toContainEqual(expect.objectContaining({ type: "Link", rel: "human-json", href: "https://palm.test/@ada/human.json", mediaType: "application/json" }));
+
     // URLs are kept as the protocol compares them.
     const added = await worker.fetch(`${SITE}/api/palm/v1/vouches`, { ...json({ url: "HTTPS://Example.COM:443/~bob/?x=1#y" }), headers: { ...json({}).headers, ...auth(token) } });
     expect(added.status).toBe(200);

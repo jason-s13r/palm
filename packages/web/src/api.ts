@@ -146,7 +146,7 @@ async function vouchesFrom(c: C, sites: string[], spend: () => boolean): Promise
   }
   await Promise.all(
     stale.filter(() => spend()).map(async (site) => {
-      const vouches = await readHumanJson(site, `palm/${c.env.version} (+https://${c.env.domain.domain})`).catch(() => null);
+      const vouches = await readHumanJson(site, `palm/${c.env.version} (+https://${c.env.domain.domain})`, await palmProfile(db, site)).catch(() => null);
       await storeHumanDoc(db, site, vouches);
       out.set(site, vouches ?? []);
     }),
@@ -160,15 +160,37 @@ async function readCapped(response: Response, max = MAX_DOC): Promise<string | n
   return text.length > max ? null : text;
 }
 
+/**
+ * A person's profile on another palm server, from what palm already knows of
+ * that server's software: their human.json sits at a known place, so it's
+ * read straight off without fetching the page first.
+ */
+async function palmProfile(db: D1Database, site: string): Promise<string | null> {
+  const url = new URL(site);
+  if (!/^\/@[^/@]+\/?$/.test(url.pathname)) return null;
+  const sw = await knownSoftware(db, url.host).catch(() => null);
+  const isPalm = sw?.software === "palm" || (sw?.version ?? "").includes("+palm.");
+  return isPalm ? `${url.origin}${url.pathname.replace(/\/$/, "")}/human.json` : null;
+}
+
 /** Finds a site's human.json from the link on its page, as verifiers do, and returns its vouches. */
-async function readHumanJson(site: string, userAgent: string): Promise<string[] | null> {
+async function readHumanJson(site: string, userAgent: string, direct: string | null = null): Promise<string[] | null> {
   const headers = { "user-agent": userAgent };
+  if (direct) {
+    const found = await readVouches(site, direct, headers).catch(() => null);
+    if (found) return found;
+  }
   const page = await readCapped(await fetch(site, { headers: { ...headers, accept: "text/html" }, signal: AbortSignal.timeout(4000) }));
   if (!page) return null;
   const tag = /<link\b[^>]*\brel=["']?human-json["']?[^>]*>/i.exec(page)?.[0];
   const href = tag && /\bhref=["']?([^"'\s>]+)/i.exec(tag)?.[1];
   if (!href) return null;
-  const doc = await readCapped(await fetch(new URL(href.replace(/&amp;/g, "&"), site), { headers: { ...headers, accept: "application/json" }, signal: AbortSignal.timeout(4000) }));
+  return readVouches(site, new URL(href.replace(/&amp;/g, "&"), site).href, headers);
+}
+
+/** A human.json's vouches, if the file claims the site it was found for. */
+async function readVouches(site: string, file: string, headers: Record<string, string>): Promise<string[] | null> {
+  const doc = await readCapped(await fetch(file, { headers: { ...headers, accept: "application/json" }, signal: AbortSignal.timeout(4000) }));
   if (!doc) return null;
   const body = JSON.parse(doc) as { version?: unknown; url?: unknown; vouches?: unknown };
   const claimed = typeof body.url === "string" ? humanUrl(body.url) : null;
