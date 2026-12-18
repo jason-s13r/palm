@@ -147,12 +147,12 @@
     {#if i < ancestors.length}
       <div class="step"><StatusCard status={a} /></div>
     {:else}
-      <div class:step-end={ancestors.length > 0}><StatusCard {status} detail onreply={() => (auth.current ? (writing = true) : beginSignIn())} /></div>
+      <div class:step-end={ancestors.length > 0} class:step={tree.length > 0 || writing || !!draft}><StatusCard {status} detail onreply={() => (auth.current ? (writing = true) : beginSignIn())} /></div>
     {/if}
     {#if aside?.after.length && i < ancestors.length}{@render hidden(`after:${a.id}`, aside.after, "later", true)}{/if}
   {/each}
   {#if writing || draft}
-    <section class="card discussion">
+    <section class="card discussion" class:step={tree.length > 0}>
       <form class="new" onsubmit={reply}>
         <label class="meta" for="reply">reply as {auth.current?.acct}</label>
         <Editor id="reply" autofocus bind:value={draft} placeholder="Write a reply" />
