@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { ago, count, hostOf, lemmy, mastodon, statusHref, type LPostView, type MStatus } from "../lib/api.ts";
+  import { ago, count, hostOf, lemmy, mastodon, statusHref, VISIBILITY, type LPostView, type MStatus } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { lightbox } from "../lib/lightbox.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
@@ -24,6 +24,9 @@
     local = null;
   });
   const s = $derived(local ?? given.reblog ?? given);
+  /** Direct messages show in Chat only. */
+  const isDirect = $derived((given.reblog ?? given).visibility === "direct");
+  const vis = $derived(VISIBILITY[s.visibility] ?? VISIBILITY.public!);
 
   // palm gives a community post to Mastodon apps as a status led by its bold
   // title; here it shows as the community post it is, community, votes and all.
@@ -94,7 +97,9 @@
   }
 </script>
 
-{#if communityPost}
+{#if isDirect}
+<!-- A direct message: shown in Chat, not here. -->
+{:else if communityPost}
 <CommunityPostCard view={communityPost} />
 {:else}
 <article class="card status" use:tapToOpen={detail ? null : href}>
@@ -109,7 +114,7 @@
         <span class="meta">@{s.account.acct}</span>
       </span>
     </a>
-    <a class="meta when" href={href}>{ago(s.created_at)}</a>
+    <span class="meta when"><span class="vis" title={vis.label} role="img" aria-label={vis.label}><Icon name={vis.icon} size={13} /></span><a href={href}>{ago(s.created_at)}</a></span>
   </header>
 
   {#if s.in_reply_to_id && !detail}
@@ -184,7 +189,9 @@
   .names { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
   .names strong { font-size: 14px; font-weight: 600; }
   .names .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .when { align-self: flex-start; }
+  .when { align-self: flex-start; display: inline-flex; align-items: center; gap: 5px; }
+  .when a { color: inherit; }
+  .vis { display: inline-flex; opacity: 0.8; }
   .body { margin-top: 8px; }
   .replying { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; }
   .body.detail { font-size: calc(var(--text) + 2px); }

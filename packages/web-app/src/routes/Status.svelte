@@ -2,7 +2,8 @@
   import Editor from "../components/Editor.svelte";
   import Replies, { replyTree } from "../components/Replies.svelte";
   import StatusCard from "../components/StatusCard.svelte";
-  import { mastodon, type MStatus } from "../lib/api.ts";
+  import { directHref, mastodon, type MStatus } from "../lib/api.ts";
+  import { router } from "../lib/router.svelte.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { textOf } from "../lib/sanitize.ts";
   import { site } from "../lib/site.svelte.ts";
@@ -30,8 +31,13 @@
           status = s;
           return;
         }
+        // A direct message opens as its conversation in Chat.
+        if (s.visibility === "direct") {
+          router.go(directHref(s, auth.current?.id), true);
+          return;
+        }
         status = s;
-        ancestors = ctx.ancestors;
+        ancestors = ctx.ancestors.filter((a) => a.visibility !== "direct");
         descendants = ctx.descendants;
         // The page's address shows the real author, whatever link led here.
         const right = `/@${s.account.acct}/${s.id}`;
@@ -49,7 +55,7 @@
     sending = true;
     try {
       const mention = status.account.acct === auth.current?.acct ? "" : `@${status.account.acct} `;
-      const posted = await mastodon.publish({ status: mention + draft.trim(), visibility: status.visibility === "direct" ? "direct" : "public", in_reply_to_id: status.id });
+      const posted = await mastodon.publish({ status: mention + draft.trim(), visibility: status.visibility, in_reply_to_id: status.id });
       descendants = [...descendants, posted];
       draft = "";
       writing = false;

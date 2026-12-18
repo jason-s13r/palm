@@ -438,6 +438,23 @@ export const acctOf = (x: { name: string; actor_id: string; local: boolean }) =>
 /** Where a Mastodon status opens in the app. */
 export const statusHref = (s: MStatus) => `/@${s.account.acct}/${s.id}`;
 
+/** Who can see a status, as an icon and words. */
+export const VISIBILITY: Record<string, { icon: string; label: string }> = {
+  public: { icon: "globe", label: "Public" },
+  unlisted: { icon: "unlisted", label: "Unlisted: public, but kept out of public timelines" },
+  private: { icon: "lock", label: "Followers only" },
+  direct: { icon: "at", label: "Direct: only the people mentioned" },
+};
+
+/**
+ * Where a direct message opens: its conversation in Chat, with the other
+ * person in it (the author, or whoever the signed-in person wrote to).
+ */
+export function directHref(s: MStatus, me: string | undefined): string {
+  const other = s.account.id !== me ? s.account.id : s.mentions?.find((m) => m.id !== me)?.id;
+  return other ? `/chat/dm/${other}` : "/chat";
+}
+
 export function ago(iso: string): string {
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
   if (s < 60) return "now";

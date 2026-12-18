@@ -7,7 +7,9 @@
   }
 
   /** A status's descendants as a tree, by what each replies to. */
-  export function replyTree(rootId: string, descendants: MStatus[]): ReplyNode[] {
+  export function replyTree(rootId: string, all: MStatus[]): ReplyNode[] {
+    // Direct messages belong in Chat, not in a thread.
+    const descendants = all.filter((s) => s.visibility !== "direct");
     const byId = new Map<string, ReplyNode>(descendants.map((s) => [s.id, { status: s, children: [] }]));
     const roots: ReplyNode[] = [];
     for (const s of descendants) {
@@ -21,7 +23,7 @@
 
 <script lang="ts">
   import Editor from "./Editor.svelte";
-  import { ago, count, mastodon, statusHref } from "../lib/api.ts";
+  import { ago, count, mastodon, statusHref, VISIBILITY } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { sanitize } from "../lib/sanitize.ts";
   import Avatar from "./Avatar.svelte";
@@ -84,6 +86,7 @@
       <a class="who" href="/@{s.account.acct}">{s.account.display_name || s.account.username}</a>
       {#if s.account.id === opId}<span class="op">op</span>{/if}
       <span>@{s.account.acct} · {ago(s.created_at)}</span>
+      {#if s.visibility !== "public" && VISIBILITY[s.visibility]}<span class="vis" title={VISIBILITY[s.visibility]!.label} role="img" aria-label={VISIBILITY[s.visibility]!.label}><Icon name={VISIBILITY[s.visibility]!.icon} size={12} /></span>{/if}
       {#if collapsed[s.id] && node.children.length}<span>· {node.children.length} replies hidden</span>{/if}
     </div>
     {#if !collapsed[s.id]}
@@ -130,4 +133,5 @@
   .on { color: var(--accent) !important; }
   .children { margin-left: 4px; padding-left: 12px; border-left: 2px solid var(--line); }
   .form { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; }
+  .vis { display: inline-flex; align-self: center; }
 </style>

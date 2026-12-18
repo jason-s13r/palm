@@ -3,7 +3,7 @@
   import { untrack } from "svelte";
   import Avatar from "../components/Avatar.svelte";
   import StatusCard from "../components/StatusCard.svelte";
-  import { ago, mastodon, statusHref, type MNotification } from "../lib/api.ts";
+  import { ago, directHref, mastodon, statusHref, type MNotification } from "../lib/api.ts";
   import { alerts } from "../lib/alerts.svelte.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { textOf } from "../lib/sanitize.ts";
@@ -53,7 +53,18 @@
 {:else}
   <h1 class="title">Notifications</h1>
   {#each list as n (n.id)}
-    {#if n.type === "mention" && n.status}
+    {#if n.status?.visibility === "direct"}
+      <!-- A direct message: a line that opens the conversation in Chat. -->
+      <a class="card note dm" href={directHref(n.status, auth.current?.id)}>
+        <Avatar src={n.account.avatar} name={n.account.display_name || n.account.username} size={32} />
+        <div class="text">
+          <strong>{n.account.display_name || n.account.username}</strong>
+          sent you a message
+          <span class="meta">· {ago(n.created_at)}</span>
+          <span class="excerpt muted">{textOf(n.status.content).replace(/^(@[\w.-]+(@[\w.-]+)?\s*)+/, "").slice(0, 140) || "a picture"}</span>
+        </div>
+      </a>
+    {:else if n.type === "mention" && n.status}
       <StatusCard status={n.status} />
     {:else}
       <div class="card note">
@@ -76,6 +87,9 @@
   .pad { padding: var(--pad); }
   .title { margin: 0 0 4px; font-size: 20px; }
   .note { display: flex; gap: 10px; padding: var(--pad); align-items: flex-start; }
+  a.dm { color: var(--ink); }
+  a.dm:hover { text-decoration: none; background: var(--sunk); }
+  a.dm .excerpt { display: block; }
   .text { min-width: 0; font-size: 14px; }
   .excerpt { display: block; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .more { align-self: center; }
