@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { push } from "../lib/push.svelte.ts";
   import { mastodon } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { prefs, SCOPES, scopeLabel } from "../lib/prefs.svelte.ts";
@@ -11,6 +12,7 @@
   const SECTIONS: [string, string][] = [
     ["profile", "Profile"],
     ["appearance", "Appearance"],
+    ["notifications", "Notifications"],
     ["vouches", "Vouches"],
     ["account", "Account"],
   ];
@@ -40,6 +42,7 @@
 
   $effect(() => {
     if (section === "vouches" && auth.current) vouches.load(true);
+    if (section === "notifications") void push.check();
   });
 
   async function addVouch(e: SubmitEvent) {
@@ -103,6 +106,23 @@
         <div class="row"><button class="btn primary" disabled={saving}>{saving ? "Saving…" : "Save"}</button><span class="muted">{saved}</span></div>
         {#if error}<div class="error">{error}</div>{/if}
       </form>
+    {:else if section === "notifications"}
+      <section class="card pad stack">
+        <h1>Notifications</h1>
+        <p class="meta">Push notifications in this browser: chat messages, mentions, replies, follows and favourites. Each browser and device is set up on its own.</p>
+        {#if push.state === "on"}
+          <p>On for this browser.</p>
+          <button class="btn" disabled={push.busy} onclick={() => push.disable()}>Turn off</button>
+        {:else if push.state === "denied"}
+          <p>This browser has blocked notifications from {location.host}. Allow them in the browser's site settings, then come back here.</p>
+        {:else if push.state === "needs-install"}
+          <p>On iPhone and iPad, notifications work once palm is on your Home Screen: tap Share, then Add to Home Screen, and open it from there.</p>
+        {:else if push.state === "unsupported"}
+          <p>This browser can't receive push notifications.</p>
+        {:else}
+          <button class="btn primary" disabled={push.busy} onclick={() => push.enable().catch((e: Error) => alert(e.message))}>Turn on notifications</button>
+        {/if}
+      </section>
     {:else if section === "appearance"}
       <section class="card pad stack">
         <h1>Appearance</h1>

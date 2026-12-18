@@ -14,7 +14,7 @@ import {
 import { contextScope, defineConfig, enterContext, LOCAL_POST_PATH, normaliseHost, presentationFor, resolveSurface, type DomainConfig, type PalmBindings, type PalmConfig, type RequestContext } from "@palm/core";
 import { claimFollowImports, deleteMedia, domainOf, mediaById, migrate, pendingDeletes, pendingMoves, prune, removeEndedStories } from "@palm/db";
 import { handleChatWebhook, handlePalmApi, handleWeb, isChatWebhookPath, isPalmApiPath } from "@palm/web";
-import { hasAppCookie, isAppOnlyPath, isPublicPagePath, serveAppFile, shellResponse, withApp } from "./app-shell.ts";
+import { hasAppCookie, isAppOnlyPath, isPublicPagePath, serveAppFile, serviceWorker, shellResponse, webManifest, withApp } from "./app-shell.ts";
 import { avatarResponse, headerResponse, identiconResponse } from "./assets.ts";
 import { servePublic, serveUpload } from "./public-cache.ts";
 import { retryDelay } from "./retry.ts";
@@ -222,6 +222,9 @@ async function handleRequest(
   if (url.pathname === "/robots.txt") return robotsResponse();
   // The web app's built files, from memory.
   if (url.pathname.startsWith("/_palm/app/")) return serveAppFile(url.pathname) ?? json({ error: "not_found" }, 404);
+  // The web app's service worker (push notifications), at the root so it covers every page.
+  if (url.pathname === "/sw.js") return serviceWorker() ?? json({ error: "not_found" }, 404);
+  if (url.pathname === "/manifest.webmanifest") return webManifest(config, surface?.domain.domain ?? url.host);
 
   if (!surface) {
     return json({ error: "unknown_host" }, 421);

@@ -79,3 +79,14 @@ describe("One sign-in for every API", () => {
     expect(still.my_user).toBeDefined();
   });
 });
+
+describe("Push in the web app", () => {
+  it("serves the service worker from the root and a manifest for the Home Screen", async () => {
+    const sw = await worker.fetch("https://palm.test/sw.js");
+    expect(sw.status).toBe(200);
+    expect(sw.headers.get("service-worker-allowed")).toBe("/");
+    expect(await sw.text()).toContain("showNotification");
+    const manifest = await (await worker.fetch("https://palm.test/manifest.webmanifest")).json<{ display: string; start_url: string }>();
+    expect(manifest).toMatchObject({ display: "standalone", start_url: "/" });
+  });
+});

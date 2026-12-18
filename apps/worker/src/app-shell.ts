@@ -1,4 +1,4 @@
-import { escapeHtml, type RequestContext } from "@palm/core";
+import { escapeHtml, type PalmConfig, type RequestContext } from "@palm/core";
 import { files, headTags } from "@palm/web-app";
 
 /**
@@ -34,6 +34,36 @@ export const isAppOnlyPath = (path: string) => APP_ONLY.test(path);
 export const isPublicPagePath = (path: string) => PUBLIC_PAGE.test(path);
 export const hasAppCookie = (request: Request) => /(?:^|;\s*)palm_web=1(?:;|$)/.test(request.headers.get("cookie") ?? "");
 
+/** So the app can be added to the Home Screen (where iOS allows it push notifications). */
+const PWA_TAGS = '<link rel="manifest" href="/manifest.webmanifest">\n<meta name="apple-mobile-web-app-capable" content="yes">\n<link rel="apple-touch-icon" href="/palm/avatar.png">';
+
+/** The service worker, served from the root (its scope is the path it's served from). */
+export function serviceWorker(): Response | null {
+  const file = files["/_palm/app/sw.js"];
+  if (!file) return null;
+  return new Response(file[1], {
+    headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", "service-worker-allowed": "/" },
+  });
+}
+
+/** The web app's manifest, named for this instance. */
+export function webManifest(config: PalmConfig, domain: string): Response {
+  const name = config.instance.name || domain;
+  return Response.json(
+    {
+      name,
+      short_name: name.slice(0, 12),
+      start_url: "/",
+      scope: "/",
+      display: "standalone",
+      background_color: "#f6f5f1",
+      theme_color: "#24704c",
+      icons: [{ src: "/palm/avatar.png", sizes: "96x96", type: "image/png", purpose: "any" }],
+    },
+    { headers: { "content-type": "application/manifest+json", "cache-control": "public, max-age=3600" } },
+  );
+}
+
 /** A built file, or null. Hashed names are kept for good; the rest briefly. */
 export function serveAppFile(path: string): Response | null {
   const file = files[path];
@@ -58,6 +88,7 @@ export function shellResponse(ctx: RequestContext): Response {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#24704c">
+${PWA_TAGS}
 <meta name="robots" content="noindex">
 <title>${name}</title>
 ${headTags}
@@ -74,7 +105,7 @@ ${headTags}
 /** A plain page with the app's tags added, so the app takes it over in a browser. */
 export async function withApp(page: Response): Promise<Response> {
   if (!page.ok || !(page.headers.get("content-type") ?? "").startsWith("text/html")) return page;
-  const html = (await page.text()).replace("</head>", `${headTags}\n</head>`);
+  const html = (await page.text()).replace("</head>", `${headTags}\n${PWA_TAGS}\n</head>`);
   const response = new Response(html, page);
   response.headers.set("content-security-policy", APP_CSP);
   response.headers.delete("content-length");
