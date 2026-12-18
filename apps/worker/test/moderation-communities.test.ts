@@ -104,4 +104,20 @@ describe("Community moderation", () => {
     const votes = await (await mod.call("GET", `/comment/like/list?comment_id=${comment}`)).json<{ comment_likes: { creator: { name: string }; score: number }[] }>();
     expect(votes.comment_likes).toContainEqual(expect.objectContaining({ creator: expect.objectContaining({ name: "voter_a" }), score: -1 }));
   });
+
+  it("keeps a post's earlier titles in its edit history", async () => {
+    const author = await lemmyUser("titler");
+    await spareKeys();
+    const made = await (await author.call("POST", "/community", { name: "titles", title: "Titles" })).json<{ community_view: { community: { id: number } } }>();
+    const post = (
+      await (await author.call("POST", "/post", { community_id: made.community_view.community.id, name: "First title", body: "first body" })).json<{ post_view: { post: { id: number } } }>()
+    ).post_view.post.id;
+    await author.call("PUT", "/post", { post_id: post, name: "Second title", body: "second body" });
+    const view = await (await author.call("GET", `/post?id=${post}`)).json<{ post_view: { post: { updated?: string } } }>();
+    expect(view.post_view.post.updated).toBeTruthy();
+    const history = await (await worker.fetch(`https://palm.test/api/v1/statuses/${post}/history`)).json<{ title: string; content: string }[]>();
+    expect(history.map((h) => h.title)).toEqual(["First title", "Second title"]);
+    expect(history[0]!.content).toContain("first body");
+    expect(history[1]!.content).toContain("second body");
+  });
 });

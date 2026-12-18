@@ -278,12 +278,16 @@ async function onUpdate(ctx: Ctx, update: Update, via: Via): Promise<void> {
   }
   const html = sanitizeHtml(String((object as { content?: unknown }).content ?? ""));
   const source = (object as { source?: { content?: unknown; mediaType?: string | null } | null }).source;
-  await updateRemotePost(ctx.data.bindings.DB, post.id, {
+  const title = post.title === null ? null : String((object as { name?: unknown }).name ?? post.title);
+  const sensitive = (object as { sensitive?: boolean | null }).sensitive ?? post.sensitive;
+  // An Update that changes nothing shown (a poll's counts, say) isn't an edit.
+  const changed = html !== post.contentHtml || title !== post.title || sensitive !== post.sensitive;
+  if (changed) await updateRemotePost(ctx.data.bindings.DB, post.id, {
     contentHtml: html,
     contentSource: source?.mediaType === "text/markdown" && source.content ? String(source.content) : htmlToText(html),
-    title: post.title === null ? null : String((object as { name?: unknown }).name ?? post.title),
+    title,
     spoilerText: post.spoilerText,
-    sensitive: (object as { sensitive?: boolean | null }).sensitive ?? post.sensitive,
+    sensitive,
     linkUrl: post.linkUrl,
   });
   // A poll's counts change as people vote.

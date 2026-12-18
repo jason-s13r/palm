@@ -6,6 +6,7 @@
   import HumanBadge from "../components/HumanBadge.svelte";
   import Comments, { tree } from "../components/Comments.svelte";
   import Icon from "../components/Icon.svelte";
+  import Edited from "../components/Edited.svelte";
   import ItemMenu from "../components/ItemMenu.svelte";
   import VideoCard from "../components/VideoCard.svelte";
   import { acctOf, ago, count, isImageLink, lemmy, peertube, type LCommentView, type LCommunityView, type LPostView, type PTVideo } from "../lib/api.ts";
@@ -253,7 +254,7 @@
         <span class="line1"><a href="/@{acctOf(view.creator)}" class="name">{view.creator.display_name || view.creator.name}</a><HumanBadge url={personUrl(view.creator.actor_id, site.domain)} />{#if view.creator_is_admin}<span class="role admin">admin</span>{/if}{#if view.creator_is_moderator}<span class="role mod">mod</span>{/if}<span class="muted">{" in "}</span><a class="community" href="/c/{acctOf(view.community)}">{view.community.title || view.community.name}</a></span>
         <a class="meta" href="/c/{acctOf(view.community)}">!{acctOf(view.community)}</a>
       </span>
-      <span class="meta when">{ago(view.post.published)}</span>
+      <span class="meta when">{ago(view.post.published)}{#if view.post.updated}<Edited id={view.post.id} at={view.post.updated} />{/if}</span>
     </header>
     <h1>{view.post.name}</h1>
     {#if view.post.url && isImageLink(view.post)}

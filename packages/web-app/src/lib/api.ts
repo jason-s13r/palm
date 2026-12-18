@@ -147,6 +147,9 @@ export const mastodon = {
   /** Everything palm has seen from other servers. */
   directory: (local: boolean, offset = 0) => get<MAccount[]>("/api/v1/directory", { local, order: "active", limit: 20, offset }),
   status: (id: string) => get<MStatus>(`/api/v1/statuses/${id}`),
+  /** Earlier versions, oldest first, then the current one. A Lemmy post's carry its title and link. */
+  history: (id: string | number) =>
+    get<{ content: string; spoiler_text: string; created_at: string; title?: string | null; link_url?: string | null }[]>(`/api/v1/statuses/${id}/history`),
   deleteStatus: (id: string) => call<MStatus>("DELETE", `/api/v1/statuses/${id}`),
   statusSource: (id: string) => get<{ id: string; text: string; spoiler_text: string }>(`/api/v1/statuses/${id}/source`),
   editStatus: (id: string, status: string, spoiler_text = "") => put<MStatus>(`/api/v1/statuses/${id}`, { status, spoiler_text }),

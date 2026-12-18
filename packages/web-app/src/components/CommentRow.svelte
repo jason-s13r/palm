@@ -2,6 +2,7 @@
   import Avatar from "./Avatar.svelte";
   import HumanBadge from "./HumanBadge.svelte";
   import Icon from "./Icon.svelte";
+  import Edited from "./Edited.svelte";
   import ItemMenu from "./ItemMenu.svelte";
   import { acctOf, ago, count, lemmy, type LCommentView } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
@@ -45,7 +46,7 @@
         <span class="meta">@{acctOf(view.creator)}</span>
       </span>
     </a>
-    <a class="meta when" href={href}>{ago(view.comment.published)}</a>
+    <span class="meta when"><a href={href}>{ago(view.comment.published)}</a>{#if view.comment.updated}<Edited id={view.comment.id} at={view.comment.updated} />{/if}</span>
   </header>
   <a class="meta on" href="/post/{view.post.id}"><Icon name="reply" size={12} /> on <span class="title">{view.post.name}</span></a>
   <div class="content">{@html markdown(view.comment.content)}</div>
@@ -69,6 +70,7 @@
   .names strong { font-size: 14px; font-weight: 600; }
   .names .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .when { align-self: flex-start; }
+  .when > a { color: inherit; }
   .on { display: flex; align-items: center; gap: 4px; margin-top: 6px; min-width: 0; }
   .on .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .content { margin-top: 8px; display: -webkit-box; -webkit-line-clamp: 8; line-clamp: 8; -webkit-box-orient: vertical; overflow: hidden; }

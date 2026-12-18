@@ -220,8 +220,8 @@ export async function editPost(
   // The version being replaced, for Mastodon's edit history.
   await db
     .prepare(
-      `INSERT INTO post_edits (post_id, content_html, content_source, spoiler_text, sensitive, created_at)
-       SELECT id, content_html, content_source, spoiler_text, sensitive, COALESCE(updated_at, created_at) FROM posts WHERE id = ?`,
+      `INSERT INTO post_edits (post_id, content_html, content_source, spoiler_text, sensitive, created_at, title, link_url)
+       SELECT id, content_html, content_source, spoiler_text, sensitive, COALESCE(updated_at, created_at), title, link_url FROM posts WHERE id = ?`,
     )
     .bind(id)
     .run();
@@ -267,8 +267,8 @@ export async function updateRemotePost(
   // The version being replaced, for Mastodon's edit history.
   await db
     .prepare(
-      `INSERT INTO post_edits (post_id, content_html, content_source, spoiler_text, sensitive, created_at)
-       SELECT id, content_html, content_source, spoiler_text, sensitive, COALESCE(updated_at, created_at) FROM posts WHERE id = ?`,
+      `INSERT INTO post_edits (post_id, content_html, content_source, spoiler_text, sensitive, created_at, title, link_url)
+       SELECT id, content_html, content_source, spoiler_text, sensitive, COALESCE(updated_at, created_at), title, link_url FROM posts WHERE id = ?`,
     )
     .bind(id)
     .run();

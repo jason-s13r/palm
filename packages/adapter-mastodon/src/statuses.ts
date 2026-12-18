@@ -936,7 +936,7 @@ statusRoutes.get("/api/v1/statuses/:id/history", async (c) => {
   const [current] = await statuses(c.env, [post], c.get("account"));
   if (!current) return fail(c, "Record not found", 404);
   const versions = await postVersions(c.env.bindings.DB, post.id);
-  const entry = (v: { contentHtml: string; spoilerText: string; sensitive: boolean; createdAt: number }) => ({
+  const entry = (v: { contentHtml: string; spoilerText: string; sensitive: boolean; createdAt: number; title: string | null; linkUrl: string | null }) => ({
     content: v.contentHtml,
     spoiler_text: v.spoilerText,
     sensitive: v.sensitive,
@@ -945,10 +945,20 @@ statusRoutes.get("/api/v1/statuses/:id/history", async (c) => {
     poll: null,
     media_attachments: current.media_attachments,
     emojis: [],
+    // Not Mastodon's: a Lemmy post's title and link in that version, for palm's web app.
+    ...(post.title !== null ? { title: v.title ?? post.title, link_url: v.title === null && v.linkUrl === null ? post.linkUrl : v.linkUrl } : {}),
   });
   return c.json([
     ...versions.map(entry),
-    { ...entry({ contentHtml: current.content as string, spoilerText: post.spoilerText, sensitive: post.sensitive, createdAt: post.updatedAt ?? post.createdAt }) },
+    // A titled post's status shows its title in the content; the versions keep it apart, so the current one does too.
+    entry({
+      contentHtml: post.title !== null ? post.contentHtml : (current.content as string),
+      spoilerText: post.spoilerText,
+      sensitive: post.sensitive,
+      createdAt: post.updatedAt ?? post.createdAt,
+      title: post.title,
+      linkUrl: post.linkUrl,
+    }),
   ]);
 });
 

@@ -11,6 +11,7 @@
   import Avatar from "./Avatar.svelte";
   import HumanBadge from "./HumanBadge.svelte";
   import Icon from "./Icon.svelte";
+  import Edited from "./Edited.svelte";
   import ItemMenu from "./ItemMenu.svelte";
   import { fromLemmyPost, lengthOf, player, videoSpot } from "../lib/player.svelte.ts";
   import { duration as clock } from "../lib/api.ts";
@@ -90,7 +91,7 @@
       <span class="line1"><a href="/@{acctOf(v.creator)}" class="name">{v.creator.display_name || v.creator.name}</a><HumanBadge url={personUrl(v.creator.actor_id, site.domain)} />{#if v.creator_is_admin}<span class="role admin">admin</span>{/if}{#if v.creator_is_moderator}<span class="role mod">mod</span>{/if}{#if showCommunity}<span class="muted">{" in "}</span><a class="community" href="/c/{acctOf(v.community)}">{v.community.title || v.community.name}</a>{/if}</span>
       {#if showCommunity}<a class="meta" href="/c/{acctOf(v.community)}">!{acctOf(v.community)}</a>{:else}<a class="meta" href="/@{acctOf(v.creator)}">@{acctOf(v.creator)}</a>{/if}
     </span>
-    <a class="meta when" href={href}>{ago(p.published)}</a>
+    <span class="meta when"><a href={href}>{ago(p.published)}</a>{#if p.updated && !origin}<Edited id={p.id} at={p.updated} />{/if}</span>
   </header>
 
   <h2><a href={href}>{p.name}</a></h2>
@@ -148,6 +149,7 @@
   .names a.meta { color: var(--muted); }
   .names .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .when { align-self: flex-start; }
+  .when > a { color: inherit; }
   h2 { margin: 8px 0 0; font-size: calc(var(--text) + 1px); line-height: 1.3; font-weight: 600; }
   h2 a { color: var(--ink); }
   .crossed { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }

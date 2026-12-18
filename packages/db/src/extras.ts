@@ -12,15 +12,26 @@ export interface PostVersion {
   spoilerText: string;
   sensitive: boolean;
   createdAt: number;
+  /** A Lemmy post's title and link then (null for rows from before they were kept). */
+  title: string | null;
+  linkUrl: string | null;
 }
 
 /** Earlier versions of a post, oldest first. */
 export async function postVersions(db: D1Database, postId: number): Promise<PostVersion[]> {
   const { results } = await db
-    .prepare("SELECT content_html, content_source, spoiler_text, sensitive, created_at FROM post_edits WHERE post_id = ? ORDER BY id")
+    .prepare("SELECT content_html, content_source, spoiler_text, sensitive, created_at, title, link_url FROM post_edits WHERE post_id = ? ORDER BY id")
     .bind(postId)
-    .all<{ content_html: string; content_source: string; spoiler_text: string; sensitive: number; created_at: number }>();
-  return results.map((r) => ({ contentHtml: r.content_html, contentSource: r.content_source, spoilerText: r.spoiler_text, sensitive: r.sensitive === 1, createdAt: r.created_at }));
+    .all<{ content_html: string; content_source: string; spoiler_text: string; sensitive: number; created_at: number; title: string | null; link_url: string | null }>();
+  return results.map((r) => ({
+    contentHtml: r.content_html,
+    contentSource: r.content_source,
+    spoilerText: r.spoiler_text,
+    sensitive: r.sensitive === 1,
+    createdAt: r.created_at,
+    title: r.title,
+    linkUrl: r.link_url,
+  }));
 }
 
 // --- scheduled posts -------------------------------------------------------------

@@ -28,6 +28,7 @@
   import { markdown } from "../lib/sanitize.ts";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
+  import Edited from "./Edited.svelte";
   import ItemMenu from "./ItemMenu.svelte";
   import Comments from "./Comments.svelte";
 
@@ -79,7 +80,7 @@
       {#if v.creator.id === opId}<span class="op">op</span>{/if}
       {#if v.creator_is_admin}<span class="role admin" title="An admin of {v.creator.actor_id ? new URL(v.creator.actor_id).host : 'this server'}">admin</span>{/if}
       {#if v.creator_is_moderator}<span class="role mod" title="Moderates this community">mod</span>{/if}
-      <span>· {ago(v.comment.published)}</span>
+      <span>· {ago(v.comment.published)}</span>{#if v.comment.updated}<Edited id={v.comment.id} at={v.comment.updated} />{/if}
       {#if collapsed[v.comment.id] && node.children.length}<span>· {node.children.length} replies hidden</span>{/if}
     </div>
     {#if !collapsed[v.comment.id]}

@@ -11,6 +11,7 @@
   import CommunityPostCard from "./CommunityPostCard.svelte";
   import HumanBadge from "./HumanBadge.svelte";
   import Icon from "./Icon.svelte";
+  import Edited from "./Edited.svelte";
   import ItemMenu from "./ItemMenu.svelte";
   import { fromAttachment, lengthOf, player, videoSpot } from "../lib/player.svelte.ts";
   import { duration as clock } from "../lib/api.ts";
@@ -156,7 +157,7 @@
         <span class="meta">@{s.account.acct}</span>
       </span>
     </a>
-    <span class="meta when"><span class="vis" title={vis.label} role="img" aria-label={vis.label}><Icon name={vis.icon} size={13} /></span><a href={href}>{ago(s.created_at)}</a></span>
+    <span class="meta when"><span class="vis" title={vis.label} role="img" aria-label={vis.label}><Icon name={vis.icon} size={13} /></span><a href={href}>{ago(s.created_at)}</a>{#if s.edited_at}<Edited id={s.id} at={s.edited_at} />{/if}</span>
   </header>
 
   {#if s.in_reply_to_id && !detail}

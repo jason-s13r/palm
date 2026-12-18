@@ -1450,6 +1450,16 @@ CREATE INDEX IF NOT EXISTS post_reactions_ap_id ON post_reactions (ap_id) WHERE 
 ALTER TABLE accounts ADD COLUMN video_quota_mb INTEGER
 `,
   },
+  {
+    version: 49,
+    name: "titles and links in edit history",
+    // A Lemmy post's title and link as they were before an edit (null in older rows).
+    sql: `
+ALTER TABLE post_edits ADD COLUMN title TEXT
+;
+ALTER TABLE post_edits ADD COLUMN link_url TEXT
+`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

@@ -309,7 +309,7 @@
           {#if target.status.application?.name}<div><dt>Posted with</dt><dd>{target.status.application.name}</dd></div>{/if}
           {#if target.status.language}<div><dt>Language</dt><dd>{target.status.language}</dd></div>{/if}
         {/if}
-        {#if original}<div><dt>Origin</dt><dd><a href={original} data-external target="_blank" rel="noopener">{new URL(original).host}</a></dd></div>{/if}
+        {#if original}<div><dt>{local ? "Address" : "Original"}</dt><dd><a href={original} data-external target="_blank" rel="noopener">{original.replace(/^https?:\/\//, "")}</a></dd></div>{/if}
       </dl>
 
       {#if target.kind === "status"}
@@ -340,7 +340,6 @@
               </li>
             {/each}
           </ul>
-          <p class="meta pad">▲ {votes.filter((v) => v.score > 0).length} · ▼ {votes.filter((v) => v.score < 0).length} of the votes palm has heard</p>
         {/if}
       {/if}
     {:else if sheet === "edit"}
