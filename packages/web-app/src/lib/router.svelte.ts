@@ -37,6 +37,9 @@ export type Route =
   | { name: "settings"; section: string }
   | { name: "login" }
   | { name: "callback" }
+  | { name: "chat"; server?: string; channel?: string; dm?: string }
+  | { name: "chatInvite"; code: string }
+  | { name: "chatServerUuid"; uuid: string }
   | { name: "notfound" };
 
 /** Paths the Mastodon apps open in a browser, and the settings section each means. */
@@ -87,6 +90,16 @@ export function match(path: string, search = ""): Route {
   if (m) return { name: "profile", acct: m[1]! };
   m = /^\/tags\/([^/]+)$/.exec(p);
   if (m) return { name: "tag", tag: m[1]! };
+  if (p === "/chat") return { name: "chat" };
+  m = /^\/chat\/invite\/([A-Za-z0-9_-]+)$/.exec(p);
+  if (m) return { name: "chatInvite", code: m[1]! };
+  m = /^\/chat\/dm\/(\d+)$/.exec(p);
+  if (m) return { name: "chat", dm: m[1]! };
+  m = /^\/chat\/(\d+)(?:\/(\d+))?$/.exec(p);
+  if (m) return m[2] ? { name: "chat", server: m[1]!, channel: m[2] } : { name: "chat", server: m[1]! };
+  // A chat server's address (its Group's ID) opens it in Chat.
+  m = /^\/servers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(p);
+  if (m) return { name: "chatServerUuid", uuid: m[1]!.toLowerCase() };
   m = /^\/servers\/([a-z0-9.-]+)\/about$/i.exec(p);
   if (m) return { name: "serverAbout", domain: m[1]!.toLowerCase() };
   m = /^\/servers\/([a-z0-9.-]+)$/i.exec(p);
@@ -161,6 +174,11 @@ export function parentOf(route: Route): string | null {
       return `/@${route.acct}`;
     case "serverAbout":
       return `/servers/${route.domain}`;
+    case "chat":
+      return route.server || route.dm ? "/chat" : null;
+    case "chatInvite":
+    case "chatServerUuid":
+      return "/chat";
     case "server":
     case "peertubeServers":
     case "communities":

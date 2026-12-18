@@ -1,0 +1,447 @@
+<script lang="ts">
+  import { onMount, tick } from "svelte";
+  import { mastodon } from "../lib/api.ts";
+  import { chat, chatApi, type ChatChannel, type ChatMessage, type ChatServer } from "../lib/chat.svelte.ts";
+  import { sanitize } from "../lib/sanitize.ts";
+  import Avatar from "./Avatar.svelte";
+  import Icon from "./Icon.svelte";
+
+  let { server, channel, canWrite, canModerate }: { server: ChatServer; channel: ChatChannel; canWrite: boolean; canModerate: boolean } = $props();
+
+  const QUICK = ["👍", "❤️", "😂", "🎉", "😮", "😢", "🙏", "🔥"];
+
+  let messages = $state<ChatMessage[]>([]);
+  let loading = $state(true);
+  let older = $state(true);
+  let loadingOlder = $state(false);
+  let error = $state("");
+  let text = $state("");
+  let replyTo = $state<ChatMessage | null>(null);
+  let editing = $state<ChatMessage | null>(null);
+  let selected = $state<string | null>(null);
+  let picking = $state<string | null>(null);
+  let files = $state<{ id: string; url: string; name: string }[]>([]);
+  let uploading = $state(false);
+  let sending = $state(false);
+  let scroller = $state<HTMLDivElement>();
+  let input = $state<HTMLTextAreaElement>();
+  let fileInput = $state<HTMLInputElement>();
+  let atBottom = true;
+
+  const newest = () => messages.at(-1)?.id;
+
+  async function load() {
+    loading = true;
+    error = "";
+    try {
+      const res = await chatApi.messages(channel.id, { limit: 50 });
+      messages = res.messages;
+      older = res.messages.length === 50;
+      await toBottom();
+      markRead();
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      loading = false;
+    }
+  }
+
+  async function loadOlder() {
+    if (loadingOlder || !older || !messages.length) return;
+    loadingOlder = true;
+    const before = scroller ? scroller.scrollHeight - scroller.scrollTop : 0;
+    try {
+      const res = await chatApi.messages(channel.id, { before: messages[0]!.id, limit: 50 });
+      older = res.messages.length === 50;
+      messages = [...res.messages, ...messages];
+      await tick();
+      if (scroller) scroller.scrollTop = scroller.scrollHeight - before;
+    } finally {
+      loadingOlder = false;
+    }
+  }
+
+  /** New messages since the newest shown, and any shown that changed. */
+  async function catchUp(changedId?: string) {
+    const after = newest();
+    const res = await chatApi.messages(channel.id, after ? { after, limit: 100 } : { limit: 50 }).catch(() => null);
+    if (res?.messages.length) {
+      const known = new Set(messages.map((m) => m.id));
+      messages = [...messages, ...res.messages.filter((m) => !known.has(m.id))];
+      if (atBottom) await toBottom();
+      markRead();
+    }
+    if (changedId && messages.some((m) => m.id === changedId)) {
+      // An edit, deletion or reaction: read that stretch again.
+      const around = await chatApi.messages(channel.id, { before: String(Number(changedId) + 1), limit: 1 }).catch(() => null);
+      const fresh = around?.messages[0];
+      if (fresh) messages = messages.map((m) => (m.id === fresh.id ? fresh : m));
+    }
+  }
+
+  function markRead() {
+    const last = newest();
+    if (last && document.visibilityState === "visible") chat.markRead(channel.id, last);
+  }
+
+  async function toBottom() {
+    await tick();
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    atBottom = true;
+  }
+
+  function onScroll() {
+    if (!scroller) return;
+    atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+    if (scroller.scrollTop < 200) void loadOlder();
+  }
+
+  onMount(() => {
+    void load();
+    const off = chat.on((e) => {
+      if (e.channel_id === channel.id) void catchUp(e.type === "message" ? undefined : e.message_id);
+    });
+    // Without the streaming socket, look for new messages every few seconds.
+    const poll = setInterval(() => {
+      if (!chat.live && document.visibilityState === "visible") void catchUp();
+    }, 5000);
+    const visible = () => document.visibilityState === "visible" && markRead();
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      off();
+      clearInterval(poll);
+      document.removeEventListener("visibilitychange", visible);
+    };
+  });
+
+  async function send(event?: Event) {
+    event?.preventDefault();
+    const content = text.trim();
+    if (sending || (!content && !files.length)) return;
+    sending = true;
+    error = "";
+    try {
+      if (editing) {
+        const updated = await chatApi.edit(editing.id, content);
+        messages = messages.map((m) => (m.id === updated.id ? updated : m));
+        editing = null;
+      } else {
+        const sent = await chatApi.send(channel.id, {
+          content,
+          ...(replyTo ? { reply_to: replyTo.id } : {}),
+          ...(files.length ? { media_ids: files.map((f) => f.id) } : {}),
+        });
+        if (!messages.some((m) => m.id === sent.id)) messages = [...messages, sent];
+        replyTo = null;
+        files = [];
+        await toBottom();
+      }
+      text = "";
+      resize();
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      sending = false;
+      input?.focus();
+    }
+  }
+
+  function keydown(e: KeyboardEvent) {
+    // Enter sends; Shift+Enter is a new line (on phones the keyboard's return is a new line).
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) void send(e);
+    if (e.key === "Escape") {
+      replyTo = null;
+      if (editing) {
+        editing = null;
+        text = "";
+      }
+    }
+    if (e.key === "ArrowUp" && !text) {
+      const mine = [...messages].reverse().find((m) => m.mine && !m.deleted);
+      if (mine) startEdit(mine);
+    }
+  }
+
+  function resize() {
+    if (!input) return;
+    input.style.height = "auto";
+    input.style.height = `${Math.min(input.scrollHeight, 180)}px`;
+  }
+
+  async function attach(e: Event) {
+    const chosen = Array.from((e.target as HTMLInputElement).files ?? []).slice(0, 4 - files.length);
+    uploading = true;
+    error = "";
+    try {
+      for (const file of chosen) {
+        const media = await mastodon.upload(file);
+        files = [...files, { id: media.id, url: media.preview_url ?? media.url, name: file.name }];
+      }
+    } catch (err) {
+      error = (err as Error).message;
+    } finally {
+      uploading = false;
+      if (fileInput) fileInput.value = "";
+    }
+  }
+
+  /** Tapping a message shows its actions, scrolled into view. */
+  async function select(m: ChatMessage) {
+    if (m.deleted) return;
+    selected = selected === m.id ? null : m.id;
+    picking = null;
+    await tick();
+    document.querySelector(`#m-${m.id} .actions`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+
+  function startReply(m: ChatMessage) {
+    editing = null;
+    replyTo = m;
+    selected = null;
+    input?.focus();
+  }
+
+  function startEdit(m: ChatMessage) {
+    replyTo = null;
+    editing = m;
+    text = m.text;
+    selected = null;
+    void tick().then(() => {
+      resize();
+      input?.focus();
+    });
+  }
+
+  async function remove(m: ChatMessage) {
+    selected = null;
+    if (!confirm("Delete this message?")) return;
+    await chatApi.del(m.id).catch((e: Error) => (error = e.message));
+    messages = messages.map((x) => (x.id === m.id ? { ...x, deleted: true, content: "", text: "", attachments: [], reactions: [] } : x));
+  }
+
+  async function toggle(m: ChatMessage, emoji: string) {
+    picking = null;
+    selected = null;
+    const mine = m.reactions.find((r) => r.emoji === emoji)?.me;
+    try {
+      const updated = mine ? await chatApi.unreact(m.id, emoji) : await chatApi.react(m.id, emoji);
+      messages = messages.map((x) => (x.id === updated.id ? updated : x));
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
+
+  function jumpTo(id: string) {
+    const el = document.getElementById(`m-${id}`);
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    el?.classList.add("flash");
+    setTimeout(() => el?.classList.remove("flash"), 1200);
+  }
+
+  const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const dayOf = (iso: string) => new Date(iso).toDateString();
+  function dayLabel(iso: string) {
+    const d = new Date(iso);
+    const today = new Date();
+    const yesterday = new Date(Date.now() - 86_400_000);
+    if (d.toDateString() === today.toDateString()) return "Today";
+    if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
+    return d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", ...(d.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }) });
+  }
+  /** Whether a message starts a new run: another author, a new day, or more than five minutes after the last. */
+  function startsRun(i: number) {
+    const m = messages[i]!;
+    const prev = messages[i - 1];
+    if (!prev || prev.account?.id !== m.account?.id || dayOf(prev.created_at) !== dayOf(m.created_at)) return true;
+    return new Date(m.created_at).getTime() - new Date(prev.created_at).getTime() > 5 * 60_000;
+  }
+  function endsRun(i: number) {
+    return i === messages.length - 1 || startsRun(i + 1);
+  }
+  const unreadFrom = $derived(channel.last_read_id && Number(channel.last_read_id) > 0 ? channel.last_read_id : null);
+  const firstUnread = $derived(unreadFrom ? messages.find((m) => Number(m.id) > Number(unreadFrom) && !m.mine)?.id : undefined);
+</script>
+
+<div class="messages" bind:this={scroller} onscroll={onScroll}>
+  {#if loading}
+    <p class="note">Loading…</p>
+  {:else}
+    {#if older}
+      <button class="older" onclick={loadOlder} disabled={loadingOlder}>{loadingOlder ? "Loading…" : "Earlier messages"}</button>
+    {:else}
+      <div class="start">
+        <span class="hash"><Icon name="hash" size={28} /></span>
+        <h3>Welcome to #{channel.name}</h3>
+        <p>{channel.topic ?? `This is the start of #${channel.name} in ${server.name}.`}</p>
+      </div>
+    {/if}
+    {#each messages as m, i (m.id)}
+      {#if i === 0 || dayOf(messages[i - 1]!.created_at) !== dayOf(m.created_at)}
+        <div class="day"><span>{dayLabel(m.created_at)}</span></div>
+      {/if}
+      {#if m.id === firstUnread}<div class="new-line"><span>New</span></div>{/if}
+      <div id="m-{m.id}" class="row" class:mine={m.mine} class:run-start={startsRun(i)} class:run-end={endsRun(i)}>
+        {#if !m.mine}
+          <div class="gutter">
+            {#if endsRun(i) && m.account}<a href="/@{m.account.acct}"><Avatar src={m.account.avatar} name={m.account.display_name} size={32} /></a>{/if}
+          </div>
+        {/if}
+        <div class="stack">
+          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+          <div class="bubble" class:deleted={m.deleted} class:selected={selected === m.id} onclick={() => select(m)}>
+            {#if !m.mine && startsRun(i) && m.account}
+              <a class="who" href="/@{m.account.acct}" onclick={(e) => e.stopPropagation()}>{m.account.display_name}<span class="acct">@{m.account.acct}</span></a>
+            {/if}
+            {#if m.reply_to}
+              <button class="quote" onclick={(e) => (e.stopPropagation(), jumpTo(m.reply_to!.id))}>
+                <strong>{m.reply_to.account?.display_name ?? "Someone"}</strong>
+                <span>{m.reply_to.deleted ? "Deleted message" : m.reply_to.text || "Picture"}</span>
+              </button>
+            {/if}
+            {#if m.deleted}
+              <em class="gone">Message deleted</em>
+            {:else}
+              {#each m.attachments as a (a.url)}
+                {#if a.type.startsWith("image/")}
+                  <a class="pic" href={a.url} target="_blank" rel="noopener" onclick={(e) => e.stopPropagation()}><img src={a.url} alt={a.description ?? ""} loading="lazy" style:aspect-ratio={a.width && a.height ? `${a.width} / ${a.height}` : undefined} /></a>
+                {:else if a.type.startsWith("video/")}
+                  <!-- svelte-ignore a11y_media_has_caption -->
+                  <video class="pic" src={a.url} controls preload="metadata"></video>
+                {:else}
+                  <a class="file" href={a.url} target="_blank" rel="noopener"><Icon name="clip" size={16} />{a.description || "Attachment"}</a>
+                {/if}
+              {/each}
+              {#if m.content}<div class="text">{@html sanitize(m.content)}</div>{/if}
+            {/if}
+            <span class="meta">{#if m.edited_at}edited · {/if}{time(m.created_at)}</span>
+          </div>
+          {#if m.reactions.length}
+            <div class="reactions">
+              {#each m.reactions as r (r.emoji)}
+                <button class="reaction" class:me={r.me} onclick={() => toggle(m, r.emoji)} aria-pressed={r.me}>{r.emoji} <span>{r.count}</span></button>
+              {/each}
+            </div>
+          {/if}
+          {#if selected === m.id}
+            <div class="actions" role="toolbar" aria-label="Message actions">
+              {#each QUICK.slice(0, 5) as e (e)}<button class="emoji" onclick={() => toggle(m, e)} aria-label="React {e}">{e}</button>{/each}
+              <button onclick={() => (picking = picking === m.id ? null : m.id)} aria-label="More reactions"><Icon name="smile" size={18} /></button>
+              {#if canWrite}<button onclick={() => startReply(m)} aria-label="Reply"><Icon name="reply" size={18} /></button>{/if}
+              {#if m.mine}<button onclick={() => startEdit(m)} aria-label="Edit"><Icon name="edit" size={18} /></button>{/if}
+              {#if m.mine || canModerate}<button class="danger" onclick={() => remove(m)} aria-label="Delete"><Icon name="trash" size={18} /></button>{/if}
+            </div>
+            {#if picking === m.id}
+              <div class="picker">
+                {#each QUICK as e (e)}<button onclick={() => toggle(m, e)}>{e}</button>{/each}
+                <button onclick={() => { const e = prompt("React with"); if (e?.trim()) void toggle(m, e.trim()); }}>…</button>
+              </div>
+            {/if}
+          {/if}
+        </div>
+      </div>
+    {/each}
+  {/if}
+</div>
+
+{#if canWrite}
+  <form class="composer" onsubmit={send}>
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    {#if replyTo || editing}
+      <div class="context">
+        <Icon name={editing ? "edit" : "reply"} size={16} />
+        <div>
+          <strong>{editing ? "Editing" : `Replying to ${replyTo?.account?.display_name ?? "message"}`}</strong>
+          <span>{(editing ?? replyTo)?.text || "Picture"}</span>
+        </div>
+        <button type="button" aria-label="Cancel" onclick={() => { if (editing) text = ""; replyTo = null; editing = null; }}><Icon name="close" size={16} /></button>
+      </div>
+    {/if}
+    {#if files.length}
+      <div class="files">
+        {#each files as f (f.id)}
+          <span class="thumb"><img src={f.url} alt={f.name} /><button type="button" aria-label="Remove {f.name}" onclick={() => (files = files.filter((x) => x.id !== f.id))}><Icon name="close" size={12} /></button></span>
+        {/each}
+      </div>
+    {/if}
+    <div class="bar">
+      {#if !editing}
+        <button type="button" class="tool" aria-label="Attach a picture" disabled={uploading || files.length >= 4} onclick={() => fileInput?.click()}><Icon name="clip" size={20} /></button>
+        <input bind:this={fileInput} type="file" accept="image/*,video/*" multiple hidden onchange={attach} />
+      {/if}
+      <textarea bind:this={input} bind:value={text} rows="1" placeholder={uploading ? "Uploading…" : `Message #${channel.name}`} oninput={resize} onkeydown={keydown} maxlength="4000"></textarea>
+      <button class="send" type="submit" aria-label={editing ? "Save" : "Send"} disabled={sending || uploading || (!text.trim() && !files.length)}><Icon name={editing ? "edit" : "send"} size={20} /></button>
+    </div>
+  </form>
+{:else}
+  <div class="readonly">{server.state === "pending" ? `Waiting for ${server.domain} to let you in…` : "Join this server to write here."}</div>
+{/if}
+
+<style>
+  .messages { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 12px 12px; display: flex; flex-direction: column; gap: 2px; overscroll-behavior: contain; }
+  .note { color: var(--muted); text-align: center; margin: auto; }
+  .older { align-self: center; margin: 8px 0; padding: 6px 12px; border-radius: 999px; background: var(--chip); color: var(--ink-2); font-size: 13px; }
+  .start { padding: 24px 8px 12px; color: var(--muted); }
+  .start .hash { display: inline-flex; width: 52px; height: 52px; border-radius: 50%; background: var(--chip); align-items: center; justify-content: center; color: var(--ink); }
+  .start h3 { margin: 10px 0 4px; color: var(--ink); font-size: 20px; }
+  .start p { margin: 0; }
+  .day, .new-line { display: flex; justify-content: center; margin: 12px 0 6px; }
+  .day span { font-size: 12px; font-weight: 600; color: var(--muted); background: var(--sunk); padding: 3px 10px; border-radius: 999px; }
+  .new-line { align-items: center; gap: 8px; color: var(--badge); font-size: 11px; font-weight: 700; text-transform: uppercase; }
+  .new-line::before, .new-line::after { content: ""; flex: 1; border-top: 1px solid var(--badge); opacity: 0.5; }
+
+  .row { display: flex; align-items: flex-end; gap: 6px; max-width: 100%; }
+  .row.run-start { margin-top: 6px; }
+  .row.mine { justify-content: flex-end; }
+  .gutter { width: 32px; flex-shrink: 0; }
+  .stack { display: flex; flex-direction: column; align-items: flex-start; max-width: min(78%, 560px); min-width: 0; }
+  .mine .stack { align-items: flex-end; }
+  .bubble {
+    position: relative; padding: 6px 10px 18px; background: var(--surface); border: 1px solid var(--line-soft);
+    border-radius: 16px; font-size: var(--text); line-height: 1.4; overflow-wrap: anywhere; min-width: 64px; cursor: default;
+  }
+  .row:not(.mine).run-end .bubble { border-bottom-left-radius: 4px; }
+  .mine .bubble { background: var(--accent-soft); border-color: transparent; }
+  .mine.run-end .bubble { border-bottom-right-radius: 4px; }
+  .bubble.selected { box-shadow: 0 0 0 2px var(--accent); }
+  .bubble.deleted { background: transparent; border-style: dashed; }
+  :global(.flash) .bubble { animation: flash 1.2s ease; }
+  @keyframes flash { 0%, 60% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: none; } }
+  .who { display: block; font-weight: 600; font-size: 13px; color: var(--community); margin-bottom: 2px; }
+  .who .acct { font-weight: 400; color: var(--muted); margin-left: 6px; }
+  .quote { display: flex; flex-direction: column; text-align: left; width: 100%; border-left: 3px solid var(--accent); background: rgb(127 127 127 / 0.1); border-radius: 6px; padding: 4px 8px; margin: 2px 0 4px; font-size: 13px; }
+  .quote span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+  .text :global(p) { margin: 0; }
+  .text :global(p + p) { margin-top: 6px; }
+  .gone { color: var(--muted); font-size: 14px; }
+  .meta { position: absolute; right: 10px; bottom: 3px; font-size: 11px; color: var(--muted); }
+  .pic { display: block; margin: 2px -4px 4px; max-width: 320px; border-radius: 12px; overflow: hidden; }
+  .pic img, video.pic { display: block; width: 100%; max-height: 360px; object-fit: cover; }
+  .file { display: inline-flex; align-items: center; gap: 6px; }
+  .reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+  .reaction { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); font-size: 14px; }
+  .reaction span { font-size: 12px; color: var(--muted); }
+  .reaction.me { border-color: var(--accent); background: var(--accent-soft); }
+  .actions, .picker { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 4px; padding: 3px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 4px 16px rgb(0 0 0 / 0.08); }
+  .actions button, .picker button { min-width: 34px; height: 34px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; color: var(--ink-2); font-size: 18px; }
+  .actions button:hover, .picker button:hover { background: var(--chip); }
+  .actions .danger { color: var(--danger); }
+
+  .composer { border-top: 1px solid var(--line); background: var(--surface); padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px)); }
+  .error { color: var(--danger); margin: 0 0 6px; font-size: 13px; }
+  .context { display: flex; align-items: center; gap: 8px; padding: 4px 4px 8px; color: var(--accent); }
+  .context div { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; }
+  .context strong { color: var(--ink); }
+  .context span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .context button { color: var(--muted); padding: 4px; }
+  .files { display: flex; gap: 6px; padding-bottom: 8px; }
+  .thumb { position: relative; width: 56px; height: 56px; border-radius: 8px; overflow: hidden; background: var(--chip); }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; }
+  .thumb button { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; border-radius: 50%; background: rgb(0 0 0 / 0.6); color: #fff; display: flex; align-items: center; justify-content: center; }
+  .bar { display: flex; align-items: flex-end; gap: 6px; }
+  textarea { flex: 1; resize: none; border: 1px solid var(--line); border-radius: 20px; padding: 9px 14px; background: var(--bg); color: var(--ink); font: inherit; font-size: 15px; line-height: 1.35; max-height: 180px; }
+  .tool, .send { width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+  .tool:hover { background: var(--chip); }
+  .send { background: var(--accent); color: var(--accent-ink); }
+  .send:disabled { opacity: 0.4; }
+  .readonly { border-top: 1px solid var(--line); padding: 14px; text-align: center; color: var(--muted); background: var(--surface); }
+</style>

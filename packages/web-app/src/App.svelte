@@ -13,6 +13,9 @@
   import { favourites } from "./lib/favourites.svelte.ts";
   import { router } from "./lib/router.svelte.ts";
   import { site } from "./lib/site.svelte.ts";
+  import { chat } from "./lib/chat.svelte.ts";
+  import Chat from "./routes/Chat.svelte";
+  import ChatInvite from "./routes/ChatInvite.svelte";
   import About from "./routes/About.svelte";
   import Communities from "./routes/Communities.svelte";
   import Community from "./routes/Community.svelte";
@@ -52,10 +55,13 @@
   $effect(() => {
     if (!auth.current) {
       communities = [];
+      chat.stop();
       return;
     }
     watchAlerts();
     void alerts.check();
+    // Chat's unread count shows in the navigation, so it listens everywhere.
+    chat.start();
     lemmy.communities("Subscribed").then((x) => (communities = x.communities), () => (communities = []));
     mastodon.lists().then((x) => (lists = x), () => (lists = []));
   });
@@ -71,6 +77,7 @@
   $effect(() => {
     if (r.name === "me" && auth.current) router.go(`/@${auth.current.acct}`, true);
   });
+  const isChat = $derived(r.name === "chat" || r.name === "chatInvite" || r.name === "chatServerUuid");
   const isMe = $derived(r.name === "me" || (r.name === "profile" && !!auth.current && r.acct === auth.current.acct));
 
   /** A list's feed: Home with that list picked. */
@@ -121,6 +128,7 @@
     <a href="/explore" aria-current={r.name === "explore" ? "page" : undefined}><Icon name="compass" size={18} />Explore</a>
     <a href="/videos" aria-current={r.name === "videos" ? "page" : undefined}><Icon name="video" size={18} />Videos</a>
     {#if auth.current}
+      <a href="/chat" aria-current={isChat ? "page" : undefined}><Icon name="chat" size={18} />Chat{#if chat.unread}<span class="badge">{chat.unread > 99 ? "99+" : chat.unread}</span>{/if}</a>
       <a href={auth.current ? `/@${auth.current.acct}` : "/me"} aria-current={isMe ? "page" : undefined}><Icon name="user" size={18} />Profile</a>
       <a href="/saved" aria-current={r.name === "saved" ? "page" : undefined}><Icon name="bookmark" size={18} />Saved</a>
     {/if}
@@ -150,12 +158,12 @@
     {/if}
   </nav>
 
-  <div class="column">
+  <div class="column" class:wide={isChat}>
     <PlayerHost />
     <Lightbox />
     <HumanCard />
     <main>
-      <BackBar />
+      {#if !isChat}<BackBar />{/if}
       {#if r.name === "home"}
         <Feed preset={r.preset} />
       {:else if r.name === "explore"}
@@ -200,6 +208,12 @@
         <Communities />
       {:else if r.name === "community"}
         <Community name={r.name_} />
+      {:else if r.name === "chat"}
+        <Chat server={r.server} channel={r.channel} dm={r.dm} />
+      {:else if r.name === "chatInvite"}
+        <ChatInvite code={r.code} />
+      {:else if r.name === "chatServerUuid"}
+        <ChatInvite uuid={r.uuid} />
       {:else if r.name === "compose"}
         <Compose />
       {:else if r.name === "notifications"}
@@ -226,6 +240,7 @@
     <a href="/" aria-current={r.name === "home" ? "page" : undefined}><Icon name="home" />Home</a>
     <a href="/explore" aria-current={r.name === "explore" ? "page" : undefined}><Icon name="compass" />Explore</a>
     <a href="/videos" aria-current={r.name === "videos" ? "page" : undefined}><Icon name="video" />Videos</a>
+    <a href="/chat" class="chat-tab" aria-current={isChat ? "page" : undefined}><Icon name="chat" />Chat{#if chat.unread}<span class="tab-badge">{chat.unread > 99 ? "99+" : chat.unread}</span>{/if}</a>
     <a href={auth.current ? `/@${auth.current.acct}` : "/me"} aria-current={isMe ? "page" : undefined}><Icon name="user" />Profile</a>
   </nav>
 {/if}
@@ -265,6 +280,12 @@
   .side .fav { color: var(--warn, #c9a227); font-size: 12px; }
   .side .more-link, .side .muted { display: block; line-height: 36px; }
   .column { flex: 1; min-width: 0; max-width: 720px; }
+  .column.wide { max-width: none; }
+  .layout:has(.column.wide) { padding-bottom: 0; }
+  .side .badge, .tab-badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--badge); color: #fff; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+  .side .badge { margin-left: auto; }
+  .chat-tab { position: relative; }
+  .tab-badge { position: absolute; top: 4px; left: calc(50% + 6px); }
   main { display: flex; flex-direction: column; gap: var(--gap); }
 
   .bottom { display: none; }
@@ -284,10 +305,11 @@
     .side.open .more-link { display: none; }
     .scrim { display: block; position: fixed; inset: 0; z-index: 29; background: rgb(0 0 0 / 0.35); }
     .layout { padding: 8px 8px calc(140px + env(safe-area-inset-bottom)); }
+    .layout:has(.column.wide) { padding-bottom: 0; }
     .column { max-width: none; }
     .bottom {
       position: fixed; z-index: 25; left: 0; right: 0; bottom: 0;
-      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+      display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
       height: calc(56px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom);
       background: var(--surface); border-top: 1px solid var(--line); font-size: 11px;
     }
