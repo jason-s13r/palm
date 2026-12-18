@@ -74,8 +74,16 @@ export function account(ctx: RequestContext, a: Account, stats?: AccountStats, m
     noindex: true,
     emojis: [],
     roles: [],
-    fields: [],
+    fields: a.fields.map((f) => ({ name: local ? escapeHtml(f.name) : f.name, value: local ? fieldHtml(f.value) : f.value, verified_at: null })),
   };
+}
+
+/** A field written here, as Mastodon shows one: text, with web addresses as links (rel="me", for verifying). */
+export function fieldHtml(value: string): string {
+  return escapeHtml(value).replace(/https?:\/\/[^\s<>"]+[^\s<>".,;:!?)]/g, (url) => {
+    const shown = url.replace(/^https?:\/\/(www\.)?/, "");
+    return `<a href="${url}" rel="me nofollow noopener noreferrer" target="_blank">${shown}</a>`;
+  });
 }
 
 export function credentialAccount(ctx: RequestContext, a: Account, stats?: AccountStats) {
@@ -86,7 +94,7 @@ export function credentialAccount(ctx: RequestContext, a: Account, stats?: Accou
       sensitive: false,
       language: "",
       note: a.bio ?? "",
-      fields: [],
+      fields: a.fields.map((f) => ({ name: f.name, value: f.value, verified_at: null })),
       follow_requests_count: 0,
       hide_collections: false,
       discoverable: true,

@@ -15,6 +15,7 @@ import {
   Organization,
   Page,
   Person,
+  PropertyValue,
   PUBLIC_COLLECTION,
   Question,
   Service,
@@ -56,6 +57,7 @@ import {
   type Post,
   type RemoteAttachment,
   type Visibility,
+  setRemoteFields,
 } from "@palm/db";
 import { cardWanted } from "./cards.ts";
 import { rawVideoJson, videoFromJson, watchPageOf } from "./videos.ts";
@@ -156,8 +158,7 @@ async function recordActor(ctx: RequestContext, actor: APObject): Promise<{ acco
     total(() => person.getFollowing()),
     total(() => person.getOutbox()),
   ]);
-  return {
-    account: await upsertRemoteAccount(db, {
+  const stored = await upsertRemoteAccount(db, {
       ...common,
       username,
       displayName: text(a.name),
@@ -171,8 +172,22 @@ async function recordActor(ctx: RequestContext, actor: APObject): Promise<{ acco
       statusesCount,
       movedTo: "successorId" in a ? (a.successorId?.href ?? null) : null,
       alsoKnownAs: "aliasIds" in a ? a.aliasIds.map((u) => u.href) : [],
-    }),
-  };
+    });
+  // Profile fields: PropertyValue attachments, as Mastodon sends them.
+  // Only those embedded in the actor: nothing is fetched for them.
+  const fields: { name: string; value: string }[] = [];
+  let read = true;
+  try {
+    const noFetch = () => Promise.reject(new Error("attachments are read inline only"));
+    for await (const item of person.getAttachments({ documentLoader: noFetch, contextLoader: noFetch })) {
+      if (item instanceof PropertyValue && item.name) fields.push({ name: String(item.name).slice(0, 255), value: sanitizeHtml(String(item.value ?? "")).slice(0, 4000) });
+    }
+  } catch {
+    read = false;
+  }
+  if (!read) return { account: stored };
+  await setRemoteFields(db, stored.id, fields);
+  return { account: { ...stored, fields } };
 }
 
 /**

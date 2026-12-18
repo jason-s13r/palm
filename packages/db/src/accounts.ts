@@ -40,11 +40,22 @@ export interface Account {
   movedTo: string | null;
   /** Other accounts' IDs this one says are also it, which a move needs. */
   alsoKnownAs: string[];
+  /** Profile fields (Mastodon's metadata): plain text for people here, HTML from other servers. */
+  fields: ProfileField[];
   /** A deleted account keeps its row (its ID stays taken) and nothing else. */
   deleted: boolean;
 }
 
+export interface ProfileField {
+  name: string;
+  value: string;
+}
+
+/** Mastodon's limits: four fields, short names. */
+export const MAX_FIELDS = 4;
+
 interface AccountRow {
+  fields?: string | null;
   id: number;
   domain: string;
   username: string;
@@ -75,7 +86,7 @@ interface AccountRow {
 }
 
 const COLUMNS =
-  "id, domain, username, display_name, bio, password_hash, role, created_at, ap_id, inbox, shared_inbox, profile_url, avatar_url, header_url, actor_type, fetched_at, banned_at, outbox_url, followers_count, following_count, statuses_count, outbox_fetched_at, locked, quote_policy, moved_to, also_known_as, deleted_at";
+  "id, domain, username, display_name, bio, password_hash, role, created_at, ap_id, inbox, shared_inbox, profile_url, avatar_url, header_url, actor_type, fetched_at, banned_at, outbox_url, followers_count, following_count, statuses_count, outbox_fetched_at, locked, quote_policy, moved_to, also_known_as, deleted_at, fields";
 
 export function toAccount(row: AccountRow): Account {
   return {
@@ -102,6 +113,7 @@ export function toAccount(row: AccountRow): Account {
     quotePolicy: (row.quote_policy as QuotePolicy | null | undefined) ?? "public",
     movedTo: row.moved_to ?? null,
     alsoKnownAs: row.also_known_as ? (JSON.parse(row.also_known_as) as string[]) : [],
+    fields: row.fields ? (JSON.parse(row.fields) as ProfileField[]) : [],
     deleted: row.deleted_at != null,
   };
 }
@@ -214,6 +226,7 @@ export async function updateProfile(
     avatarUrl?: string | null | undefined;
     headerUrl?: string | null | undefined;
     locked?: boolean | undefined;
+    fields?: ProfileField[] | undefined;
   },
 ): Promise<void> {
   const sets: string[] = [];
@@ -233,6 +246,7 @@ export async function updateProfile(
   set("bio", profile.bio);
   set("avatar_url", profile.avatarUrl);
   set("header_url", profile.headerUrl);
+  if (profile.fields !== undefined) set("fields", profile.fields.length ? JSON.stringify(profile.fields.slice(0, MAX_FIELDS)) : null);
   if (!sets.length) return;
   await db.prepare(`UPDATE accounts SET ${sets.join(", ")} WHERE id = ? AND ap_id IS NULL`).bind(...params, id).run();
 }
@@ -288,4 +302,9 @@ export async function profileVersion(db: D1Database, domain: string, username: s
     .bind(domain, username)
     .first<{ profile_version: number }>();
   return row?.profile_version ?? null;
+}
+
+/** Another server's profile fields, as its actor lists them. */
+export async function setRemoteFields(db: D1Database, id: number, fields: ProfileField[]): Promise<void> {
+  await db.prepare("UPDATE accounts SET fields = ? WHERE id = ? AND ap_id IS NOT NULL").bind(fields.length ? JSON.stringify(fields.slice(0, 8)) : null, id).run();
 }

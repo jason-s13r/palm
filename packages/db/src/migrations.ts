@@ -1085,6 +1085,14 @@ CREATE TABLE IF NOT EXISTS human_docs (
 ALTER TABLE runner_jobs ADD COLUMN payload TEXT
 `,
   },
+  {
+    version: 41,
+    name: "profile fields",
+    // Mastodon's profile metadata, as JSON [{ name, value }].
+    sql: `
+ALTER TABLE accounts ADD COLUMN fields TEXT
+`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

@@ -17,6 +17,8 @@
 
   let displayName = $state("");
   let note = $state("");
+  /** Profile fields (links, pronouns...): four rows, as Mastodon has. */
+  let fields = $state<{ name: string; value: string }[]>([]);
   let avatar = $state<File | null>(null);
   let header = $state<File | null>(null);
   let saving = $state(false);
@@ -28,6 +30,7 @@
     mastodon.verify().then((a) => {
       displayName = a.display_name;
       note = a.source?.note ?? textOf(a.note);
+      fields = Array.from({ length: 4 }, (_, i) => ({ name: a.source?.fields?.[i]?.name ?? "", value: a.source?.fields?.[i]?.value ?? "" }));
     }, () => undefined);
   });
 
@@ -59,7 +62,7 @@
     saved = "";
     error = "";
     try {
-      const a = await mastodon.updateProfile({ display_name: displayName, note, ...(avatar ? { avatar } : {}), ...(header ? { header } : {}) });
+      const a = await mastodon.updateProfile({ display_name: displayName, note, fields: fields.filter((f) => f.name.trim() || f.value.trim()), ...(avatar ? { avatar } : {}), ...(header ? { header } : {}) });
       if (auth.current) auth.upsert({ ...auth.current, displayName: a.display_name || a.username, avatar: a.avatar });
       saved = "Saved.";
     } catch (err) {
@@ -85,6 +88,16 @@
         <h1>Profile</h1>
         <label class="field">Display name<input bind:value={displayName} maxlength="30" /></label>
         <label class="field">Bio<textarea rows="4" bind:value={note} maxlength="500"></textarea></label>
+        <fieldset class="fields">
+          <legend>Profile fields</legend>
+          <p class="meta">Shown on your profile in every app: a website, pronouns, where else you are. Web addresses become links.</p>
+          {#each fields as f, i (i)}
+            <div class="frow">
+              <input aria-label="Field {i + 1} label" placeholder="Label" maxlength="255" bind:value={f.name} />
+              <input aria-label="Field {i + 1} content" placeholder="Content" maxlength="2047" bind:value={f.value} />
+            </div>
+          {/each}
+        </fieldset>
         <label class="field">Picture<input type="file" accept="image/*" onchange={(e) => (avatar = e.currentTarget.files?.[0] ?? null)} /></label>
         <label class="field">Header<input type="file" accept="image/*" onchange={(e) => (header = e.currentTarget.files?.[0] ?? null)} /></label>
         <div class="row"><button class="btn primary" disabled={saving}>{saving ? "Saving…" : "Save"}</button><span class="muted">{saved}</span></div>
@@ -165,6 +178,11 @@
 {/if}
 
 <style>
+  .fields { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+  .fields legend { font-size: 13px; font-weight: 600; color: var(--ink-2); padding: 0; margin-bottom: 2px; }
+  .fields .meta { margin: 0; }
+  .frow { display: grid; grid-template-columns: 2fr 3fr; gap: 6px; }
+  .frow input { min-width: 0; min-height: 40px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 6px 10px; background: var(--surface); color: var(--ink); font-size: 15px; }
   .tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); overflow: hidden; }
   .tabs a { min-height: 44px; display: flex; align-items: center; justify-content: center; padding: 0 4px; color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tabs a:hover { color: var(--ink); text-decoration: none; }

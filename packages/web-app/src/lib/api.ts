@@ -186,9 +186,14 @@ export const mastodon = {
     ),
   storySeen: (id: string) => post<unknown>("/api/v1.1/stories/seen", { id }),
   verify: () => get<MAccount & { role?: { name: string } }>("/api/v1/accounts/verify_credentials"),
-  updateProfile: (fields: { display_name?: string; note?: string; avatar?: File; header?: File }) => {
+  updateProfile: (fields: { display_name?: string; note?: string; avatar?: File; header?: File; fields?: { name: string; value: string }[] }) => {
     const form = new FormData();
-    for (const [k, v] of Object.entries(fields)) if (v !== undefined) form.set(k, v);
+    for (const [k, v] of Object.entries(fields)) if (v !== undefined && k !== "fields") form.set(k, v as string | Blob);
+    // Mastodon's form keys; all four rows go, so emptied ones are removed.
+    if (fields.fields) for (let i = 0; i < 4; i++) {
+      form.set(`fields_attributes[${i}][name]`, fields.fields[i]?.name ?? "");
+      form.set(`fields_attributes[${i}][value]`, fields.fields[i]?.value ?? "");
+    }
     return call<MAccount>("PATCH", "/api/v1/accounts/update_credentials", { form });
   },
 };

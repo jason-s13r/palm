@@ -17,7 +17,7 @@ export {
   setPasswordHash,
   updateProfile,
   upsertRemoteAccount,
-} from "./accounts.ts";
+ setRemoteFields, MAX_FIELDS, type ProfileField } from "./accounts.ts";
 export type { Account, RemoteAccount } from "./accounts.ts";
 export {
   appById,

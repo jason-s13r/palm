@@ -51,3 +51,27 @@ describe("Locked accounts, pins and featured tags", () => {
     expect(await (await pinner.call("GET", "/api/v1/featured_tags")).json()).toEqual([]);
   });
 });
+
+describe("Profile fields", () => {
+  it("keeps the fields apps send, shows them as Mastodon does, and puts them on the actor", async () => {
+    const me = await user("fieldy");
+    const sent = await me.call("PATCH", "/api/v1/accounts/update_credentials", { fields_attributes: [{ name: "Website", value: "https://example.com/me" }, { name: "Pronouns", value: "they/them" }, { name: "", value: "" }] });
+    const account = await sent.json<{ fields: { name: string; value: string }[]; source: { fields: { name: string; value: string }[] } }>();
+    expect(account.source.fields).toEqual([
+      { name: "Website", value: "https://example.com/me", verified_at: null },
+      { name: "Pronouns", value: "they/them", verified_at: null },
+    ]);
+    expect(account.fields[0]!.value).toBe('<a href="https://example.com/me" rel="me nofollow noopener noreferrer" target="_blank">example.com/me</a>');
+    expect(account.fields[1]).toEqual({ name: "Pronouns", value: "they/them", verified_at: null });
+
+    // Keyed by index, as some apps send JSON, replaces them.
+    const keyed = await (await me.call("PATCH", "/api/v1/accounts/update_credentials", { fields_attributes: { "0": { name: "Blog", value: "blog.example" } } })).json<{ fields: { name: string }[] }>();
+    expect(keyed.fields.map((f) => f.name)).toEqual(["Blog"]);
+    // Leaving them out keeps them.
+    const kept = await (await me.call("PATCH", "/api/v1/accounts/update_credentials", { note: "hi" })).json<{ fields: { name: string }[] }>();
+    expect(kept.fields.map((f) => f.name)).toEqual(["Blog"]);
+
+    const actor = await (await worker.fetch("https://palm.test/users/fieldy", { headers: { accept: "application/activity+json" } })).json<{ attachment: unknown }>();
+    expect([actor.attachment].flat()).toContainEqual({ type: "PropertyValue", name: "Blog", value: "blog.example" });
+  });
+});

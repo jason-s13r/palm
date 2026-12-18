@@ -1,6 +1,6 @@
 import { type Context } from "@fedify/fedify";
 import { Temporal } from "temporal-polyfill";
-import { Endpoints, Hashtag, Image, Link, Object as APObject, Person, QuoteAuthorization, Tombstone } from "@fedify/fedify/vocab";
+import { Endpoints, Hashtag, Image, Link, PropertyValue, Object as APObject, Person, QuoteAuthorization, Tombstone } from "@fedify/fedify/vocab";
 import { nodeinfoVersion, presentationFor, urls, type RequestContext } from "@palm/core";
 import {
   quoteAuthorization,
@@ -42,6 +42,13 @@ async function accountFor(ctx: RequestContext, identifier: string): Promise<Acco
   return (await accountForLogin(ctx.bindings.DB, ctx.domain.domain, identifier))?.account ?? null;
 }
 
+const escapeHtml = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** A field's value as Mastodon writes one: text, its web addresses as rel="me" links (which Mastodon checks for verification). */
+function fieldValueHtml(value: string): string {
+  return escapeHtml(value).replace(/https?:\/\/[^\s<>"]+[^\s<>".,;:!?)]/g, (url) => `<a href="${url}" rel="me nofollow noopener noreferrer" target="_blank">${url.replace(/^https?:\/\/(www\.)?/, "")}</a>`);
+}
+
 /** A local account as a Person. */
 export async function personFor(ctx: Context<RequestContext>, account: Account): Promise<Person> {
   const identifier = identifierOf(account);
@@ -64,11 +71,15 @@ export async function personFor(ctx: Context<RequestContext>, account: Account):
     featured: ctx.getFeaturedUri(identifier),
     featuredTags: ctx.getFeaturedTagsUri(identifier),
     discoverable: true,
-    // Their human.json (codeberg.org/robida/human.json), for software that
+    // Profile fields as Mastodon sends them (PropertyValue, its value as HTML),
+    // and their human.json (codeberg.org/robida/human.json) for software that
     // reads it from the actor rather than the profile page. Bots have none.
-    ...(account.actorType !== "Service" && !account.banned
-      ? { attachments: [new Link({ href: new URL(`/@${encodeURIComponent(account.username)}/human.json`, `https://${account.domain}`), rel: "human-json", mediaType: "application/json" })] }
-      : {}),
+    attachments: [
+      ...account.fields.map((f) => new PropertyValue({ name: f.name, value: fieldValueHtml(f.value) })),
+      ...(account.actorType !== "Service" && !account.banned
+        ? [new Link({ href: new URL(`/@${encodeURIComponent(account.username)}/human.json`, `https://${account.domain}`), rel: "human-json", mediaType: "application/json" })]
+        : []),
+    ],
     icon: new Image({
       url: new URL(account.avatarUrl ?? urls.avatar(ctx.data.domain.domain, urls.user(account.domain, account.username))),
       mediaType: account.avatarUrl ? null : "image/png",

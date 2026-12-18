@@ -45,6 +45,8 @@ import {
   type Notification,
   type NotificationKind,
   type OAuthApp,
+  MAX_FIELDS,
+  type ProfileField,
 } from "@palm/db";
 import { Hono, type Context } from "hono";
 import { accountStats, accountStatsMany, statuses, tagView } from "./statuses.ts";
@@ -338,6 +340,36 @@ peopleRoutes.get("/api/v1/accounts/:id{[0-9]+}/followers", async (c) => {
 
 // --- the signed-in account's profile ------------------------------------------------
 
+/**
+ * Profile fields from update_credentials, in each shape apps send them: form
+ * keys fields_attributes[0][name], or JSON as an array or an object keyed by
+ * index. Undefined when the request doesn't touch them; empty rows are dropped.
+ */
+function fieldsFrom(form: { get(name: string): unknown; keys?(): Iterable<string> } | null, get: (name: string) => unknown): ProfileField[] | undefined {
+  const rows = new Map<number, { name?: string; value?: string }>();
+  const json = get("fields_attributes");
+  if (json && typeof json === "object") {
+    const list = Array.isArray(json) ? json : Object.entries(json as Record<string, unknown>).sort(([a], [b]) => Number(a) - Number(b)).map(([, v]) => v);
+    list.forEach((row, i) => {
+      if (row && typeof row === "object") rows.set(i, { name: String((row as { name?: unknown }).name ?? ""), value: String((row as { value?: unknown }).value ?? "") });
+    });
+  } else if (form?.keys) {
+    for (const key of form.keys()) {
+      const m = /^fields_attributes\[(\d+)\]\[(name|value)\]$/.exec(key);
+      if (!m) continue;
+      const row = rows.get(Number(m[1])) ?? {};
+      row[m[2] as "name" | "value"] = String(form.get(key) ?? "");
+      rows.set(Number(m[1]), row);
+    }
+  }
+  if (!rows.size) return undefined;
+  return [...rows.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([, r]) => ({ name: (r.name ?? "").trim().slice(0, 255), value: (r.value ?? "").trim().slice(0, 2047) }))
+    .filter((f) => f.name || f.value)
+    .slice(0, MAX_FIELDS);
+}
+
 peopleRoutes.patch("/api/v1/accounts/update_credentials", async (c) => {
   const me = c.get("account");
   if (!me) return fail(c, "The access token is invalid", 401);
@@ -365,7 +397,9 @@ peopleRoutes.patch("/api/v1/accounts/update_credentials", async (c) => {
   // Mastodon 4.5's default for who may quote new posts, sent as source[quote_policy].
   const quotePolicy = textOf("source[quote_policy]") ?? (get("source") as { quote_policy?: unknown } | undefined)?.quote_policy;
   if (isQuotePolicy(quotePolicy)) await setAccountQuotePolicy(db, me.id, quotePolicy);
+  const fields = fieldsFrom(form, (name) => get(name));
   await updateProfile(db, me.id, {
+    ...(fields ? { fields } : {}),
     ...(locked !== undefined ? { locked } : {}),
     ...(displayName !== undefined ? { displayName: displayName || null } : {}),
     ...(note !== undefined ? { bio: note || null } : {}),
