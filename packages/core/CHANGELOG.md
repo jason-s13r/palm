@@ -1,5 +1,22 @@
 # Changelog
 
+## core@1.13.0 (2026-12-18)
+
+### Features
+
+- chat notices and stickers, emoji reactions on posts
+  Join, leave and removal notices as Harmony's harmony:system; group
+  stickers as its message parts; emoji reactions kept beside favourites,
+  shown as Pleroma's emoji_reactions and sent per receiving software.
+
+- Harmony's wire format, roles and end-to-end encrypted chat channels
+  Fixes palm's chat federation to match Harmony's reference: serverId as
+  the group's UUID, message parts, channels matched by UUID, polls as
+  harmony:poll with final votes, webhook messages from the Group. Adds
+  roles, encrypted channels, EmojiReact as a favourite, and pruning of
+  copies' old messages.
+
+
 ## core@1.12.0 (2026-12-18)
 
 ### Features

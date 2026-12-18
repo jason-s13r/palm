@@ -1,5 +1,36 @@
 # Changelog
 
+## worker@0.29.0 (2026-12-18)
+
+### Features
+
+- chat notices and stickers, emoji reactions on posts
+  Join, leave and removal notices as Harmony's harmony:system; group
+  stickers as its message parts; emoji reactions kept beside favourites,
+  shown as Pleroma's emoji_reactions and sent per receiving software.
+
+- Harmony's wire format, roles and end-to-end encrypted chat channels
+  Fixes palm's chat federation to match Harmony's reference: serverId as
+  the group's UUID, message parts, channels matched by UUID, polls as
+  harmony:poll with final votes, webhook messages from the Group. Adds
+  roles, encrypted channels, EmojiReact as a favourite, and pruning of
+  copies' old messages.
+
+### Fixes
+
+- read another server's comments again while palm fetches them
+
+- space before the dot in a poll's footer
+
+### Dependencies
+
+- core: 1.12.0 -> 1.13.0
+- db: 0.18.0 -> 0.19.0
+- adapter-mastodon: 0.17.0 -> 0.18.0
+- federation: 0.15.0 -> 0.16.0
+- web: 0.12.0 -> 0.13.0
+
+
 ## worker@0.28.0 (2026-12-18)
 
 ### Features
