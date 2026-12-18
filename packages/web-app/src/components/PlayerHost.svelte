@@ -22,7 +22,8 @@
 
   const v = $derived(player.current);
   // On the current video's own page the player is the page's big player.
-  const full = $derived(!!v && router.path.replace(/\/+$/, "") === pageOf(v));
+  // A page with its own spot for the video (a post's page) plays it there instead.
+  const full = $derived(!!v && router.path.replace(/\/+$/, "") === pageOf(v) && player.anchorFor !== v.id);
 
   $effect(() => {
     const video = v;

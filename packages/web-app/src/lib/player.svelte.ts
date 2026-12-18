@@ -90,6 +90,14 @@ class Player {
     this.anchorFor = video.id;
   }
 
+  /** A page showing the video that's already playing takes it in, without starting it again. */
+  claim(video: Playable, spot: HTMLElement) {
+    if (this.current?.id !== video.id || this.anchor === spot) return;
+    this.anchor = spot;
+    this.anchorFor = video.id;
+    this.from = location.pathname;
+  }
+
   /** A card that's going away gives its video back to the floating player first, so it keeps playing. */
   release(spot: HTMLElement) {
     if (this.anchor !== spot) return;

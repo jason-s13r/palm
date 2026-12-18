@@ -8,7 +8,7 @@
   import VideoCard from "../components/VideoCard.svelte";
   import { acctOf, ago, count, isImageLink, lemmy, peertube, type LCommentView, type LCommunityView, type LPostView, type PTVideo } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
-  import { fromLemmyPost, player } from "../lib/player.svelte.ts";
+  import { fromLemmyPost, player, videoSpot, type Playable } from "../lib/player.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
   import { markdown } from "../lib/sanitize.ts";
   import { crossPost } from "../lib/crosspost.ts";
@@ -127,6 +127,13 @@
     }
   }
 
+  /** Arriving with this post's video already playing (opened from the floating player), it plays here. */
+  function claimSpot(node: HTMLElement, video: Playable) {
+    $effect(() => {
+      if (player.current?.id === video.id) player.claim(video, node);
+    });
+  }
+
   const crossed = $derived(view ? crossPost(view.post.body) : null);
   /** A Lemmy post whose link is a video file, playable here. */
   const postVideo = $derived(view && !video ? fromLemmyPost(view.post, view.creator, `/post/${view.post.id}`) : null);
@@ -223,10 +230,12 @@
       </button>
     {:else if postVideo}
       <!-- A video post (its link is a video file): plays in palm's player. -->
-      <button class="video-still" aria-label="Play {view.post.name}" onclick={() => player.play(postVideo!)}>
-        {#if view.post.thumbnail_url}<img src={view.post.thumbnail_url} alt="" />{/if}
-        <span class="play" aria-hidden="true"><Icon name="play" size={32} /></span>
-      </button>
+      <div class="video-spot" use:videoSpot use:claimSpot={postVideo}>
+        <button class="video-still" aria-label="Play {view.post.name}" onclick={(e) => player.playHere(postVideo!, (e.currentTarget as HTMLElement).parentElement!)}>
+          {#if view.post.thumbnail_url}<img src={view.post.thumbnail_url} alt="" />{/if}
+          <span class="play" aria-hidden="true"><Icon name="play" size={32} /></span>
+        </button>
+      </div>
     {:else if view.post.url}
       <!-- A link post: its preview card, as in the feed, with the full address. -->
       <a class="link-card" href={view.post.url} target="_blank" rel="noopener">
@@ -296,7 +305,8 @@
   .lc-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 10px 8px 0; font-size: 14px; line-height: 1.35; }
   .lc-text .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lc-desc { color: var(--ink-2); font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .video-still { position: relative; display: block; width: 100%; margin-top: 10px; padding: 0; aspect-ratio: 16 / 9; background: #26272a; border-radius: var(--radius-sm); overflow: hidden; }
+  .video-spot { position: relative; margin-top: 10px; aspect-ratio: 16 / 9; background: #26272a; border-radius: var(--radius-sm); overflow: hidden; }
+  .video-still { position: relative; display: block; width: 100%; height: 100%; padding: 0; background: none; }
   .video-still img { width: 100%; height: 100%; object-fit: cover; }
   .video-still .play { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; filter: drop-shadow(0 1px 4px rgb(0 0 0 / 0.5)); }
   .crossed-card { display: flex; align-items: center; gap: 10px; margin: 10px 0 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--ink); background: var(--sunk); }
