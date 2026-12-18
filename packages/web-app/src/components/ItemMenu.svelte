@@ -29,15 +29,20 @@
 
   let { target, onchange, size = 16 }: { target: MenuTarget; onchange?: (next: MenuTarget) => void; size?: number } = $props();
 
-  type Mode = "menu" | "votes" | "favourites" | "boosts" | "edit" | "report" | "ban" | "confirm-delete";
-  let open = $state(false);
-  let mode = $state<Mode>("menu");
+  type Sheet = "details" | "edit" | "report" | "ban" | "confirm-delete";
+  let menu = $state<"more" | "mod" | null>(null);
+  let menuAt = $state<{ top?: number; bottom?: number; right: number }>({ right: 8 });
+  let sheet = $state<Sheet | null>(null);
+  let button = $state<HTMLButtonElement>();
+  let modButton = $state<HTMLButtonElement>();
   let busy = $state(false);
   let error = $state("");
   let note = $state("");
+  let noteTimer: ReturnType<typeof setTimeout> | undefined;
   let mod = $state(false);
   let votes = $state<LVote[] | null>(null);
-  let people = $state<MAccount[] | null>(null);
+  let favourites = $state<MAccount[] | null>(null);
+  let boosts = $state<MAccount[] | null>(null);
   // Editing and reasons.
   let title = $state("");
   let text = $state("");
@@ -55,50 +60,68 @@
   const edited = $derived(target.kind === "status" ? target.status.edited_at : target.kind === "post" ? target.view.post.updated : target.view.comment.updated);
   const original = $derived(target.kind === "status" ? target.status.url ?? target.status.uri : target.kind === "post" ? target.view.post.ap_id : target.view.comment.ap_id);
   const local = $derived(!!original && new URL(original).host === location.host);
-  const link = $derived(
-    target.kind === "status" ? `${location.origin}/@${target.status.account.acct}/${target.status.id}` : target.kind === "post" ? `${location.origin}/post/${target.view.post.id}` : `${location.origin}/comment/${target.view.comment.id}`,
-  );
 
-  async function show() {
-    open = true;
-    mode = "menu";
-    error = note = "";
-    mod = !!me && (me.admin || (communityId !== null && (await moderatesFor(me.id)).has(communityId)));
+  // Whether this person moderates here: admins do, and moderators of the community (asked once per account).
+  $effect(() => {
+    const who = me;
+    const id = communityId;
+    if (!who || target.kind === "status") return void (mod = false);
+    if (who.admin) return void (mod = true);
+    if (id === null) return void (mod = false);
+    void moderatesFor(who.id).then((ids) => (mod = ids.has(id)));
+  });
+
+  function show(which: "more" | "mod") {
+    if (menu === which) return void (menu = null);
+    const r = (which === "mod" ? modButton : button)!.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom;
+    const right = Math.max(8, window.innerWidth - r.right);
+    menuAt = below < 320 && r.top > below ? { bottom: window.innerHeight - r.top + 4, right } : { top: r.bottom + 4, right };
+    error = "";
+    menu = which;
   }
-  const close = () => ((open = false), (mode = "menu"));
+  const closeMenu = () => (menu = null);
+  const close = () => ((sheet = null), (menu = null), (error = ""));
+  function openSheet(which: Sheet) {
+    menu = null;
+    error = "";
+    sheet = which;
+  }
+  function flash(text: string) {
+    note = text;
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => (note = ""), 2500);
+  }
 
   const full = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
-  async function run(task: () => Promise<unknown>, done: string, closeAfter = false) {
+  async function run(task: () => Promise<unknown>, done: string, closeAfter = true) {
     busy = true;
     error = "";
     try {
       await task();
-      note = done;
-      mode = "menu";
+      if (done) flash(done);
       if (closeAfter) close();
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
+      // A failure from the dropdown shows in the sheet.
+      if (!sheet) sheet = "details";
     } finally {
       busy = false;
     }
   }
 
-  async function showVotes() {
-    if (!lemmyItem) return;
-    mode = "votes";
-    votes = null;
-    await run(async () => (votes = await lemmy.votes(target.kind as "post" | "comment", target.kind === "post" ? target.view.post.id : (target as { view: LCommentView }).view.comment.id)), "");
-    mode = "votes";
-  }
-
-  async function showPeople(which: "favourites" | "boosts") {
-    if (target.kind !== "status") return;
-    const id = target.status.id;
-    mode = which;
-    people = null;
-    await run(async () => (people = await (which === "favourites" ? mastodon.favouritedBy(id) : mastodon.rebloggedBy(id))), "");
-    mode = which;
+  /** Details: votes for moderators (who and which way), favourites and boosts for statuses. */
+  async function details() {
+    openSheet("details");
+    votes = favourites = boosts = null;
+    const t = target;
+    try {
+      if (t.kind === "status") [favourites, boosts] = await Promise.all([mastodon.favouritedBy(t.status.id), mastodon.rebloggedBy(t.status.id)]);
+      else if (mod) votes = await lemmy.votes(t.kind, t.kind === "post" ? t.view.post.id : t.view.comment.id);
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    }
   }
 
   async function startEdit() {
@@ -119,7 +142,7 @@
         busy = false;
       }
     }
-    mode = "edit";
+    openSheet("edit");
   }
 
   function saveEdit() {
@@ -163,7 +186,7 @@
         t.kind === "status"
           ? mastodon.reportStatus(t.status.account.id, t.status.id, why)
           : lemmy.report(t.kind, t.kind === "post" ? t.view.post.id : t.view.comment.id, why),
-      "Reported to this server's moderators.",
+      "Reported.",
     ).then(() => (reason = ""));
   }
 
@@ -183,7 +206,6 @@
         }
       },
       on ? "Removed." : "Restored.",
-      on,
     );
   }
 
@@ -209,126 +231,131 @@
     ).then(() => (reason = ""));
   }
 
-  async function copy() {
-    await navigator.clipboard?.writeText(link).catch(() => {});
-    note = "Link copied.";
-  }
-
   function keys(e: KeyboardEvent) {
-    if (open && e.key === "Escape") close();
+    if (e.key === "Escape" && (menu || sheet)) close();
   }
 </script>
 
-<svelte:window onkeydown={keys} />
+<svelte:window onkeydown={keys} onscroll={() => menu && closeMenu()} onresize={() => menu && closeMenu()} />
 
-<button class="more" aria-label="More" aria-haspopup="dialog" aria-expanded={open} onclick={(e) => (e.stopPropagation(), show())}><Icon name="more" {size} /></button>
+<span class="anchor">
+  {#if mod && lemmyItem}<button bind:this={modButton} class="more" aria-label="Moderate" title="Moderate" aria-haspopup="menu" aria-expanded={menu === "mod"} onclick={(e) => (e.stopPropagation(), show("mod"))}><Icon name="shield" {size} /></button>{/if}
+  <button bind:this={button} class="more" aria-label="More" aria-haspopup="menu" aria-expanded={menu === "more"} onclick={(e) => (e.stopPropagation(), show("more"))}><Icon name="more" {size} /></button>
+  {#if note}<span class="toast" role="status">{note}</span>{/if}
+</span>
 
-{#if open}
+{#if menu === "more"}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="scrim" onclick={close}></div>
+  <div class="catch" onclick={(e) => (e.stopPropagation(), closeMenu())}></div>
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <div class="dropdown" role="menu" tabindex="-1" style:top={menuAt.top != null ? `${menuAt.top}px` : null} style:bottom={menuAt.bottom != null ? `${menuAt.bottom}px` : null} style:right="{menuAt.right}px" onclick={(e) => e.stopPropagation()}>
+    <button role="menuitem" onclick={details}><Icon name="info" size={16} />{target.kind === "status" ? "Details, favourites & boosts" : mod ? "Details & votes" : "Details"}</button>
+    {#if original && !local}<a role="menuitem" href={original} data-external target="_blank" rel="noopener" onclick={closeMenu}><Icon name="globe" size={16} />Open on {new URL(original).host}</a>{/if}
+    {#if mine}
+      <hr />
+      <button role="menuitem" onclick={startEdit} disabled={busy}><Icon name="edit" size={16} />Edit</button>
+      <button role="menuitem" class="danger" onclick={() => openSheet("confirm-delete")}><Icon name="trash" size={16} />Delete</button>
+    {:else if me}
+      <hr />
+      <button role="menuitem" onclick={() => ((reason = ""), openSheet("report"))}><Icon name="warn" size={16} />Report</button>
+    {/if}
+  </div>
+{:else if menu === "mod" && lemmyItem}
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="catch" onclick={(e) => (e.stopPropagation(), closeMenu())}></div>
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <div class="dropdown" role="menu" tabindex="-1" style:top={menuAt.top != null ? `${menuAt.top}px` : null} style:bottom={menuAt.bottom != null ? `${menuAt.bottom}px` : null} style:right="{menuAt.right}px" onclick={(e) => e.stopPropagation()}>
+      {#if removed}
+        <button role="menuitem" onclick={() => setRemoved(false)} disabled={busy}><Icon name="eye" size={16} />Restore</button>
+      {:else}
+        <button role="menuitem" class="danger" onclick={() => setRemoved(true)} disabled={busy}><Icon name="eyeoff" size={16} />Remove</button>
+      {/if}
+      {#if target.kind === "post"}
+        <button role="menuitem" onclick={() => lock(!target.view.post.locked)} disabled={busy}><Icon name="lock" size={16} />{target.view.post.locked ? "Unlock comments" : "Lock comments"}</button>
+        <button role="menuitem" onclick={() => feature(!target.view.post.featured_community)} disabled={busy}><Icon name="bookmark" size={16} />{target.view.post.featured_community ? "Unpin" : "Pin in community"}</button>
+      {/if}
+      {#if !mine && creator}<button role="menuitem" class="danger" onclick={() => ((reason = ""), openSheet("ban"))}><Icon name="users" size={16} />Ban @{acctOf(creator)}…</button>{/if}
+  </div>
+{/if}
+
+{#if sheet}
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="scrim" onclick={(e) => (e.stopPropagation(), close())}></div>
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
   <div class="sheet card" role="dialog" aria-modal="true" aria-label="About this {target.kind === 'status' ? 'post' : target.kind}" tabindex="-1" onclick={(e) => e.stopPropagation()}>
     <header>
-      {#if mode !== "menu"}<button class="icon" aria-label="Back" onclick={() => ((mode = "menu"), (error = ""))}><Icon name="back" size={18} /></button>{/if}
-      <strong>{mode === "votes" ? "Votes" : mode === "favourites" ? "Favourited by" : mode === "boosts" ? "Boosted by" : mode === "edit" ? "Edit" : mode === "report" ? "Report" : mode === "ban" ? "Ban" : mode === "confirm-delete" ? "Delete?" : target.kind === "comment" ? "Comment" : "Post"}</strong>
+      <strong>{sheet === "edit" ? "Edit" : sheet === "report" ? "Report" : sheet === "ban" ? `Ban @${creator ? acctOf(creator) : ""}` : sheet === "confirm-delete" ? "Delete?" : target.kind === "comment" ? "Comment details" : "Post details"}</strong>
       <button class="icon" aria-label="Close" onclick={close}><Icon name="close" size={18} /></button>
     </header>
     {#if error}<p class="error">{error}</p>{/if}
-    {#if note && mode === "menu"}<p class="note">{note}</p>{/if}
 
-    {#if mode === "menu"}
+    {#if sheet === "details"}
       <dl>
         <div><dt>Posted</dt><dd>{full(published)}</dd></div>
         {#if edited}<div><dt>Edited</dt><dd>{full(edited)}</dd></div>{/if}
         {#if target.kind === "post"}
           <div><dt>Votes</dt><dd>▲ {target.view.counts.upvotes} · ▼ {target.view.counts.downvotes} · score {target.view.counts.score}</dd></div>
-          <div><dt>Community</dt><dd><a href="/c/{acctOf(target.view.community)}">!{acctOf(target.view.community)}</a></dd></div>
+          <div><dt>Comments</dt><dd>{target.view.counts.comments}</dd></div>
+          <div><dt>Community</dt><dd><a href="/c/{acctOf(target.view.community)}" onclick={close}>!{acctOf(target.view.community)}</a></dd></div>
           {#if target.view.post.locked || target.view.post.featured_community}<div><dt>State</dt><dd>{[target.view.post.locked && "locked", target.view.post.featured_community && "pinned"].filter(Boolean).join(", ")}</dd></div>{/if}
         {:else if target.kind === "comment"}
-          <div><dt>Score</dt><dd>{target.view.counts.score} · {target.view.counts.child_count} {target.view.counts.child_count === 1 ? "reply" : "replies"}</dd></div>
-          <div><dt>On</dt><dd><a href="/post/{target.view.post.id}">{target.view.post.name}</a></dd></div>
+          <div><dt>Score</dt><dd>{target.view.counts.score}</dd></div>
+          <div><dt>Replies</dt><dd>{target.view.counts.child_count}</dd></div>
+          <div><dt>On</dt><dd><a href="/post/{target.view.post.id}" onclick={close}>{target.view.post.name}</a></dd></div>
         {:else}
           <div><dt>Visibility</dt><dd>{target.status.visibility}</dd></div>
+          <div><dt>Favourites</dt><dd>{target.status.favourites_count}</dd></div>
+          <div><dt>Boosts</dt><dd>{target.status.reblogs_count}</dd></div>
           {#if target.status.application?.name}<div><dt>Posted with</dt><dd>{target.status.application.name}</dd></div>{/if}
           {#if target.status.language}<div><dt>Language</dt><dd>{target.status.language}</dd></div>{/if}
         {/if}
-        {#if removed}<div><dt>Moderation</dt><dd class="danger">removed by a moderator</dd></div>{/if}
+        {#if original}<div><dt>Origin</dt><dd><a href={original} data-external target="_blank" rel="noopener">{new URL(original).host}</a></dd></div>{/if}
       </dl>
 
-      <div class="items">
-        {#if target.kind === "status"}
-          <button onclick={() => showPeople("favourites")}><Icon name="heart" size={16} />Favourited by <span class="meta">{target.status.favourites_count}</span></button>
-          <button onclick={() => showPeople("boosts")}><Icon name="boost" size={16} />Boosted by <span class="meta">{target.status.reblogs_count}</span></button>
-        {:else if mod}
-          <button onclick={showVotes}><Icon name="up" size={16} />Who voted</button>
-        {/if}
-        <button onclick={copy}><Icon name="link" size={16} />Copy link</button>
-        {#if original && !local}<a href={original} data-external target="_blank" rel="noopener"><Icon name="globe" size={16} />Open on {new URL(original).host}</a>{/if}
-
-        {#if mine}
-          <button onclick={startEdit} disabled={busy}><Icon name="edit" size={16} />Edit</button>
-          <button class="danger" onclick={() => (mode = "confirm-delete")}><Icon name="trash" size={16} />Delete</button>
-        {:else if me}
-          <button onclick={() => ((mode = "report"), (reason = ""))}><Icon name="warn" size={16} />Report</button>
-        {/if}
-
-        {#if mod && lemmyItem}
-          <p class="section">Moderation</p>
-          {#if removed}
-            <button onclick={() => setRemoved(false)} disabled={busy}><Icon name="eye" size={16} />Restore</button>
+      {#if target.kind === "status"}
+        {#each [["Favourited by", favourites], ["Boosted by", boosts]] as const as [label, list] (label)}
+          <p class="section">{label}</p>
+          {#if list === null}<p class="meta pad">Loading…</p>
+          {:else if !list.length}<p class="meta pad">Nobody palm knows of.</p>
           {:else}
-            <button class="danger" onclick={() => setRemoved(true)} disabled={busy}><Icon name="eyeoff" size={16} />Remove</button>
+            <ul class="people">
+              {#each list as p (p.id)}<li><Avatar src={p.avatar} name={p.display_name || p.username} size={28} /><a href="/@{p.acct}" onclick={close}>{p.display_name || p.username}<span class="meta"> @{p.acct}</span></a></li>{/each}
+            </ul>
           {/if}
-          {#if target.kind === "post"}
-            <button onclick={() => lock(!target.view.post.locked)} disabled={busy}><Icon name="lock" size={16} />{target.view.post.locked ? "Unlock comments" : "Lock comments"}</button>
-            <button onclick={() => feature(!target.view.post.featured_community)} disabled={busy}><Icon name="bookmark" size={16} />{target.view.post.featured_community ? "Unpin" : "Pin in community"}</button>
-          {/if}
-          {#if !mine && creator}<button class="danger" onclick={() => ((mode = "ban"), (reason = ""))}><Icon name="shield" size={16} />Ban @{acctOf(creator)}…</button>{/if}
+        {/each}
+      {:else if mod}
+        <p class="section">Who voted</p>
+        {#if votes === null}
+          <p class="meta pad">Loading…</p>
+        {:else if !votes.length}
+          <p class="meta pad">No votes palm knows of. Votes cast on other servers reach palm only when they're sent here.</p>
+        {:else}
+          <ul class="people">
+            {#each votes as v (v.creator.actor_id)}
+              <li>
+                <span class="vote" class:down={v.score < 0}>{v.score > 0 ? "▲" : "▼"}</span>
+                <Avatar src={v.creator.avatar} name={v.creator.name} size={28} />
+                {#if v.creator.id}<a href="/@{acctOf(v.creator)}" onclick={close}>{v.creator.display_name || v.creator.name}<span class="meta"> @{acctOf(v.creator)}</span></a>
+                {:else}<a href={v.creator.actor_id} data-external>{v.creator.display_name || v.creator.name}</a>{/if}
+              </li>
+            {/each}
+          </ul>
+          <p class="meta pad">▲ {votes.filter((v) => v.score > 0).length} · ▼ {votes.filter((v) => v.score < 0).length} of the votes palm has heard</p>
         {/if}
-      </div>
-    {:else if mode === "votes"}
-      {#if votes === null}
-        <p class="meta pad">Loading…</p>
-      {:else if !votes.length}
-        <p class="meta pad">No votes palm knows of. Votes cast on other servers reach palm only when they're sent here.</p>
-      {:else}
-        <ul class="people">
-          {#each votes as v (v.creator.actor_id)}
-            <li>
-              <span class="vote" class:down={v.score < 0}>{v.score > 0 ? "▲" : "▼"}</span>
-              <Avatar src={v.creator.avatar} name={v.creator.name} size={28} />
-              {#if v.creator.id}<a href="/@{acctOf(v.creator)}">{v.creator.display_name || v.creator.name}<span class="meta"> @{acctOf(v.creator)}</span></a>
-              {:else}<a href={v.creator.actor_id} data-external>{v.creator.display_name || v.creator.name}</a>{/if}
-            </li>
-          {/each}
-        </ul>
-        <p class="meta pad">▲ {votes.filter((v) => v.score > 0).length} · ▼ {votes.filter((v) => v.score < 0).length} of those palm has heard</p>
       {/if}
-    {:else if mode === "favourites" || mode === "boosts"}
-      {#if people === null}
-        <p class="meta pad">Loading…</p>
-      {:else if !people.length}
-        <p class="meta pad">Nobody palm knows of.</p>
-      {:else}
-        <ul class="people">
-          {#each people as p (p.id)}
-            <li><Avatar src={p.avatar} name={p.display_name || p.username} size={28} /><a href="/@{p.acct}">{p.display_name || p.username}<span class="meta"> @{p.acct}</span></a></li>
-          {/each}
-        </ul>
-      {/if}
-    {:else if mode === "edit"}
+    {:else if sheet === "edit"}
       <form class="form" onsubmit={(e) => (e.preventDefault(), saveEdit())}>
         {#if target.kind === "post"}<label>Title <input bind:value={title} required maxlength="200" /></label>{/if}
         <label>{target.kind === "post" ? "Body" : "Text"} <textarea bind:value={text} rows="8"></textarea></label>
-        <div class="row"><button class="btn primary" disabled={busy || (target.kind === "post" ? !title.trim() : !text.trim())}>Save</button></div>
+        <div class="row"><button class="btn primary" disabled={busy || (target.kind === "post" ? !title.trim() : !text.trim())}>Save</button><button type="button" class="btn quiet" onclick={close}>Cancel</button></div>
       </form>
-    {:else if mode === "report"}
+    {:else if sheet === "report"}
       <form class="form" onsubmit={(e) => (e.preventDefault(), report())}>
         <label>What's wrong with it? <textarea bind:value={reason} rows="3" required placeholder="Spam, harassment, breaks a rule…"></textarea></label>
-        <p class="meta">This server's moderators see the report{local ? "" : `, and ${new URL(original!).host} is told too`}.</p>
-        <div class="row"><button class="btn primary" disabled={busy || !reason.trim()}>Report</button></div>
+        <p class="meta">This server's moderators see the report{local || !original ? "" : `, and ${new URL(original).host} is told too`}.</p>
+        <div class="row"><button class="btn primary" disabled={busy || !reason.trim()}>Report</button><button type="button" class="btn quiet" onclick={close}>Cancel</button></div>
       </form>
-    {:else if mode === "ban" && creator}
+    {:else if sheet === "ban" && creator}
       <form class="form" onsubmit={(e) => e.preventDefault()}>
         <label>Reason (optional) <input bind:value={reason} /></label>
         <div class="row">
@@ -336,39 +363,47 @@
           {#if me?.admin}<button type="button" class="btn danger" disabled={busy} onclick={() => ban(true)}>Ban from this server</button>{/if}
         </div>
       </form>
-    {:else if mode === "confirm-delete"}
+    {:else if sheet === "confirm-delete"}
       <p class="pad">Delete this {target.kind === "comment" ? "comment" : "post"}? Other servers are told to delete their copies too.</p>
-      <div class="row pad"><button class="btn danger" disabled={busy} onclick={remove}>Delete</button><button class="btn quiet" onclick={() => (mode = "menu")}>Cancel</button></div>
+      <div class="row pad"><button class="btn danger" disabled={busy} onclick={remove}>Delete</button><button class="btn quiet" onclick={close}>Cancel</button></div>
     {/if}
   </div>
 {/if}
 
 <style>
-  .more { display: inline-flex; align-items: center; padding: 4px; margin-left: auto; color: var(--muted); background: none; border: 0; cursor: pointer; }
+  .anchor { position: relative; display: inline-flex; margin-left: auto; }
+  .more { display: inline-flex; align-items: center; padding: 4px; color: var(--muted); background: none; border: 0; cursor: pointer; }
+  .toast { position: absolute; right: 0; bottom: calc(100% + 4px); white-space: nowrap; padding: 4px 8px; border-radius: 6px; background: var(--ink); color: var(--bg); font-family: var(--font); font-size: 12px; pointer-events: none; }
+  .catch { position: fixed; inset: 0; z-index: 58; }
+  .dropdown {
+    position: fixed; z-index: 59; min-width: 210px; max-width: calc(100vw - 16px); padding: 4px 0;
+    display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line);
+    border-radius: var(--radius-sm); box-shadow: 0 6px 24px rgb(0 0 0 / 0.15);
+    font-family: var(--font); line-height: 1.3; text-align: left; cursor: auto;
+  }
+  .dropdown > button, .dropdown > a {
+    display: flex; align-items: center; gap: 10px; padding: 9px 14px; background: none; border: 0;
+    font: inherit; font-size: 14px; color: var(--ink); text-align: left; cursor: pointer; white-space: nowrap;
+  }
+  .dropdown > button:hover, .dropdown > a:hover { background: var(--sunk); text-decoration: none; }
+  .dropdown hr { margin: 4px 0; border: 0; border-top: 1px solid var(--line-soft); }
   .scrim { position: fixed; inset: 0; z-index: 60; background: rgb(0 0 0 / 0.35); }
   .sheet {
     position: fixed; z-index: 61; left: 50%; bottom: 0; transform: translateX(-50%);
     width: min(520px, 100%); max-height: 85dvh; overflow-y: auto; box-sizing: border-box;
     border-radius: 16px 16px 0 0; padding: 4px 0 calc(12px + env(safe-area-inset-bottom));
-    text-align: left; cursor: auto;
+    font-family: var(--font); font-size: 15px; line-height: 1.4; color: var(--ink); text-align: left; cursor: auto;
   }
   @media (min-width: 700px) { .sheet { bottom: auto; top: 12vh; border-radius: 16px; } }
-  header { display: flex; align-items: center; gap: 8px; padding: 8px var(--pad); position: sticky; top: 0; background: inherit; }
-  header strong { flex: 1; font-size: 16px; }
+  header { display: flex; align-items: center; gap: 8px; padding: 10px var(--pad); position: sticky; top: 0; background: inherit; }
+  header strong { flex: 1; font-size: 17px; }
   .icon { background: none; border: 0; padding: 4px; color: var(--ink-2); cursor: pointer; display: inline-flex; }
-  dl { margin: 0; padding: 0 var(--pad) 6px; font-size: 14px; }
+  dl { margin: 0; padding: 0 var(--pad) 8px; font-size: 14px; }
   dl div { display: flex; gap: 12px; padding: 4px 0; }
   dt { flex: 0 0 96px; color: var(--muted); }
   dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-  .items { display: flex; flex-direction: column; border-top: 1px solid var(--line-soft); padding-top: 4px; }
-  .items > button, .items > a {
-    display: flex; align-items: center; gap: 12px; padding: 11px var(--pad); background: none; border: 0;
-    font: inherit; font-size: 15px; color: var(--ink); text-align: left; cursor: pointer;
-  }
-  .items > button:hover, .items > a:hover { background: var(--sunk); text-decoration: none; }
-  .items .meta { margin-left: auto; }
   .danger { color: var(--danger, #b3261e) !important; }
-  .section { margin: 8px 0 0; padding: 8px var(--pad) 2px; border-top: 1px solid var(--line-soft); font-size: 12px; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; color: var(--muted); }
+  .section { margin: 6px 0 0; padding: 10px var(--pad) 4px; border-top: 1px solid var(--line-soft); font-size: 12px; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; color: var(--muted); }
   .people { list-style: none; margin: 0; padding: 0; }
   .people li { display: flex; align-items: center; gap: 10px; padding: 7px var(--pad); border-top: 1px solid var(--line-soft); font-size: 14px; }
   .people a { color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -379,6 +414,5 @@
   .form input, .form textarea { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 10px; background: var(--surface); color: var(--ink); font: inherit; font-size: 15px; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; }
   .pad { padding: 4px var(--pad); margin: 0; }
-  .note { margin: 0 var(--pad) 6px; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--accent-soft); font-size: 14px; }
   .error { margin: 0 var(--pad) 6px; }
 </style>
