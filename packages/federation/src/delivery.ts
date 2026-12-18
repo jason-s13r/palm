@@ -127,16 +127,15 @@ async function sendAboutPost(ctx: RequestContext, parts: PostParts, activity: Ac
 /** Local notifications for a local post: replies to and mentions of local accounts. */
 async function notifyLocally(ctx: RequestContext, parts: PostParts): Promise<void> {
   const db = ctx.bindings.DB;
-  const told = new Set<number>();
-  for (const m of parts.mentions) {
-    if (isLocal(m)) {
-      await notify(db, { accountId: m.id, kind: "mention", fromAccountId: parts.author.id, postId: parts.post.id });
-      told.add(m.id);
-    }
-  }
+  // The author replied to hears of it as a reply (Lemmy apps keep replies and
+  // mentions apart), even though replies now mention them; everyone else
+  // mentioned, as a mention.
   const parentAuthor = parts.parent?.author;
-  if (parentAuthor && isLocal(parentAuthor) && !told.has(parentAuthor.id)) {
+  if (parentAuthor && isLocal(parentAuthor)) {
     await notify(db, { accountId: parentAuthor.id, kind: "reply", fromAccountId: parts.author.id, postId: parts.post.id });
+  }
+  for (const m of parts.mentions) {
+    if (isLocal(m) && m.id !== parentAuthor?.id) await notify(db, { accountId: m.id, kind: "mention", fromAccountId: parts.author.id, postId: parts.post.id });
   }
 }
 

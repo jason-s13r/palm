@@ -428,13 +428,10 @@ export async function storeRemotePost(
   }
   if (localMentions.length) await addMentions(db, post.id, localMentions.map((m) => m.id));
   if (hashtags.length) await addTags(db, post.id, hashtags);
-  for (const m of localMentions) await notify(db, { accountId: m.id, kind: "mention", fromAccountId: author.id, postId: post.id });
-  if (parent) {
-    const parentAuthorLocal = await accountByIdLocal(db, parent.accountId);
-    if (parentAuthorLocal && !localMentions.some((m) => m.id === parentAuthorLocal)) {
-      await notify(db, { accountId: parentAuthorLocal, kind: "reply", fromAccountId: author.id, postId: post.id });
-    }
-  }
+  // The author replied to hears of it as a reply, mentioned or not; the rest mentioned, as a mention.
+  const parentAuthorLocal = parent ? await accountByIdLocal(db, parent.accountId) : null;
+  if (parentAuthorLocal) await notify(db, { accountId: parentAuthorLocal, kind: "reply", fromAccountId: author.id, postId: post.id });
+  for (const m of localMentions) if (m.id !== parentAuthorLocal) await notify(db, { accountId: m.id, kind: "mention", fromAccountId: author.id, postId: post.id });
   // Link previews for posts, not every comment under them; after the response.
   // The preview is fetched in a queue job of its own: fetching and parsing the
   // page was a large part of a delivery's CPU time.
