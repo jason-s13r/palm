@@ -186,7 +186,11 @@ app.get("/humans/vouches", async (c) => {
 app.get("/humans", async (c) => {
   const account = c.get("account");
   const domain = c.env.domain.domain;
-  const targets = [...new Set(c.req.queries("url") ?? [])].slice(0, MAX_TARGETS).map((u) => [u, humanUrl(u)] as const);
+  const asked = [...new Set(c.req.queries("url") ?? [])].slice(0, MAX_TARGETS);
+  // Apps name people by their actor ID (Lemmy's actor_id), but vouches name
+  // profile pages: an actor palm knows stands for its profile.
+  const profiles = await profileUrls(c, asked);
+  const targets = asked.map((u) => [u, humanUrl(profiles.get(u) ?? u)] as const);
   const me = `https://${domain}/@${account.username}`;
   const result: Record<string, { hops: number; via: string | null } | null> = {};
   const open = new Map<string, string>();
@@ -224,6 +228,27 @@ app.get("/humans", async (c) => {
   for (const raw of open.keys()) result[raw] = null;
   return c.json({ humans: result, partial }, 200, { "cache-control": "private, max-age=60" });
 });
+
+/** Actor IDs among `urls`, mapped to their profile pages: this server's people by name, others' as palm stored them. */
+async function profileUrls(c: C, urls: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const local = `https://${c.env.domain.domain}/users/`;
+  const remote: string[] = [];
+  for (const u of urls) {
+    if (u.startsWith(local) && /^[a-z0-9_]+$/i.test(u.slice(local.length))) out.set(u, `https://${c.env.domain.domain}/@${u.slice(local.length)}`);
+    else if (/^https:\/\//.test(u)) remote.push(u);
+  }
+  if (remote.length) {
+    const { results } = await c.env.bindings.DB.prepare(
+      `SELECT ap_id, profile_url FROM accounts WHERE ap_id IN (${remote.map(() => "?").join(",")}) AND profile_url IS NOT NULL`,
+    )
+      .bind(...remote)
+      .all<{ ap_id: string; profile_url: string }>()
+      .catch(() => ({ results: [] as { ap_id: string; profile_url: string }[] }));
+    for (const r of results) if (r.profile_url !== r.ap_id) out.set(r.ap_id, r.profile_url);
+  }
+  return out;
+}
 
 /**
  * The vouches of each site: palm's own people from the database, anyone

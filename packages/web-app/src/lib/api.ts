@@ -44,6 +44,7 @@ const put = <T>(path: string, json?: unknown) => call<T>("PUT", path, json === u
 // --- Mastodon ------------------------------------------------------------------
 
 export interface MAccount {
+  roles?: { id: string; name: string; color: string }[];
   id: string;
   username: string;
   acct: string;

@@ -84,6 +84,23 @@ describe("human.json", () => {
     });
   });
 
+  it("takes actor IDs for the profiles vouched for, as Lemmy views name people", async () => {
+    const [me, local] = await Promise.all(["actor_me", "actor_local"].map((n) => createAccount(n, "pw-pw-pw")));
+    const token = await mastodonToken(me!);
+    void local;
+    await db
+      .prepare("INSERT INTO accounts (domain, username, created_at, ap_id, inbox, profile_url) VALUES ('other.test', 'far', 1, ?, ?, ?)")
+      .bind("https://other.test/users/far", "https://other.test/users/far/inbox", "https://other.test/@far")
+      .run();
+    const vouch = (url: string) => worker.fetch(`${SITE}/api/palm/v1/vouches`, { ...json({ url }), headers: { ...json({}).headers, ...auth(token) } });
+    await vouch("https://palm.test/@actor_local");
+    await vouch("https://other.test/@far");
+    const q = ["https://palm.test/users/actor_local", "https://other.test/users/far"].map((u) => `url=${encodeURIComponent(u)}`).join("&");
+    const body = await (await worker.fetch(`${SITE}/api/palm/v1/humans?${q}`, { headers: auth(token) })).json<{ humans: Record<string, { hops: number } | null> }>();
+    expect(body.humans["https://palm.test/users/actor_local"]).toMatchObject({ hops: 1 });
+    expect(body.humans["https://other.test/users/far"]).toMatchObject({ hops: 1 });
+  });
+
   it("lists a person's vouches both ways", async () => {
     const ids = await Promise.all(["vx", "vy", "vz"].map((n) => createAccount(n, "pw-pw-pw")));
     const tokens = await Promise.all(ids.map((id) => mastodonToken(id)));

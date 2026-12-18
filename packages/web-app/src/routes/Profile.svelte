@@ -201,7 +201,7 @@
           <button class="btn {rel?.following || rel?.requested ? 'quiet' : 'primary'}" onclick={follow}>{rel?.following ? "Following" : rel?.requested ? "Requested" : rel?.followed_by ? "Follow back" : "Follow"}</button>
         {/if}
       </div>
-      <h1>{account.display_name || account.username}<HumanBadge url={account.url} size={20} /></h1>
+      <h1>{account.display_name || account.username}<HumanBadge url={account.url} size={20} />{#each account.roles ?? [] as role (role.id)}<span class="role" class:admin={/admin|owner/i.test(role.name)} style:color={role.color || null}>{role.name.toLowerCase()}</span>{/each}</h1>
       <div class="meta">@{account.acct.includes("@") ? account.acct : `${account.acct}@${site.domain}`}{#if rel?.followed_by} · follows you{/if}{#if !account.bot}{" · "}<a href="/@{account.acct}/vouches" title="Who they vouch for as human, and who vouches for them">vouches</a>{/if}{#if local && !account.bot}{" · "}<a href="/@{account.username}/human.json" data-external title="Their human.json file">human.json</a>{/if}</div>
       {#if account.note}<div class="content note">{@html sanitize(account.note)}</div>{/if}
       {#if account.fields.length}
@@ -277,4 +277,6 @@
   .tile img.blur { filter: blur(16px); }
   .vid { font-size: 28px; color: var(--muted); }
   .several { position: absolute; top: 6px; right: 8px; color: #fff; text-shadow: 0 1px 3px rgb(0 0 0 / 0.6); }
+  h1 .role { margin-left: 8px; font-size: 13px; font-weight: 600; font-family: var(--mono, monospace); vertical-align: middle; color: var(--accent); }
+  h1 .role.admin { color: var(--danger, #b3261e); }
 </style>

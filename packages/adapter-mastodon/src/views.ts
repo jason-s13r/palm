@@ -73,7 +73,8 @@ export function account(ctx: RequestContext, a: Account, stats?: AccountStats, m
     ...(moved ? { moved } : {}),
     noindex: true,
     emojis: [],
-    roles: [],
+    // Highlighted roles show as a badge on profiles (Mastodon 4): this server's admins.
+    roles: local && a.role === "admin" ? [{ id: "3", name: "Admin", color: "" }] : [],
     fields: a.fields.map((f) => ({ name: local ? escapeHtml(f.name) : f.name, value: local ? fieldHtml(f.value) : f.value, verified_at: null })),
   };
 }

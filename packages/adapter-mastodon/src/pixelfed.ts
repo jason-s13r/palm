@@ -831,6 +831,8 @@ pixelfedRoutes.get("/api/v1.1/direct/thread", async (c) => {
     username: view.acct,
     avatar: view.avatar,
     url: view.url,
+    // Not Pixelfed's: palm's web app labels this server's admins (support, say).
+    roles: view.roles,
     muted: false,
     isLocal: other.apId === null,
     domain: other.apId ? other.domain : null,

@@ -2,6 +2,7 @@
   import { onMount, tick } from "svelte";
   import { chat, chatApi, type DirectMessage, type DirectThread } from "../lib/chat.svelte.ts";
   import Avatar from "./Avatar.svelte";
+  import HumanBadge from "./HumanBadge.svelte";
   import Icon from "./Icon.svelte";
 
   let { accountId, conversationId }: { accountId: string; conversationId: string | null } = $props();
@@ -99,7 +100,7 @@
     <a href="/chat" class="back" aria-label="Back to chats"><Icon name="back" size={22} /></a>
     <a class="who" href="/@{thread.username}">
       <Avatar src={thread.avatar} name={thread.name} size={36} />
-      <span><strong>{thread.name}</strong><small>@{thread.username}</small></span>
+      <span><strong>{thread.name}<HumanBadge url={thread.url} size={14} />{#each thread.roles ?? [] as role (role.id)}<span class="role">{role.name.toLowerCase()}</span>{/each}</strong><small>@{thread.username}</small></span>
     </a>
   </header>
 {/if}
@@ -164,4 +165,5 @@
   .send { width: 40px; height: 40px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: flex; align-items: center; justify-content: center; }
   .send:disabled { opacity: 0.4; }
   @media (max-width: 760px) { .back { display: flex; } }
+  .role { margin-left: 6px; font-size: 11px; font-weight: 600; font-family: var(--mono, monospace); color: var(--danger, #b3261e); }
 </style>

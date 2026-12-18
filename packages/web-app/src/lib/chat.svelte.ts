@@ -182,6 +182,7 @@ export interface DirectThread {
   username: string;
   avatar: string;
   url: string;
+  roles?: { id: string; name: string; color: string }[];
   messages: DirectMessage[];
 }
 
