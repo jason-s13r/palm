@@ -95,11 +95,12 @@
     const byParent = new Map<string, MStatus[]>();
     for (const o of others) if (o.in_reply_to_id) byParent.set(o.in_reply_to_id, [...(byParent.get(o.in_reply_to_id) ?? []), o]);
     const nodeOf = (x: MStatus): ReplyNode => ({ status: x, children: (byParent.get(x.id) ?? []).sort(byTime).map(nodeOf) });
-    const out = new Map<string, { before: ReplyNode[]; after: ReplyNode[] }>();
+    const out = new Map<string, { parent: MStatus; before: ReplyNode[]; after: ReplyNode[] }>();
     for (let i = 1; i < path.length; i++) {
       const here = path[i]!;
       const siblings = (byParent.get(path[i - 1]!.id) ?? []).sort(byTime);
       out.set(here.id, {
+        parent: path[i - 1]!,
         before: siblings.filter((x) => byTime(x, here) < 0).map(nodeOf),
         after: siblings.filter((x) => byTime(x, here) > 0).map(nodeOf),
       });
@@ -139,13 +140,13 @@
   <!-- The path from the thread's first post to this one, joined by a line. -->
   {#each [...ancestors, status] as a, i (a.id)}
     {@const aside = asides.get(a.id)}
-    {#if aside?.before.length}{@render hidden(`before:${a.id}`, aside.before, "earlier", true)}{/if}
+    {#if aside?.before.length}{@render hidden(aside.before, aside.parent, true)}{/if}
     {#if i < ancestors.length}
       <div class="step"><StatusCard status={a} /></div>
     {:else}
       <div class:step-end={ancestors.length > 0} class:step={tree.length > 0 || writing || !!draft}><StatusCard {status} detail onreply={() => (auth.current ? (writing = true) : beginSignIn())} /></div>
     {/if}
-    {#if aside?.after.length && i < ancestors.length}{@render hidden(`after:${a.id}`, aside.after, "later", true)}{/if}
+    {#if aside?.after.length && i < ancestors.length}{@render hidden(aside.after, aside.parent, true)}{/if}
   {/each}
   {#if writing || draft}
     <section class="card discussion" class:step={tree.length > 0}>
@@ -162,15 +163,16 @@
     <Replies nodes={tree} opId={status.account.id} onreply={(s) => (descendants = [...descendants, s])} />
   </section>
   {/if}
-  {#if status && asides.get(status.id)?.after.length}{@render hidden(`after:${status.id}`, asides.get(status.id)!.after, "later", false)}{/if}
+  {#if status && asides.get(status.id)?.after.length}{@render hidden(asides.get(status.id)!.after, asides.get(status.id)!.parent, false)}{/if}
 {:else}
   <div class="empty">Loading…</div>
 {/if}
 
-{#snippet hidden(key: string, nodes: ReplyNode[], when: string, onPath: boolean)}
+{#snippet hidden(nodes: ReplyNode[], parent: MStatus, onPath: boolean)}
   <!-- Replies off the path, where they fall in time: the first level open, deeper ones collapsed. -->
-  <div class="aside" class:step={onPath} data-group={key} aria-label="{when} replies">
-    <div class="offpath"><Replies {nodes} openDepth={1} opId={(ancestors[0] ?? status)!.account.id} onreply={(s) => (others = [...others, s])} /></div>
+  <div class="aside" class:step={onPath}>
+    <div class="offpath" class:flush={!onPath}>
+      <p class="meta to">Other replies to <a href="/@{parent.account.acct}/{parent.id}">{parent.account.display_name || parent.account.username}</a></p><Replies {nodes} openDepth={1} opId={(ancestors[0] ?? status)!.account.id} onreply={(s) => (others = [...others, s])} /></div>
   </div>
 {/snippet}
 
@@ -186,6 +188,8 @@
   .aside.step::after { bottom: calc(-1 * var(--gap)); height: calc(100% + 2 * var(--gap)); z-index: 0; }
   /* Off the path: on the page's background, muted, to the right of the line. */
   .offpath { padding: 2px var(--pad) 2px calc(var(--pad) + 34px); opacity: 0.8; }
+  .offpath.flush { padding-left: var(--pad); }
+  .to { margin: 4px 0 2px; font-size: 12px; }
   .discussion { padding: var(--pad) calc(var(--pad) + 4px) calc(var(--pad) + 4px); }
   .new { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
   .bar { padding: 0 0 6px; border-bottom: 1px solid var(--line-soft); }
