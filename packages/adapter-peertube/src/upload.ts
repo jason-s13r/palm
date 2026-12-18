@@ -24,6 +24,7 @@ import {
   videoByPostId,
   videoByUuid,
   videoMediaIds,
+  videoQuotaOf,
   type Account,
   type Video,
   MEDIA_TYPES,
@@ -91,7 +92,13 @@ async function quotaLeft(c: C, account: Account): Promise<number> {
   const row = await c.env.bindings.DB.prepare("SELECT COALESCE(SUM(size), 0) AS n FROM media WHERE account_id = ? AND content_type NOT LIKE 'image/%'")
     .bind(account.id)
     .first<{ n: number }>();
-  return capabilities(c.env).quota - (row?.n ?? 0);
+  return (await quotaFor(c.env, account.id)) - (row?.n ?? 0);
+}
+
+/** A person's video quota in bytes: an admin's own figure for them, or the instance's default. */
+export async function quotaFor(ctx: RequestContext, accountId: number): Promise<number> {
+  const own = await videoQuotaOf(ctx.bindings.DB, accountId).catch(() => null);
+  return own === null ? capabilities(ctx).quota : Math.max(0, own) * MIB;
 }
 
 /** Checks an upload can start: someone signed in, storage bound, a type and size palm takes. */

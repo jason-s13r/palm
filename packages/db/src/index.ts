@@ -487,5 +487,12 @@ export {
   localPeople,
   replaceAccountKeys,
   replaceCommunityKeys,
+  videoQuotaOf,
+  setVideoQuota,
+  videoUsage,
+  runnerSummaries,
+  runnerJobSummary,
+  retryRunnerJob,
+  backlog,
 } from "./admin.ts";
-export type { InviteSummary, LocalCommunitySummary, LocalPerson } from "./admin.ts";
+export type { InviteSummary, LocalCommunitySummary, LocalPerson, RunnerJobSummary, RunnerSummary, VideoUsage } from "./admin.ts";

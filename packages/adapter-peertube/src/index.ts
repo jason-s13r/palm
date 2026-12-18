@@ -69,7 +69,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { fail, params, type C, type Env } from "./http.ts";
 import { masterPlaylist, runnerRoutes, runnersEnabled } from "./runner.ts";
-import { capabilities, uploadRoutes } from "./upload.ts";
+import { capabilities, quotaFor, uploadRoutes } from "./upload.ts";
 import { CATEGORIES, LANGUAGES, LICENCES, PLAYLIST_PRIVACIES, PRIVACIES } from "./labels.ts";
 import { fromShortUuid, isUuid, toShortUuid } from "./short-uuid.ts";
 import {
@@ -87,7 +87,7 @@ import {
 } from "./views.ts";
 
 export { PEERTUBE_VERSION } from "./views.ts";
-export { capabilities } from "./upload.ts";
+export { capabilities, quotaFor } from "./upload.ts";
 export { backfillRunnerJobs, queueAttachmentTranscodes, runnerSocket } from "./runner.ts";
 export { videoMaintenance } from "./maintenance.ts";
 export type { C, Env } from "./http.ts";
@@ -571,7 +571,7 @@ app.get("/api/v1/users/me", async (c) => {
     userView(c.env, account, {
       channels: channels.map((ch) => channelView(c.env, ch, { owner: account })),
       watchLaterId: account.id,
-      quota: caps.uploads ? caps.quota : 0,
+      quota: caps.uploads ? await quotaFor(c.env, account.id) : 0,
       quotaUsed: used,
       counts: { followers, following },
     }),

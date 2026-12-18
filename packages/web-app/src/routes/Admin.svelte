@@ -5,6 +5,21 @@
   import { auth } from "../lib/auth.svelte.ts";
   import { markdown } from "../lib/sanitize.ts";
   import { site } from "../lib/site.svelte.ts";
+  import type { AdminPage } from "../lib/router.svelte.ts";
+  import AdminVideo from "../components/AdminVideo.svelte";
+
+  let { page }: { page: AdminPage } = $props();
+
+  const PAGES: { page: AdminPage; label: string }[] = [
+    { page: "overview", label: "Overview" },
+    { page: "people", label: "People" },
+    { page: "communities", label: "Communities" },
+    { page: "invites", label: "Invites & keys" },
+    { page: "reports", label: "Reports" },
+    { page: "moderation", label: "Bans & blocks" },
+    { page: "servers", label: "Servers" },
+    { page: "video", label: "Video" },
+  ];
 
   /**
    * The admin side: open reports (remove what was reported, ban its author,
@@ -58,7 +73,6 @@
       );
       banned = b.banned.map((x) => x.person);
       blocked = i.federated_instances.blocked.map((x) => x.domain).sort();
-      void loadCache();
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -67,7 +81,11 @@
   }
 
   $effect(() => {
-    if (isAdmin) load();
+    void page;
+    notice = "";
+    error = "";
+    if (isAdmin && (page === "overview" || page === "reports" || page === "moderation")) load();
+    if (isAdmin && page === "servers") void loadCache();
   });
 
   const reportOf = (r: LReport) => (r.post_report ?? r.comment_report)!;
@@ -124,15 +142,27 @@
 {#if !isAdmin}
   <div class="card pad"><p>Only {site.domain}'s admins see this page.</p></div>
 {:else}
-  <section class="card pad">
+  <section class="card pad head">
     <h1>Admin</h1>
-    <ServerFigures />
+    <nav class="tabs" aria-label="Admin pages">
+      {#each PAGES as p (p.page)}
+        <a href={p.page === "overview" ? "/admin" : `/admin/${p.page}`} aria-current={page === p.page ? "page" : undefined}>{p.label}{#if p.page === "reports" && reports.length} <span class="count">{reports.length}</span>{/if}</a>
+      {/each}
+    </nav>
   </section>
   {#if notice}<div class="card pad notice">{notice}</div>{/if}
   {#if error}<div class="error">{error}</div>{/if}
 
-  <AdminAccounts onnotice={(t) => ((notice = t), (error = ""))} onerror={(t) => ((error = t), (notice = ""))} />
-
+  {#if page === "overview"}
+  <section class="card pad">
+    <ServerFigures />
+    <p class="meta">{reports.length ? `${reports.length} open report${reports.length === 1 ? "" : "s"}. ` : "No open reports. "}<a href="/admin/reports">Reports</a> · <a href="/admin/people">People</a> · <a href="/admin/invites">Invites</a> · <a href="/admin/video">Video</a></p>
+  </section>
+  {:else if page === "people" || page === "communities" || page === "invites"}
+  <AdminAccounts section={page} onnotice={(t) => ((notice = t), (error = ""))} onerror={(t) => ((error = t), (notice = ""))} />
+  {:else if page === "video"}
+  <AdminVideo onnotice={(t) => ((notice = t), (error = ""))} onerror={(t) => ((error = t), (notice = ""))} />
+  {:else if page === "reports"}
   <section class="card list">
     <h2>Open reports</h2>
     {#each reports as r (r.kind + reportOf(r).id)}
@@ -153,7 +183,7 @@
       {#if !loading}<p class="empty">No open reports.</p>{/if}
     {/each}
   </section>
-
+  {:else if page === "moderation"}
   <section class="card list">
     <h2>Banned people</h2>
     <form class="add" onsubmit={banByName}>
@@ -179,7 +209,7 @@
       {#if !loading}<p class="empty">None.</p>{/if}
     {/each}
   </section>
-
+  {:else if page === "servers"}
   <section class="card list">
     <h2>Cached servers</h2>
     <p class="meta">Other servers' actors, keys and signature style, as palm keeps them. Clearing one makes palm fetch it again: the fix for signatures that keep failing, such as a key cached as missing.</p>
@@ -204,9 +234,15 @@
       {#if (cached?.length ?? 0) > shownCache.length}<p class="meta">{(cached?.length ?? 0) - shownCache.length} more: search to find one.</p>{/if}
     {/if}
   </section>
+  {/if}
 {/if}
 
 <style>
+  .head { padding-bottom: 6px; }
+  .tabs { display: flex; gap: 4px; overflow-x: auto; margin: 8px -4px 0; padding-bottom: 4px; scrollbar-width: none; }
+  .tabs a { flex-shrink: 0; padding: 6px 12px; border-radius: 999px; color: var(--ink-2); font-size: 14px; white-space: nowrap; }
+  .tabs a[aria-current="page"] { background: var(--ink); color: var(--bg); font-weight: 600; }
+  .tabs .count { display: inline-block; min-width: 16px; padding: 0 5px; border-radius: 999px; background: var(--danger, #b3261e); color: #fff; font-size: 11px; text-align: center; }
   .list > .meta { padding: 0 var(--pad); margin: 0 0 6px; font-size: 13px; }
   .cache-counts { display: block; margin: 2px 0 0; font-size: 12px; }
   .missing { color: var(--danger, #b3261e); }

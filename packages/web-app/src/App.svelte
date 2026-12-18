@@ -35,6 +35,7 @@
   import Explore from "./routes/Explore.svelte";
   import Feed from "./routes/Feed.svelte";
   import Login from "./routes/Login.svelte";
+  import Join from "./routes/Join.svelte";
   import Notifications from "./routes/Notifications.svelte";
   import Post from "./routes/Post.svelte";
   import Profile from "./routes/Profile.svelte";
@@ -150,11 +151,6 @@
         <button class="list" aria-current={r.name === "home" && prefs.list === l.id ? "page" : undefined} onclick={() => openList(l.id)}><Icon name="queue" size={18} /><span class="cname">{l.title}</span></button>
       {/each}
       {#if !lists.length}<a class="community muted" href="/lists">Make a list…</a>{/if}
-      <h2>You</h2>
-      <a href="/creator" aria-current={r.name === "creator" ? "page" : undefined}><Icon name="video" size={18} />Your videos</a>
-      <a href="/votes" aria-current={r.name === "votes" ? "page" : undefined}><Icon name="up" size={18} />Your votes</a>
-      <a href="/blocks" aria-current={r.name === "blocks" ? "page" : undefined}><Icon name="shield" size={18} />Blocked and muted</a>
-      {#if auth.current.admin}<a href="/admin" aria-current={r.name === "admin" ? "page" : undefined}><Icon name="gear" size={18} />Admin</a>{/if}
     {/if}
   </nav>
 
@@ -197,7 +193,7 @@
       {:else if r.name === "blocks"}
         <Blocks />
       {:else if r.name === "admin"}
-        <Admin />
+        <Admin page={r.page} />
       {:else if r.name === "votes"}
         <Votes />
       {:else if r.name === "creator"}
@@ -226,6 +222,8 @@
         <Settings section={r.section} />
       {:else if r.name === "about"}
         <About />
+      {:else if r.name === "join"}
+        <Join code={r.code} />
       {:else if r.name === "login" || r.name === "callback"}
         <Login callback={r.name === "callback"} />
       {:else}

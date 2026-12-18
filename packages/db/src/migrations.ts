@@ -1442,6 +1442,14 @@ CREATE TABLE IF NOT EXISTS post_reactions (
 CREATE INDEX IF NOT EXISTS post_reactions_ap_id ON post_reactions (ap_id) WHERE ap_id IS NOT NULL
 `,
   },
+  {
+    version: 48,
+    name: "per-person video quota",
+    // An admin's override of PALM_VIDEO_QUOTA_MB for one person (null: the default).
+    sql: `
+ALTER TABLE accounts ADD COLUMN video_quota_mb INTEGER
+`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

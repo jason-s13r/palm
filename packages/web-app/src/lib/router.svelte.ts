@@ -6,6 +6,10 @@ import { auth } from "./auth.svelte.ts";
  * as normal.
  */
 
+/** The admin area's pages, at /admin/{page} (overview at /admin). */
+export const ADMIN_PAGES = ["overview", "people", "communities", "invites", "reports", "moderation", "servers", "video"] as const;
+export type AdminPage = (typeof ADMIN_PAGES)[number];
+
 export type Route =
   | { name: "home"; preset?: "local" | "communities" }
   | { name: "explore" }
@@ -26,7 +30,7 @@ export type Route =
   | { name: "lists" }
   | { name: "blocks" }
   | { name: "votes" }
-  | { name: "admin" }
+  | { name: "admin"; page: AdminPage }
   | { name: "peertubeServers" }
   | { name: "community"; name_: string }
   | { name: "compose" }
@@ -36,6 +40,7 @@ export type Route =
   | { name: "about" }
   | { name: "settings"; section: string }
   | { name: "login" }
+  | { name: "join"; code: string }
   | { name: "callback" }
   | { name: "chat"; server?: string; channel?: string; dm?: string; group?: string }
   | { name: "chatInvite"; code: string }
@@ -70,12 +75,15 @@ export function match(path: string, search = ""): Route {
   if (p === "/lists") return { name: "lists" };
   if (p === "/blocks") return { name: "blocks" };
   if (p === "/votes") return { name: "votes" };
-  if (p === "/admin") return { name: "admin" };
+  const admin = /^\/admin(?:\/([a-z-]+))?$/.exec(p);
+  if (admin) return { name: "admin", page: ADMIN_PAGES.includes(admin[1] as AdminPage) ? (admin[1] as AdminPage) : "overview" };
   if (p === "/peertube-servers") return { name: "peertubeServers" };
   if (p === "/resolve") return { name: "resolve", url: new URLSearchParams(search).get("url") ?? "" };
   if (p === "/about") return { name: "about" };
   if (p === "/search") return { name: "search", q: new URLSearchParams(search).get("q") ?? "" };
   if (p === "/login") return { name: "login" };
+  const join = /^\/join\/([a-z0-9]{6,40})\/?$/i.exec(p);
+  if (join) return { name: "join", code: join[1]!.toLowerCase() };
   if (p === "/login/callback") return { name: "callback" };
   if (SETTINGS_ALIASES[p]) return { name: "settings", section: SETTINGS_ALIASES[p]! };
   let m = /^\/settings\/([a-z-]+)$/.exec(p);
@@ -165,7 +173,7 @@ export function startRouter() {
 }
 
 /** The tabs' own pages, which have nothing above them to go back to. */
-const TOP = new Set<Route["name"]>(["home", "explore", "videos", "me", "login", "callback", "notfound"]);
+const TOP = new Set<Route["name"]>(["home", "explore", "videos", "me", "login", "join", "callback", "notfound"]);
 
 /** Where Back goes on a page opened straight from a link: the page it sits under. */
 export function parentOf(route: Route): string | null {

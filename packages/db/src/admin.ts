@@ -208,3 +208,125 @@ export async function exportAccountData(db: D1Database, accountId: number): Prom
     communities: communities.results.map((r) => r.id),
   };
 }
+
+// --- video: quotas, runners and their jobs -----------------------------------------
+
+/** A person's own video quota in MB, when an admin set one (null: the instance's default). */
+export async function videoQuotaOf(db: D1Database, accountId: number): Promise<number | null> {
+  return (await db.prepare("SELECT video_quota_mb FROM accounts WHERE id = ?").bind(accountId).first<{ video_quota_mb: number | null }>())?.video_quota_mb ?? null;
+}
+
+export async function setVideoQuota(db: D1Database, accountId: number, mb: number | null): Promise<void> {
+  await db.prepare("UPDATE accounts SET video_quota_mb = ? WHERE id = ?").bind(mb, accountId).run();
+}
+
+export interface VideoUsage {
+  id: number;
+  username: string;
+  usedBytes: number;
+  videos: number;
+  quotaMb: number | null;
+}
+
+/** Who uses the most video storage (uploads other than pictures), and anyone with their own quota. */
+export async function videoUsage(db: D1Database, domain: string, limit = 50): Promise<VideoUsage[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT a.id, a.username, a.video_quota_mb,
+              COALESCE(SUM(m.size), 0) AS used, COUNT(m.id) AS n
+       FROM accounts a LEFT JOIN media m ON m.account_id = a.id AND m.content_type NOT LIKE 'image/%'
+       WHERE a.domain = ? AND a.ap_id IS NULL AND a.deleted_at IS NULL
+       GROUP BY a.id HAVING used > 0 OR a.video_quota_mb IS NOT NULL
+       ORDER BY used DESC LIMIT ?`,
+    )
+    .bind(domain, limit)
+    .all<{ id: number; username: string; video_quota_mb: number | null; used: number; n: number }>();
+  return results.map((r) => ({ id: r.id, username: r.username, usedBytes: r.used, videos: r.n, quotaMb: r.video_quota_mb }));
+}
+
+export interface RunnerSummary {
+  id: number;
+  name: string;
+  description: string | null;
+  lastContact: number | null;
+  createdAt: number;
+  /** Jobs it holds now. */
+  working: number;
+}
+
+export async function runnerSummaries(db: D1Database): Promise<RunnerSummary[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT r.id, r.name, r.description, r.last_contact, r.created_at,
+              (SELECT COUNT(*) FROM runner_jobs j WHERE j.runner_id = r.id AND j.state = 'processing') AS working
+       FROM runners r ORDER BY r.last_contact DESC NULLS LAST`,
+    )
+    .all<{ id: number; name: string; description: string | null; last_contact: number | null; created_at: number; working: number }>();
+  return results.map((r) => ({ id: r.id, name: r.name, description: r.description, lastContact: r.last_contact, createdAt: r.created_at, working: r.working }));
+}
+
+export interface RunnerJobSummary {
+  uuid: string;
+  postId: number;
+  type: string;
+  resolution: number;
+  state: string;
+  progress: number | null;
+  failures: number;
+  error: string | null;
+  runner: string | null;
+  updatedAt: number;
+}
+
+/** Runner jobs by state, and the most recent ones (failed first). */
+export async function runnerJobSummary(db: D1Database, limit = 40): Promise<{ counts: Record<string, number>; recent: RunnerJobSummary[] }> {
+  const [counts, recent] = await Promise.all([
+    db.prepare("SELECT state, COUNT(*) AS n FROM runner_jobs GROUP BY state").all<{ state: string; n: number }>(),
+    db
+      .prepare(
+        `SELECT j.uuid, j.post_id, j.type, j.resolution, j.state, j.progress, j.failures, j.error, j.updated_at, r.name AS runner
+         FROM runner_jobs j LEFT JOIN runners r ON r.id = j.runner_id
+         ORDER BY CASE j.state WHEN 'errored' THEN 0 WHEN 'processing' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END, j.updated_at DESC LIMIT ?`,
+      )
+      .bind(limit)
+      .all<{ uuid: string; post_id: number; type: string; resolution: number; state: string; progress: number | null; failures: number; error: string | null; updated_at: number; runner: string | null }>(),
+  ]);
+  return {
+    counts: Object.fromEntries(counts.results.map((r) => [r.state, r.n])),
+    recent: recent.results.map((r) => ({
+      uuid: r.uuid,
+      postId: r.post_id,
+      type: r.type,
+      resolution: r.resolution,
+      state: r.state,
+      progress: r.progress,
+      failures: r.failures,
+      error: r.error,
+      runner: r.runner,
+      updatedAt: r.updated_at,
+    })),
+  };
+}
+
+/** Puts a failed or stuck job back in the queue, for any runner to take. */
+export async function retryRunnerJob(db: D1Database, uuid: string): Promise<boolean> {
+  const done = await db
+    .prepare("UPDATE runner_jobs SET state = 'pending', runner_id = NULL, job_token_hash = NULL, progress = NULL, failures = 0, error = NULL, updated_at = ? WHERE uuid = ? AND state != 'completed'")
+    .bind(now(), uuid)
+    .run();
+  return done.meta.changes > 0;
+}
+
+/** Work waiting in palm's own tables: what the cron and the queue still have to do. */
+export async function backlog(db: D1Database): Promise<Record<string, number>> {
+  const one = (sql: string) => db.prepare(sql).first<{ n: number }>().then((r) => r?.n ?? 0).catch(() => 0);
+  const [followImports, moves, deletes, spareKeys, invites, scheduled] = await Promise.all([
+    one("SELECT COUNT(*) AS n FROM follow_imports"),
+    one("SELECT COUNT(*) AS n FROM accounts WHERE ap_id IS NULL AND moved_to IS NOT NULL AND move_sent_at IS NULL AND deleted_at IS NULL"),
+    one("SELECT COUNT(DISTINCT a.id) AS n FROM accounts a JOIN followers f ON f.account_id = a.id WHERE a.ap_id IS NULL AND a.deleted_at IS NOT NULL"),
+    one("SELECT COUNT(*) AS n FROM spare_keys"),
+    one("SELECT COUNT(*) AS n FROM invites WHERE used_by IS NULL AND used_at IS NULL"),
+    one("SELECT COUNT(*) AS n FROM scheduled_statuses"),
+  ]);
+  return { follow_imports: followImports, moves, deletes, spare_keys: spareKeys, unused_invites: invites, scheduled_posts: scheduled };
+}

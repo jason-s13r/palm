@@ -9,7 +9,11 @@
    * spare keys. Keys are made in this browser and sent to palm, which keeps
    * them as the CLI's are kept.
    */
-  let { onnotice, onerror }: { onnotice: (text: string) => void; onerror: (text: string) => void } = $props();
+  let {
+    section,
+    onnotice,
+    onerror,
+  }: { section: "people" | "communities" | "invites"; onnotice: (text: string) => void; onerror: (text: string) => void } = $props();
 
   type Community = Awaited<ReturnType<typeof palm.admin.communities>>[number];
   type Invite = Awaited<ReturnType<typeof palm.admin.invites>>[number];
@@ -41,6 +45,7 @@
   let importVia = $state<"" | "mastodon" | "lemmy">("");
   let importFile = $state<HTMLInputElement>();
 
+  const joinLink = (code: string) => `${location.origin}/join/${code}`;
   const fail = (e: unknown) => onerror(e instanceof Error ? e.message : String(e));
 
   async function run(label: string, task: () => Promise<unknown>, done?: string) {
@@ -64,8 +69,8 @@
   };
 
   $effect(() => {
-    void loadPeople();
-    void loadRest().catch(fail);
+    if (section === "people") void loadPeople();
+    else void loadRest().catch(fail);
   });
 
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -216,6 +221,7 @@
   const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString() : "");
 </script>
 
+{#if section === "people"}
 <section class="card list">
   <h2>People</h2>
   <form class="add" onsubmit={createPerson}>
@@ -284,7 +290,7 @@
     {#if busy !== "people"}<p class="empty">No one found.</p>{/if}
   {/each}
 </section>
-
+{:else if section === "communities"}
 <section class="card list">
   <h2>Communities</h2>
   <form class="add wrap" onsubmit={createCommunity}>
@@ -302,25 +308,25 @@
     <p class="empty">None yet.</p>
   {/each}
 </section>
-
+{:else}
 <section class="card list">
   <h2>Invites</h2>
-  <p class="meta">Each signs up one account, as a Lemmy app's application answer or a Mastodon app's reason. Each carries signing keys made here for whoever uses it.</p>
+  <p class="meta">Each signs up one account: send the link (it opens a sign-up page here), or the code for a Lemmy app's application answer or a Mastodon app's reason. Each carries signing keys made here for whoever uses it.</p>
   <form class="add" onsubmit={createInvites}>
     <input type="number" min="1" max="20" bind:value={inviteCount} aria-label="How many invites" class="num" />
     <button class="btn quiet" disabled={busy === "invites"}>{busy === "invites" ? `Making keys ${making}/${inviteCount}…` : "Make invites"}</button>
   </form>
   {#if newCodes.length}
     <div class="shown">
-      {#each newCodes as code (code)}<p class="mono">{code}</p>{/each}
-      <div class="actions"><button class="btn quiet" onclick={() => copy(newCodes.join("\n"))}>Copy all</button><button class="btn quiet" onclick={() => (newCodes = [])}>Done</button></div>
+      {#each newCodes as code (code)}<p class="mono">{joinLink(code)}</p>{/each}
+      <div class="actions"><button class="btn quiet" onclick={() => copy(newCodes.map(joinLink).join("\n"))}>Copy links</button><button class="btn quiet" onclick={() => copy(newCodes.join("\n"))}>Copy codes</button><button class="btn quiet" onclick={() => (newCodes = [])}>Done</button></div>
     </div>
   {/if}
   {#each invites as i (i.code)}
     <div class="row">
       <span class="grow"><span class="mono">{i.code}</span> <span class="meta sub">{i.used_at ? `used by @${i.used_by ?? "someone"} on ${day(i.used_at)}` : `made ${day(i.created_at)}`}</span></span>
       {#if !i.used_at}
-        <button class="btn quiet" onclick={() => copy(i.code)}>Copy</button>
+        <button class="btn quiet" onclick={() => copy(joinLink(i.code))} title="The link opens a sign-up page; apps take the code itself">Copy link</button>
         <button class="btn quiet danger" disabled={!!busy} onclick={() => withdraw(i.code)}>Withdraw</button>
       {/if}
     </div>
@@ -337,6 +343,7 @@
     <button class="btn quiet" disabled={busy === "spare"}>{busy === "spare" ? `Making keys ${making}/${spareCount}…` : "Add spare keys"}</button>
   </form>
 </section>
+{/if}
 
 <style>
   .list { display: flex; flex-direction: column; }

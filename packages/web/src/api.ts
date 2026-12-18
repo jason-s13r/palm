@@ -1,5 +1,6 @@
-import type { RequestContext } from "@palm/core";
-import { accountById, addVouch, cachedServers, clearServerCache, busiestServers, covers, followedServers, humanDocs, knownSoftware, rememberSoftware, humanUrl, localVouches, MAX_VOUCHES, removeVouch, storeHumanDoc, tokenGrant, vouchersOf, vouchesOf, type Account } from "@palm/db";
+import { hashPassword } from "@palm/auth";
+import { LOCAL_NAME, type RequestContext } from "@palm/core";
+import { appByClientId, createToken, openInvite, redeemInvite, accountById, addVouch, cachedServers, clearServerCache, busiestServers, covers, followedServers, humanDocs, knownSoftware, rememberSoftware, humanUrl, localVouches, MAX_VOUCHES, removeVouch, storeHumanDoc, tokenGrant, vouchersOf, vouchesOf, type Account } from "@palm/db";
 import { Hono, type Context } from "hono";
 import { adminApi } from "./admin.ts";
 import { chatApi } from "./chat.ts";
@@ -49,6 +50,8 @@ app.use("*", async (c, next) => {
   const token = /^Bearer\s+(.+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
   // Signed out, a public path still answers, from what palm already knows.
   if (!token && c.req.method === "GET" && PUBLIC.has(c.req.path)) return next();
+  // Signing up with an invite needs no account yet.
+  if (!token && c.req.path.startsWith("/api/palm/v1/join")) return next();
   const grant = token ? await tokenGrant(c.env.bindings.DB, token) : null;
   if (!grant || grant.accountId === null || grant.scopes === "peertube-refresh") return error(c, 401, "The access token is invalid");
   const account = await accountById(c.env.bindings.DB, grant.accountId);
@@ -58,6 +61,36 @@ app.use("*", async (c, next) => {
   c.set("account", account);
   c.set("scopes", scopes);
   await next();
+});
+
+// Sign-up with an invite link (/join/{code} in the web app):
+//   GET  /join/:code   whether the invite can still be used
+//   POST /join         { code, username, password, client_id } → { access_token } for the browser's own app
+app.get("/join/:code", async (c) => {
+  if (c.env.config.registration !== "invite") return c.json({ open: false, reason: "closed" });
+  const invite = await openInvite(c.env.bindings.DB, c.env.domain.domain, c.req.param("code"));
+  return c.json(invite ? { open: true, domain: c.env.domain.domain } : { open: false, reason: "used" });
+});
+
+app.post("/join", async (c) => {
+  if (c.env.config.registration !== "invite") return error(c, 403, "Sign-ups are closed here");
+  const p = (await c.req.json<Record<string, unknown>>().catch(() => ({}))) as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  const username = str(p.username).trim();
+  const password = str(p.password);
+  if (!LOCAL_NAME.test(username)) return error(c, 422, "Names are up to 20 lowercase letters, numbers and underscores");
+  if (password.length < 10) return error(c, 422, "The password needs at least 10 characters");
+  const db = c.env.bindings.DB;
+  const client = await appByClientId(db, str(p.client_id));
+  if (!client) return error(c, 422, "Unknown app");
+  const invite = await openInvite(db, c.env.domain.domain, str(p.code));
+  if (!invite) return error(c, 404, "That invite has been used or withdrawn");
+  const created = await redeemInvite(db, invite, { domain: c.env.domain.domain, username, passwordHash: await hashPassword(password) });
+  if (!created) return error(c, 422, "That name is taken");
+  console.log(JSON.stringify({ palm: "joined", username }));
+  const scopes = "read write follow push";
+  const { token, createdAt } = await createToken(db, { appId: client.id, accountId: created.id, scopes });
+  return c.json({ access_token: token, token_type: "Bearer", scope: scopes, created_at: createdAt });
 });
 
 // Chat servers, their channels and messages (chat.ts).

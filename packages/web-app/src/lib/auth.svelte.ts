@@ -89,7 +89,7 @@ function clientOf(): Client | null {
 }
 
 /** This browser's OAuth app, registered once. */
-async function ensureClient(): Promise<Client> {
+export async function ensureClient(): Promise<Client> {
   const existing = clientOf();
   if (existing) return existing;
   const redirectUri = `${location.origin}/login/callback`;
@@ -142,6 +142,12 @@ export async function finishSignIn(): Promise<string> {
   });
   if (!res.ok) throw new Error("palm didn't accept that sign-in. Try again.");
   const { access_token: token } = (await res.json()) as { access_token: string };
+  await signInWithToken(token);
+  return pending.returnTo || "/";
+}
+
+/** Adds the account a token belongs to and makes it the current one. */
+export async function signInWithToken(token: string): Promise<void> {
   const me = await fetch("/api/v1/accounts/verify_credentials", { headers: { authorization: `Bearer ${token}` } });
   if (!me.ok) throw new Error("Signed in, but palm couldn't find the account.");
   const a = (await me.json()) as { id: string; acct: string; username: string; display_name: string; avatar: string; role?: { name?: string; permissions?: string } };
@@ -154,5 +160,4 @@ export async function finishSignIn(): Promise<string> {
     token,
     admin: /admin|owner/i.test(a.role?.name ?? ""),
   });
-  return pending.returnTo || "/";
 }

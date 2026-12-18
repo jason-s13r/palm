@@ -18,6 +18,12 @@ import {
   replaceCommunityKeys,
   setAlsoKnownAs,
   setMovedTo,
+  setVideoQuota,
+  videoUsage,
+  runnerSummaries,
+  runnerJobSummary,
+  retryRunnerJob,
+  backlog,
   type Account,
   type LocalPerson,
 } from "@palm/db";
@@ -39,6 +45,10 @@ import { Hono, type Context } from "hono";
  *   POST   /admin/communities/:id/keys           { keys }
  *   GET    /admin/invites                        POST { invites: [keys...] } → { codes }; DELETE /admin/invites/:code
  *   GET    /admin/spare-keys                     POST { key_sets: [keys...] }
+ *   GET    /admin/video                          video settings, storage by person, runners and their jobs
+ *   PUT    /admin/people/:id/video-quota         { mb }         null: the instance's default
+ *   POST   /admin/video/jobs/:uuid/retry         puts a failed or stuck runner job back in the queue
+ *   GET    /admin/diagnostics                    what's configured, and work still waiting
  *
  * Keys come made: a browser (or the CLI) makes them, because making an RSA key
  * costs more CPU than a Worker request gets on the free plan. `keys` is
@@ -277,4 +287,82 @@ adminApi.post("/spare-keys", async (c) => {
   for (const keys of sets) await addSpareKeys(c.env.bindings.DB, keys);
   log(c, "keys_stock", { count: sets.length });
   return c.json({ count: await countSpareKeys(c.env.bindings.DB) });
+});
+
+// --- video and diagnostics ------------------------------------------------------------
+
+const MIB = 1024 * 1024;
+const defaultQuotaMb = (env: RequestContext["bindings"]) => {
+  const mb = Number(env.PALM_VIDEO_QUOTA_MB ?? 2048);
+  return Math.max(0, Number.isFinite(mb) ? mb : 2048);
+};
+const transcoderOf = (env: RequestContext["bindings"]) =>
+  typeof env.STREAM?.upload === "function" ? "stream" : typeof env.PEERTUBE_RUNNER_TOKEN === "string" && env.PEERTUBE_RUNNER_TOKEN.length >= 16 ? "runner" : null;
+
+adminApi.get("/video", async (c) => {
+  const env = c.env.bindings;
+  const [usage, runners, jobs] = await Promise.all([videoUsage(env.DB, c.env.domain.domain), runnerSummaries(env.DB), runnerJobSummary(env.DB)]);
+  const defaultMb = defaultQuotaMb(env);
+  return c.json({
+    uploads: env.MEDIA !== undefined,
+    transcoder: transcoderOf(env),
+    frames: typeof env.MEDIA_TRANSFORMS?.input === "function",
+    default_quota_mb: defaultMb,
+    people: usage.map((u) => ({
+      id: String(u.id),
+      username: u.username,
+      used_bytes: u.usedBytes,
+      videos: u.videos,
+      quota_mb: u.quotaMb,
+      quota_bytes: (u.quotaMb ?? defaultMb) * MIB,
+    })),
+    runners: runners.map((r) => ({ id: r.id, name: r.name, description: r.description, last_contact: iso(r.lastContact), created_at: iso(r.createdAt), working: r.working })),
+    jobs: {
+      counts: jobs.counts,
+      recent: jobs.recent.map((j) => ({
+        uuid: j.uuid,
+        post_id: String(j.postId),
+        type: j.type,
+        resolution: j.resolution,
+        state: j.state,
+        progress: j.progress,
+        failures: j.failures,
+        error: j.error,
+        runner: j.runner,
+        updated_at: iso(j.updatedAt),
+      })),
+    },
+  });
+});
+
+adminApi.put("/people/:id/video-quota", async (c) => {
+  const account = await localAccount(c);
+  if (!account) return error(c, 404, "No such person");
+  const mb = (await body<{ mb: unknown }>(c)).mb;
+  if (mb !== null && (typeof mb !== "number" || !Number.isInteger(mb) || mb < 0 || mb > 10_000_000)) return error(c, 422, "mb is a whole number of megabytes, or null");
+  await setVideoQuota(c.env.bindings.DB, account.id, mb);
+  log(c, "video_quota", { username: account.username, mb });
+  return c.json({ quota_mb: mb, quota_bytes: (mb ?? defaultQuotaMb(c.env.bindings)) * MIB });
+});
+
+adminApi.post("/video/jobs/:uuid/retry", async (c) => {
+  const done = await retryRunnerJob(c.env.bindings.DB, c.req.param("uuid"));
+  if (!done) return error(c, 404, "No such job waiting");
+  log(c, "runner_job_retry", { uuid: c.req.param("uuid") });
+  return c.json({ ok: true });
+});
+
+adminApi.get("/diagnostics", async (c) => {
+  const env = c.env.bindings as RequestContext["bindings"] & Record<string, unknown>;
+  const has = (name: string) => env[name] !== undefined && env[name] !== null;
+  return c.json({
+    bindings: {
+      media: has("MEDIA"),
+      queue: has("QUEUE"),
+      stream: transcoderOf(c.env.bindings) === "stream",
+      runner_token: transcoderOf(c.env.bindings) === "runner",
+      media_transforms: has("MEDIA_TRANSFORMS"),
+    },
+    backlog: await backlog(c.env.bindings.DB),
+  });
 });

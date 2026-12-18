@@ -92,4 +92,51 @@ describe("admin pages: the CLI's commands", () => {
     const before = (await admin.call<{ count: number }>("GET", "/spare-keys")).body.count;
     expect((await admin.call<{ count: number }>("POST", "/spare-keys", { key_sets: [await keys()] })).body.count).toBe(before + 1);
   });
+
+  it("sets a person's own video quota, which PeerTube's API then reports", async () => {
+    const admin = await as("adm_video", "admin");
+    const uploader = await as("adm_uploader", "user");
+    expect((await admin.call("PUT", `/people/${uploader.id}/video-quota`, { mb: -1 })).status).toBe(422);
+    const set = await admin.call<{ quota_mb: number; quota_bytes: number }>("PUT", `/people/${uploader.id}/video-quota`, { mb: 300 });
+    expect(set.body).toEqual({ quota_mb: 300, quota_bytes: 300 * 1024 * 1024 });
+
+    const video = await admin.call<{ default_quota_mb: number; people: { username: string; quota_mb: number | null }[]; runners: unknown[]; jobs: { counts: object } }>("GET", "/video");
+    expect(video.status).toBe(200);
+    expect(video.body.people).toContainEqual(expect.objectContaining({ username: "adm_uploader", quota_mb: 300 }));
+    expect(video.body.runners).toEqual([]);
+
+    const diag = await admin.call<{ backlog: Record<string, number> }>("GET", "/diagnostics");
+    expect(diag.body.backlog).toHaveProperty("follow_imports");
+
+    expect((await admin.call("PUT", `/people/${uploader.id}/video-quota`, { mb: null })).body).toMatchObject({ quota_mb: null });
+    expect((await admin.call("POST", "/video/jobs/nope/retry")).status).toBe(404);
+  });
+
+  it("signs someone up from an invite link, once, and gives the browser's app a token", async () => {
+    const admin = await as("adm_inviter", "admin");
+    const { body } = await admin.call<{ codes: string[] }>("POST", "/invites", { invites: [await keys()] });
+    const code = body.codes[0]!;
+    const join = `${SITE}/api/palm/v1/join`;
+    expect(await (await worker.fetch(`${join}/${code}`)).json()).toMatchObject({ open: true, domain: "palm.test" });
+
+    const app = await (
+      await worker.fetch(`${SITE}/api/v1/apps`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ client_name: "palm web", redirect_uris: `${SITE}/login/callback`, scopes: "read write follow push" }),
+      })
+    ).json<{ client_id: string }>();
+    const post = (b: object) => worker.fetch(join, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
+    expect((await post({ code, username: "Bad Name", password: "longenough1", client_id: app.client_id })).status).toBe(422);
+    expect((await post({ code, username: "joiner", password: "short", client_id: app.client_id })).status).toBe(422);
+    const ok = await post({ code, username: "joiner", password: "longenough1", client_id: app.client_id });
+    expect(ok.status).toBe(200);
+    const { access_token } = await ok.json<{ access_token: string }>();
+    const me = await (await worker.fetch(`${SITE}/api/v1/accounts/verify_credentials`, { headers: { authorization: `Bearer ${access_token}` } })).json<{ username: string }>();
+    expect(me.username).toBe("joiner");
+
+    expect(await (await worker.fetch(`${join}/${code}`)).json()).toMatchObject({ open: false, reason: "used" });
+    expect((await post({ code, username: "joiner2", password: "longenough1", client_id: app.client_id })).status).toBe(404);
+    expect((await worker.fetch(`${SITE}/join/${code}`, { headers: { accept: "text/html" } })).status).toBe(200);
+  });
 });
