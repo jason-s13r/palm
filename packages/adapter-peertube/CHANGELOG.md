@@ -1,5 +1,20 @@
 # Changelog
 
+## adapter-peertube@0.8.0 (2026-12-18)
+
+### Features
+
+- admin pages, video quotas and runner status, invite sign-up page
+  - The admin area is split into pages under /admin (people, communities,
+    invites, reports, bans, servers, video).
+  - Admins can set a person's own video quota (accounts.video_quota_mb, migration
+    48); PeerTube's API and uploads use it over PALM_VIDEO_QUOTA_MB.
+  - The video page shows storage by person, PeerTube runners and their jobs
+    (with retry), what's configured and work still waiting.
+  - /join/{code} signs someone up from an invite link and signs them in
+    (POST /api/palm/v1/join); admins copy links rather than bare codes.
+
+
 ## adapter-peertube@0.7.0 (2026-12-18)
 
 ### Features

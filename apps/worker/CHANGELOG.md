@@ -1,5 +1,89 @@
 # Changelog
 
+## worker@0.30.0 (2026-12-18)
+
+### Features
+
+- builds between releases carry their distance from the last one, with preview notes
+  - A build from main past the last release runs as palm X.Y.Z-N-hash (N commits
+    since worker@X.Y.Z), from git describe, in nodeinfo, the instance APIs,
+    /_palm/version and About. Releases and builds without git tags are unchanged.
+  - About shows that build's notes as dispat would preview them: every package's
+    feat, fix and perf commits since the last release, by scope.
+
+- edited labels with the earlier versions
+  - Edit history keeps a Lemmy post's title and link too (migration 49), and the
+    Mastodon history endpoint gives them for titled posts.
+  - An Update that changes nothing shown (a poll's counts, say) is no longer
+    kept as an edit.
+  - Posts, comments and statuses show an "edited" label by their time; it opens
+    the versions palm kept, newest first, with their times.
+  - The details sheet links the original's full address; the voter summary line
+    is gone.
+
+- ⋯ menus on posts, comments and statuses, with who voted
+  - Lemmy's post/like/list and comment/like/list: each voter and which way, for
+    the community's moderators and admins (Lemmy's rule). Other servers' voters
+    palm keeps only by ActivityPub ID are named from it.
+  - GetSite's my_user.moderates lists the communities the person moderates.
+  - The web app's ⋯ menu shows when something was posted and edited, votes,
+    visibility and app, a copy link and the original; edit and delete your own;
+    report others'; for moderators: remove, lock, pin, ban from the community,
+    and for admins a ban from the server. Statuses list who favourited and boosted.
+
+- admin pages, video quotas and runner status, invite sign-up page
+  - The admin area is split into pages under /admin (people, communities,
+    invites, reports, bans, servers, video).
+  - Admins can set a person's own video quota (accounts.video_quota_mb, migration
+    48); PeerTube's API and uploads use it over PALM_VIDEO_QUOTA_MB.
+  - The video page shows storage by person, PeerTube runners and their jobs
+    (with retry), what's configured and work still waiting.
+  - /join/{code} signs someone up from an invite link and signs them in
+    (POST /api/palm/v1/join); admins copy links rather than bare codes.
+
+- admin and mod labels, human badges by every name, filled toggles
+  - Lemmy views set creator_is_admin and creator_is_moderator; the web app labels
+    them beside names, as with op.
+  - Human badges on comments, replies, notifications and chat messages.
+  - Pressed action buttons fill their icon.
+  - A thread's page opens with the list card's header: avatar, author in community.
+  - A profile's titled statuses wait for their Lemmy post rather than showing the
+    Mastodon card first.
+  - Your videos, votes, blocks and Admin move to the account menu.
+
+- admin pages for people, communities, signing keys and invites
+  The CLI's commands in the web app's Admin page, with signing keys made
+  in the browser.
+
+### Fixes
+
+- About's pending palm entry shows dispat's planned version
+
+- About's pending notes come from dispat preview
+  - dispat is a dev dependency (@dispat/bin), so builds run it as pnpm dispat.
+  - Builds between releases and a release's own build take About's notes from
+    dispat preview: each package's pending entry as dispat will write it. The
+    hand-made notes from commit subjects are gone; without dispat, About shows
+    the last written changelog entry.
+
+- human badges for actor IDs, admin labels on profiles and DMs
+  - /api/palm/v1/humans takes actor IDs: this server's people map to their
+    profile pages by name, others to the profile URL palm stored. Comments
+    (named by Lemmy's actor_id) now get the badge a profile gets.
+  - Mastodon accounts carry a highlighted Admin role for this server's admins
+    (Mastodon 4's roles), shown on profiles; Mastodon apps show it too.
+  - The DM header shows the human badge and that role.
+
+### Dependencies
+
+- core: 1.13.0 -> 1.14.0
+- db: 0.19.0 -> 0.20.0
+- adapter-lemmy: 0.12.1 -> 0.13.0
+- adapter-mastodon: 0.18.0 -> 0.19.0
+- federation: 0.16.0 -> 0.17.0
+- web: 0.13.0 -> 0.14.0
+
+
 ## worker@0.29.0 (2026-12-18)
 
 ### Features

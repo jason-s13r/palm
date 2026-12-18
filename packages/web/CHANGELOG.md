@@ -1,5 +1,39 @@
 # Changelog
 
+## web@0.14.0 (2026-12-18)
+
+### Features
+
+- admin pages, video quotas and runner status, invite sign-up page
+  - The admin area is split into pages under /admin (people, communities,
+    invites, reports, bans, servers, video).
+  - Admins can set a person's own video quota (accounts.video_quota_mb, migration
+    48); PeerTube's API and uploads use it over PALM_VIDEO_QUOTA_MB.
+  - The video page shows storage by person, PeerTube runners and their jobs
+    (with retry), what's configured and work still waiting.
+  - /join/{code} signs someone up from an invite link and signs them in
+    (POST /api/palm/v1/join); admins copy links rather than bare codes.
+
+- admin pages for people, communities, signing keys and invites
+  The CLI's commands in the web app's Admin page, with signing keys made
+  in the browser.
+
+### Fixes
+
+- human badges for actor IDs, admin labels on profiles and DMs
+  - /api/palm/v1/humans takes actor IDs: this server's people map to their
+    profile pages by name, others to the profile URL palm stored. Comments
+    (named by Lemmy's actor_id) now get the badge a profile gets.
+  - Mastodon accounts carry a highlighted Admin role for this server's admins
+    (Mastodon 4's roles), shown on profiles; Mastodon apps show it too.
+  - The DM header shows the human badge and that role.
+
+### Dependencies
+
+- core: 1.13.0 -> 1.14.0
+- db: 0.19.0 -> 0.20.0
+
+
 ## web@0.13.0 (2026-12-18)
 
 ### Features

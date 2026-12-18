@@ -1,5 +1,25 @@
 # Changelog
 
+## federation@0.17.0 (2026-12-18)
+
+### Features
+
+- edited labels with the earlier versions
+  - Edit history keeps a Lemmy post's title and link too (migration 49), and the
+    Mastodon history endpoint gives them for titled posts.
+  - An Update that changes nothing shown (a poll's counts, say) is no longer
+    kept as an edit.
+  - Posts, comments and statuses show an "edited" label by their time; it opens
+    the versions palm kept, newest first, with their times.
+  - The details sheet links the original's full address; the voter summary line
+    is gone.
+
+### Dependencies
+
+- core: 1.13.0 -> 1.14.0
+- db: 0.19.0 -> 0.20.0
+
+
 ## federation@0.16.0 (2026-12-18)
 
 ### Features

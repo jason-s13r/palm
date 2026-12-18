@@ -1,5 +1,35 @@
 # Changelog
 
+## adapter-lemmy@0.13.0 (2026-12-18)
+
+### Features
+
+- ⋯ menus on posts, comments and statuses, with who voted
+  - Lemmy's post/like/list and comment/like/list: each voter and which way, for
+    the community's moderators and admins (Lemmy's rule). Other servers' voters
+    palm keeps only by ActivityPub ID are named from it.
+  - GetSite's my_user.moderates lists the communities the person moderates.
+  - The web app's ⋯ menu shows when something was posted and edited, votes,
+    visibility and app, a copy link and the original; edit and delete your own;
+    report others'; for moderators: remove, lock, pin, ban from the community,
+    and for admins a ban from the server. Statuses list who favourited and boosted.
+
+- admin and mod labels, human badges by every name, filled toggles
+  - Lemmy views set creator_is_admin and creator_is_moderator; the web app labels
+    them beside names, as with op.
+  - Human badges on comments, replies, notifications and chat messages.
+  - Pressed action buttons fill their icon.
+  - A thread's page opens with the list card's header: avatar, author in community.
+  - A profile's titled statuses wait for their Lemmy post rather than showing the
+    Mastodon card first.
+  - Your videos, votes, blocks and Admin move to the account menu.
+
+### Dependencies
+
+- core: 1.13.0 -> 1.14.0
+- db: 0.19.0 -> 0.20.0
+
+
 ## adapter-lemmy@0.12.1 (2026-12-18)
 
 ### Fixes

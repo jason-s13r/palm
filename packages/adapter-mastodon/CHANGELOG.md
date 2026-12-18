@@ -1,5 +1,35 @@
 # Changelog
 
+## adapter-mastodon@0.19.0 (2026-12-18)
+
+### Features
+
+- edited labels with the earlier versions
+  - Edit history keeps a Lemmy post's title and link too (migration 49), and the
+    Mastodon history endpoint gives them for titled posts.
+  - An Update that changes nothing shown (a poll's counts, say) is no longer
+    kept as an edit.
+  - Posts, comments and statuses show an "edited" label by their time; it opens
+    the versions palm kept, newest first, with their times.
+  - The details sheet links the original's full address; the voter summary line
+    is gone.
+
+### Fixes
+
+- human badges for actor IDs, admin labels on profiles and DMs
+  - /api/palm/v1/humans takes actor IDs: this server's people map to their
+    profile pages by name, others to the profile URL palm stored. Comments
+    (named by Lemmy's actor_id) now get the badge a profile gets.
+  - Mastodon accounts carry a highlighted Admin role for this server's admins
+    (Mastodon 4's roles), shown on profiles; Mastodon apps show it too.
+  - The DM header shows the human badge and that role.
+
+### Dependencies
+
+- core: 1.13.0 -> 1.14.0
+- db: 0.19.0 -> 0.20.0
+
+
 ## adapter-mastodon@0.18.0 (2026-12-18)
 
 ### Features

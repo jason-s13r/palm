@@ -1,5 +1,34 @@
 # Changelog
 
+## db@0.20.0 (2026-12-18)
+
+### Features
+
+- edited labels with the earlier versions
+  - Edit history keeps a Lemmy post's title and link too (migration 49), and the
+    Mastodon history endpoint gives them for titled posts.
+  - An Update that changes nothing shown (a poll's counts, say) is no longer
+    kept as an edit.
+  - Posts, comments and statuses show an "edited" label by their time; it opens
+    the versions palm kept, newest first, with their times.
+  - The details sheet links the original's full address; the voter summary line
+    is gone.
+
+- admin pages, video quotas and runner status, invite sign-up page
+  - The admin area is split into pages under /admin (people, communities,
+    invites, reports, bans, servers, video).
+  - Admins can set a person's own video quota (accounts.video_quota_mb, migration
+    48); PeerTube's API and uploads use it over PALM_VIDEO_QUOTA_MB.
+  - The video page shows storage by person, PeerTube runners and their jobs
+    (with retry), what's configured and work still waiting.
+  - /join/{code} signs someone up from an invite link and signs them in
+    (POST /api/palm/v1/join); admins copy links rather than bare codes.
+
+- admin pages for people, communities, signing keys and invites
+  The CLI's commands in the web app's Admin page, with signing keys made
+  in the browser.
+
+
 ## db@0.19.0 (2026-12-18)
 
 ### Features

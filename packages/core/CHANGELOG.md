@@ -1,5 +1,14 @@
 # Changelog
 
+## core@1.14.0 (2026-12-18)
+
+### Features
+
+- admin pages for people, communities, signing keys and invites
+  The CLI's commands in the web app's Admin page, with signing keys made
+  in the browser.
+
+
 ## core@1.13.0 (2026-12-18)
 
 ### Features
