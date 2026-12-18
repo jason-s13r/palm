@@ -11,6 +11,8 @@
   import { player } from "../lib/player.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
   import { markdown } from "../lib/sanitize.ts";
+  import { crossPost } from "../lib/crosspost.ts";
+  import { resolveHref } from "../lib/remote.ts";
 
   let { id, commentId }: { id?: string; commentId?: string } = $props();
 
@@ -125,6 +127,8 @@
     }
   }
 
+  const crossed = $derived(view ? crossPost(view.post.body) : null);
+
   async function savePost() {
     if (!auth.current) return beginSignIn();
     if (!view) return;
@@ -202,12 +206,19 @@
     {#if view.post.url}
       <a class="link" href={view.post.url} target="_blank" rel="noopener"><Icon name="link" size={16} /> {view.post.url}</a>
     {/if}
-    {#if view.post.thumbnail_url && !view.post.body}
+    {#if view.post.thumbnail_url && !(crossed ? crossed.rest : view.post.body)}
       <button class="pic-button" aria-label="View picture" onclick={() => lightbox.open([{ src: /\.(jpe?g|png|gif|webp|avif)(\?|$)/i.test(view!.post.url ?? "") ? view!.post.url! : view!.post.thumbnail_url!, alt: view!.post.alt_text ?? view!.post.name, original: view!.post.url ?? null }])}>
         <img class="pic" src={view.post.thumbnail_url} alt={view.post.alt_text ?? ""} />
       </button>
     {/if}
-    {#if view.post.body}<div class="content body">{@html markdown(view.post.body)}</div>{/if}
+    {#if crossed}
+      <!-- The original, opened here (fetched in if palm doesn't have it). -->
+      <a class="crossed-card" href={resolveHref(crossed.from)}>
+        <Icon name="boost" size={16} />
+        <span><strong>Cross-posted from {crossed.label}</strong><span class="meta">{crossed.from.replace(/^https?:\/\//, "")}</span></span>
+      </a>
+    {/if}
+    {#if crossed ? crossed.rest : view.post.body}<div class="content body">{@html markdown(crossed ? crossed.rest : view.post.body)}</div>{/if}
     <footer class="actions">
       <span class="votes">
         <button class:on={view.my_vote === 1} aria-pressed={view.my_vote === 1} aria-label="Upvote" onclick={() => votePost(1)}><Icon name="up" size={16} /></button>
@@ -247,6 +258,10 @@
 {/if}
 
 <style>
+  .crossed-card { display: flex; align-items: center; gap: 10px; margin: 10px 0 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--ink); background: var(--sunk); }
+  .crossed-card:hover { text-decoration: none; border-color: var(--ink-2); }
+  .crossed-card > span { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; font-size: 14px; }
+  .crossed-card .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .watch h1 { margin: 0; font-size: 21px; line-height: 1.3; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0; }
   .channel { display: flex; align-items: center; gap: 10px; color: var(--ink); }

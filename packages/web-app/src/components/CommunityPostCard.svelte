@@ -4,6 +4,7 @@
   import { lightbox } from "../lib/lightbox.svelte.ts";
   import { localPost, resolveHref } from "../lib/remote.ts";
   import { tapToOpen } from "../lib/tap.ts";
+  import { crossPost } from "../lib/crosspost.ts";
   import { markdown, textOf } from "../lib/sanitize.ts";
   import { personUrl } from "../lib/humans.svelte.ts";
   import { site } from "../lib/site.svelte.ts";
@@ -45,7 +46,9 @@
     if (file) void lengthOf(file).then((n) => file === playable?.file && (length = n));
   });
   const isImage = $derived(!!p.url && /\.(jpe?g|png|gif|webp|avif)(\?|$)/i.test(p.url));
-  const excerpt = $derived(p.body ? textOf(markdown(p.body).replace(/<\/(p|li|h4|pre|blockquote)>/g, " </$1>")).replace(/\s+/g, " ").slice(0, 280) : "");
+  const crossed = $derived(crossPost(p.body));
+  const bodyText = $derived(crossed ? crossed.rest : p.body);
+  const excerpt = $derived(bodyText ? textOf(markdown(bodyText).replace(/<\/(p|li|h4|pre|blockquote)>/g, " </$1>")).replace(/\s+/g, " ").slice(0, 280) : "");
 
   async function vote(dir: 1 | -1) {
     if (!auth.current) return beginSignIn();
@@ -74,6 +77,10 @@
 </script>
 
 <article class="card post" use:tapToOpen={detail ? null : href}>
+  {#if crossed}
+    <!-- A cross-post shows where it came from, as a boost shows who boosted it. -->
+    <div class="crossed meta"><Icon name="boost" size={14} /> cross-posted from <a href={resolveHref(crossed.from)}>{crossed.label}</a></div>
+  {/if}
   <header>
     <a href="/@{acctOf(v.creator)}" class="who">
       <Avatar src={v.creator.avatar} name={v.creator.display_name || v.creator.name} size={36} />
@@ -140,6 +147,7 @@
   .when { align-self: flex-start; }
   h2 { margin: 8px 0 0; font-size: calc(var(--text) + 1px); line-height: 1.3; font-weight: 600; }
   h2 a { color: var(--ink); }
+  .crossed { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
   .excerpt { margin: 4px 0 0; color: var(--ink-2); font-size: 14px; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .media { display: block; width: calc(100% + var(--pad) * 2); padding: 0; margin: 10px calc(var(--pad) * -1) 0; cursor: zoom-in; }
   .media.video { position: relative; aspect-ratio: 16 / 9; background: #26272a; overflow: hidden; }
