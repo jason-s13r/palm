@@ -5,7 +5,8 @@
   import Menu from "./components/Menu.svelte";
   import Lightbox from "./components/Lightbox.svelte";
   import PlayerHost from "./components/PlayerHost.svelte";
-  import { acctOf, lemmy, type LCommunityView } from "./lib/api.ts";
+  import { acctOf, lemmy, mastodon, type LCommunityView, type MList } from "./lib/api.ts";
+  import { prefs } from "./lib/prefs.svelte.ts";
   import { alerts, watchAlerts } from "./lib/alerts.svelte.ts";
   import { auth, beginSignIn } from "./lib/auth.svelte.ts";
   import { favourites } from "./lib/favourites.svelte.ts";
@@ -39,6 +40,9 @@
 
   const r = $derived(router.route);
   let menuOpen = $state(false);
+  /** The side nav, opened as a drawer on phones. */
+  let drawer = $state(false);
+  let lists = $state<MList[]>([]);
   let query = $state(router.route.name === "search" ? router.route.q : "");
 
   let communities = $state<LCommunityView[]>([]);
@@ -50,15 +54,24 @@
     watchAlerts();
     void alerts.check();
     lemmy.communities("Subscribed").then((x) => (communities = x.communities), () => (communities = []));
+    mastodon.lists().then((x) => (lists = x), () => (lists = []));
   });
 
   $effect(() => {
     // Any navigation closes the menu.
     void router.path;
     menuOpen = false;
+    drawer = false;
   });
 
   const isMe = $derived(r.name === "me" || (r.name === "profile" && !!auth.current && r.acct === auth.current.acct));
+
+  /** A list's feed: Home with that list picked. */
+  function openList(id: string) {
+    prefs.setList(id);
+    drawer = false;
+    router.go("/");
+  }
 
   function search(event: SubmitEvent) {
     event.preventDefault();
@@ -66,10 +79,11 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === "Escape" && (menuOpen = false)} />
+<svelte:window onkeydown={(e) => e.key === "Escape" && ((menuOpen = false), (drawer = false))} />
 
 <header class="top">
   <div class="top-inner">
+    {#if auth.current}<button class="icon-btn burger" aria-label="Communities, lists and more" aria-expanded={drawer} onclick={() => (drawer = !drawer)}><Icon name="menu" size={22} /></button>{/if}
     <a class="brand" href="/"><strong>palm</strong><span class="meta">{site.domain}</span></a>
     <form class="search" role="search" onsubmit={search}>
       <label class="sr" for="q">Search</label>
@@ -94,8 +108,9 @@
 </header>
 
 <div class="layout">
-  <nav class="side" aria-label="Main">
-    <a href="/" aria-current={r.name === "home" ? "page" : undefined}><Icon name="home" size={18} />Home</a>
+  {#if drawer}<button class="scrim" aria-label="Close" onclick={() => (drawer = false)}></button>{/if}
+  <nav class="side" class:open={drawer} aria-label="Main">
+    <a href="/" aria-current={r.name === "home" && !prefs.list ? "page" : undefined} onclick={() => prefs.setList("")}><Icon name="home" size={18} />Home</a>
     <a href="/explore" aria-current={r.name === "explore" ? "page" : undefined}><Icon name="compass" size={18} />Explore</a>
     <a href="/videos" aria-current={r.name === "videos" ? "page" : undefined}><Icon name="video" size={18} />Videos</a>
     {#if auth.current}
@@ -103,12 +118,24 @@
       <a href="/saved" aria-current={r.name === "saved" ? "page" : undefined}><Icon name="bookmark" size={18} />Saved</a>
     {/if}
     {#if communities.length}
-      <h2>Communities</h2>
+      <h2><a href="/communities">Communities</a></h2>
       <!-- Favourites first, then the rest. -->
-      {#each [...communities].sort((a, b) => Number(favourites.has(acctOf(b.community))) - Number(favourites.has(acctOf(a.community)))).slice(0, 12) as c (c.community.id)}
-        <a class="community" href="/c/{acctOf(c.community)}">{favourites.has(acctOf(c.community)) ? "★ " : ""}{c.community.title || c.community.name}</a>
+      {#each [...communities].sort((a, b) => Number(favourites.has(acctOf(b.community))) - Number(favourites.has(acctOf(a.community)))) as c, i (c.community.id)}
+        <a class="community" class:extra={i >= 12} href="/c/{acctOf(c.community)}">{favourites.has(acctOf(c.community)) ? "★ " : ""}{c.community.title || c.community.name}</a>
       {/each}
-      <a class="community" href="/communities">All communities…</a>
+      {#if communities.length > 12}<a class="community more-link" href="/communities">All communities…</a>{/if}
+    {/if}
+    {#if auth.current}
+      <h2><a href="/lists">Lists</a></h2>
+      {#each lists as l (l.id)}
+        <button class="list" aria-current={r.name === "home" && prefs.list === l.id ? "page" : undefined} onclick={() => openList(l.id)}>{l.title}</button>
+      {/each}
+      {#if !lists.length}<a class="community muted" href="/lists">Make a list…</a>{/if}
+      <h2>You</h2>
+      <a href="/creator" aria-current={r.name === "creator" ? "page" : undefined}>Your videos</a>
+      <a href="/votes" aria-current={r.name === "votes" ? "page" : undefined}>Your votes</a>
+      <a href="/blocks" aria-current={r.name === "blocks" ? "page" : undefined}>Blocked and muted</a>
+      {#if auth.current.admin}<a href="/admin" aria-current={r.name === "admin" ? "page" : undefined}>Admin</a>{/if}
     {/if}
   </nav>
 
@@ -203,11 +230,19 @@
   .me:hover, .me[aria-expanded="true"] { background: var(--chip); }
 
   .layout { max-width: 1180px; margin: 0 auto; padding: 20px 16px 120px; display: flex; gap: 24px; align-items: flex-start; }
-  .side { position: sticky; top: 76px; flex: 0 0 200px; display: flex; flex-direction: column; gap: 1px; font-size: 14px; }
+  .burger { display: none; margin-left: -8px; }
+  .scrim { display: none; }
+  .side { position: sticky; top: 76px; max-height: calc(100vh - 96px); overflow-y: auto; flex: 0 0 200px; display: flex; flex-direction: column; gap: 1px; font-size: 14px; }
   .side a { min-height: 36px; padding: 0 10px; border-radius: var(--radius-sm); color: var(--ink-2); display: flex; align-items: center; gap: 10px; }
   .side a:hover { background: var(--chip); text-decoration: none; }
   .side a[aria-current="page"] { background: var(--chip); color: var(--ink); font-weight: 600; }
   .side h2 { margin: 14px 0 2px; padding: 0 10px; font-size: 11px; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; color: var(--muted); }
+  .side h2 a { color: inherit; padding: 0; min-height: 0; display: inline; }
+  .side .list { min-height: 30px; padding: 0 10px; border-radius: var(--radius-sm); color: var(--ink-2); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side .list:hover, .side .list[aria-current="page"] { background: var(--chip); }
+  .side .list[aria-current="page"] { color: var(--ink); font-weight: 600; }
+  .side .muted { color: var(--muted) !important; }
+  .side .extra { display: none !important; }
   .side .community { min-height: 30px; color: var(--community); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; line-height: 30px; }
   .column { flex: 1; min-width: 0; max-width: 720px; }
   main { display: flex; flex-direction: column; gap: var(--gap); }
@@ -217,7 +252,17 @@
   @media (max-width: 960px) { .search { margin-left: 0; } }
   @media (max-width: 760px) {
     .search { display: none; }
+    .burger { display: flex; }
     .side { display: none; }
+    /* On phones the side nav opens as a drawer from the left, with every community. */
+    .side.open {
+      display: flex; position: fixed; z-index: 30; top: 0; bottom: 0; left: 0; width: min(300px, 84vw); max-height: none;
+      padding: calc(12px + env(safe-area-inset-top)) 10px calc(24px + env(safe-area-inset-bottom)); background: var(--surface);
+      box-shadow: 0 0 40px rgb(0 0 0 / 0.25); font-size: 15px;
+    }
+    .side.open .extra { display: block !important; }
+    .side.open .more-link { display: none; }
+    .scrim { display: block; position: fixed; inset: 0; z-index: 29; background: rgb(0 0 0 / 0.35); }
     .layout { padding: 8px 8px calc(140px + env(safe-area-inset-bottom)); }
     .column { max-width: none; }
     .bottom {

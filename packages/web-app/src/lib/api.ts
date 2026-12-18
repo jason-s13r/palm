@@ -371,6 +371,8 @@ export interface LSite {
     site: { name: string; description?: string; sidebar?: string; icon?: string; banner?: string };
     counts: { users: number; posts: number; comments: number; communities: number; users_active_month?: number };
   };
+  /** The signed-in person's, with every community they're subscribed to. */
+  my_user?: { follows: unknown[] };
 }
 
 /** PeerTube's server figures, as its apps' About pages show them. */

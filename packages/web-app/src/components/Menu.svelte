@@ -21,13 +21,6 @@
     {/each}
     <button role="menuitem" onclick={() => beginSignIn()}>Add an account</button>
     <hr />
-    <a role="menuitem" href="/saved" onclick={onclose}>Saved</a>
-    <a role="menuitem" href="/communities" onclick={onclose}>Communities</a>
-    <a role="menuitem" href="/creator" onclick={onclose}>Your videos</a>
-    <a role="menuitem" href="/votes" onclick={onclose}>Your votes</a>
-    <a role="menuitem" href="/lists" onclick={onclose}>Lists</a>
-    <a role="menuitem" href="/blocks" onclick={onclose}>Blocked and muted</a>
-    {#if auth.current?.admin}<a role="menuitem" href="/admin" onclick={onclose}>Admin</a>{/if}
     <a role="menuitem" href="/settings/profile" onclick={onclose}>Settings</a>
   {:else}
     <button role="menuitem" class="strong" onclick={() => beginSignIn()}>Sign in</button>
@@ -35,6 +28,7 @@
     <a role="menuitem" href="/explore" onclick={onclose}>Explore</a>
     <a role="menuitem" href="/videos" onclick={onclose}>Videos</a>
   {/if}
+  {#if !auth.current}
   <div class="prefs">
     <span class="label">Theme</span>
     <div class="seg">
@@ -49,8 +43,10 @@
       {/each}
     </div>
   </div>
+  {/if}
   <a role="menuitem" href="/about" onclick={onclose}>About {site.name}</a>
   {#if auth.current}
+    <hr />
     <button role="menuitem" class="danger" onclick={() => (auth.current && auth.signOut(auth.current.id), onclose())}>Sign out</button>
   {/if}
 </div>
