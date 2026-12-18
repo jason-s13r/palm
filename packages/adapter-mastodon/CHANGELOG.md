@@ -1,5 +1,12 @@
 # Changelog
 
+## adapter-mastodon@0.20.0 (2026-12-18)
+
+### Features
+
+- DMs answer a chosen message, quoted or threaded; nav bar hides while typing
+
+
 ## adapter-mastodon@0.19.0 (2026-12-18)
 
 ### Features

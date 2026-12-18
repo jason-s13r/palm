@@ -1,5 +1,60 @@
 # Changelog
 
+## worker@0.31.0 (2026-12-18)
+
+### Features
+
+- DMs answer a chosen message, quoted or threaded; nav bar hides while typing
+
+- replies written in place with photos, polls and CWs; share on every item; pictures in Markdown
+
+- threaded replies get the ⋯ menu and edited label; admins moderate statuses
+
+- a reply's page joins its thread's path by a line, other replies behind a button
+
+### Fixes
+
+- DMs drop the threaded view; every reply quotes its message but plain back-and-forth
+
+- a DM sub-thread is a panel joined to the message it answers
+
+- a DM sub-thread's line is unbroken and joins the message it answers
+
+- DM sub-threads start narrow and widen with their own depth
+
+- a threaded DM reply thread is a narrower sub-chat against its parent's side
+
+- threaded DMs keep each side's messages on its side, stepping in from that edge
+
+- threaded DMs read from the left, a late reply stepping in under what it answers
+
+- admin labels on status cards and threaded replies
+
+- off-path replies are muted by colour, so their menus and sheets sit on top
+
+- each reply in a thread's path steps in under its parent's unbroken line
+
+- off-path replies name whom they reply to; those after the status aren't indented
+
+- replies off a thread's path sit muted on the background, beside its line
+
+- replies off a thread's path show threaded, first level open, deeper collapsed
+
+- an opened group of replies keeps the thread's line around it
+
+- the path line continues from a status into its replies
+
+- a status page's reply box opens from the status's reply button
+
+- a reply's thread keeps other replies in place, behind earlier and later buttons
+
+- statuses in a community thread open as that thread, at the comment
+
+### Dependencies
+
+- adapter-mastodon: 0.19.0 -> 0.20.0
+
+
 ## worker@0.30.0 (2026-12-18)
 
 ### Features
