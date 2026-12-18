@@ -6,11 +6,13 @@
   import { router } from "../lib/router.svelte.ts";
   import { localStatus, resolveHref } from "../lib/remote.ts";
   import { tapToOpen } from "../lib/tap.ts";
-  import { sanitize } from "../lib/sanitize.ts";
+  import { sanitize, textOf } from "../lib/sanitize.ts";
   import Avatar from "./Avatar.svelte";
   import CommunityPostCard from "./CommunityPostCard.svelte";
   import HumanBadge from "./HumanBadge.svelte";
   import Icon from "./Icon.svelte";
+  import ReplyComposer from "./ReplyComposer.svelte";
+  import Share from "./Share.svelte";
   import Poll from "./Poll.svelte";
   import Edited from "./Edited.svelte";
   import ItemMenu from "./ItemMenu.svelte";
@@ -22,8 +24,11 @@
     status: given,
     detail = false,
     origin,
-    onreply,
-  }: { status: MStatus; detail?: boolean; origin?: string | undefined; onreply?: (() => void) | undefined } = $props();
+    onreplied,
+  }: { status: MStatus; detail?: boolean; origin?: string | undefined; onreplied?: ((reply: MStatus) => void) | undefined } = $props();
+  /** The reply box, open under this card. */
+  let replying = $state(false);
+  let repliedCount = $state(0);
 
   const boostedBy = $derived(given.reblog ? given.account : null);
   let local = $state<MStatus | null>(null);
@@ -230,10 +235,10 @@
     </div>
   {/if}
   <footer class="actions">
-    {#if onreply}
-      <button aria-label="Reply ({s.replies_count} so far)" onclick={(e) => (e.stopPropagation(), onreply())}><Icon name="reply" size={16} />{count(s.replies_count)}</button>
-    {:else}
+    {#if origin}
       <a href={href} aria-label="Replies, {s.replies_count}"><Icon name="reply" size={16} />{count(s.replies_count)}</a>
+    {:else}
+      <button aria-label="Reply ({s.replies_count} so far)" aria-expanded={replying} onclick={(e) => (e.stopPropagation(), auth.current ? (replying = !replying) : beginSignIn())}><Icon name="reply" size={16} />{count(s.replies_count + repliedCount)}</button>
     {/if}
     <button class:on={s.reblogged} aria-pressed={!!s.reblogged} aria-label="Boost" onclick={() => toggle("reblog")}><Icon name="boost" size={16} />{count(s.reblogs_count)}</button>
     <button class:on={s.favourited} aria-pressed={!!s.favourited} aria-label="Favourite" onclick={() => toggle("favourite")}><Icon name="heart" size={16} />{count(s.favourites_count)}</button>
@@ -247,8 +252,12 @@
     </span>
     <button class:on={s.bookmarked} aria-pressed={!!s.bookmarked} aria-label="Save" onclick={() => toggle("bookmark")}><Icon name="bookmark" size={16} /></button>
     {#if queueItem}<button class:on={inQueue} aria-pressed={inQueue} aria-label={inQueue ? "Remove from the queue" : "Add to the queue"} onclick={() => (inQueue ? player.remove(queueItem.id) : player.enqueue(queueItem))}><Icon name="queue" size={16} />{inQueue ? "queued" : "queue"}</button>{/if}
+    <Share url={href} title={textOf(s.content).slice(0, 80)} />
     {#if !origin && auth.current}<ItemMenu target={{ kind: "status", status: s }} onchange={(t) => t.kind === "status" && (local = t.status)} />{/if}
   </footer>
+  {#if replying}
+    <ReplyComposer parent={s} oncancel={() => (replying = false)} onposted={(r) => ((replying = false), repliedCount++, onreplied?.(r))} />
+  {/if}
 </article>
 {/if}
 

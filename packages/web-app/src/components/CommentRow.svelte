@@ -2,6 +2,7 @@
   import Avatar from "./Avatar.svelte";
   import HumanBadge from "./HumanBadge.svelte";
   import Icon from "./Icon.svelte";
+  import Share from "./Share.svelte";
   import Edited from "./Edited.svelte";
   import ItemMenu from "./ItemMenu.svelte";
   import { acctOf, ago, count, lemmy, type LCommentView } from "../lib/api.ts";
@@ -57,6 +58,7 @@
       <button class:down={sc.my === -1} aria-pressed={sc.my === -1} aria-label="Downvote" onclick={() => vote(-1)}><Icon name="down" size={16} /></button>
     </span>
     <a href={href} aria-label="Replies, {view.counts.child_count}"><Icon name="comments" size={16} />{count(view.counts.child_count)}</a>
+    <Share url={href} />
     {#if auth.current}<ItemMenu target={{ kind: "comment", view }} onchange={(t) => t.kind === "comment" && (changed = t.view)} />{/if}
   </footer>
 </article>

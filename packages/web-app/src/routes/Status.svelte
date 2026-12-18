@@ -1,5 +1,4 @@
 <script lang="ts">
-  import Editor from "../components/Editor.svelte";
   import Replies, { replyTree, type ReplyNode } from "../components/Replies.svelte";
   import StatusCard from "../components/StatusCard.svelte";
   import { directHref, lemmy, mastodon, type MStatus } from "../lib/api.ts";
@@ -14,10 +13,6 @@
   let ancestors = $state<MStatus[]>([]);
   let descendants = $state<MStatus[]>([]);
   let error = $state("");
-  let draft = $state("");
-  /** The reply box, shown once asked for. */
-  let writing = $state(false);
-  let sending = $state(false);
 
   $effect(() => {
     const want = id;
@@ -109,22 +104,7 @@
   });
   const byTime = (a: MStatus, b: MStatus) => Date.parse(a.created_at) - Date.parse(b.created_at) || Number(a.id) - Number(b.id);
 
-  async function reply(e: SubmitEvent) {
-    e.preventDefault();
-    if (!status || !draft.trim()) return;
-    sending = true;
-    try {
-      const mention = status.account.acct === auth.current?.acct ? "" : `@${status.account.acct} `;
-      const posted = await mastodon.publish({ status: mention + draft.trim(), visibility: status.visibility, in_reply_to_id: status.id });
-      descendants = [...descendants, posted];
-      draft = "";
-      writing = false;
-    } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
-    } finally {
-      sending = false;
-    }
-  }
+
 </script>
 
 <svelte:head><title>{status ? `${status.account.display_name || status.account.username}: ${textOf(status.content).slice(0, 60)}` : "Post"}</title></svelte:head>
@@ -148,7 +128,7 @@
   {@const path = [...ancestors, status!]}
   {@const here = path[i]!}
   {#if i < ancestors.length}
-    <StatusCard status={here} />
+    <StatusCard status={here} onreplied={(x) => (others = [...others, x])} />
     {@const next = asides.get(path[i + 1]!.id)}
     <div class="branch" class:deep={i >= 3}>
       {#if next?.before.length}{@render offPath(next.before)}{/if}
@@ -156,18 +136,9 @@
       {#if next?.after.length}{@render offPath(next.after)}{/if}
     </div>
   {:else}
-    <StatusCard status={here} detail onreply={() => (auth.current ? (writing = true) : beginSignIn())} />
-    {#if writing || draft || tree.length}
+    <StatusCard status={here} detail onreplied={(x) => (descendants = [...descendants, x])} />
+    {#if tree.length}
       <div class="branch" class:deep={i >= 3}>
-        {#if writing || draft}
-          <section class="card discussion">
-            <form class="new" onsubmit={reply}>
-              <label class="meta" for="reply">reply as {auth.current?.acct}</label>
-              <Editor id="reply" autofocus bind:value={draft} placeholder="Write a reply" />
-              <div class="row"><button class="btn primary" disabled={sending || !draft.trim()}>Reply</button><button type="button" class="btn quiet" onclick={() => ((writing = false), (draft = ""))}>Cancel</button></div>
-            </form>
-          </section>
-        {/if}
         {#if tree.length}
           <section class="card discussion">
             <div class="bar meta">{descendants.length} {descendants.length === 1 ? "reply" : "replies"}</div>
@@ -198,7 +169,5 @@
   /* Muted by colour, not opacity: opacity would trap their menus and sheets beneath the page. */
   .offpath { padding: 0 var(--pad) 0 4px; color: var(--ink-2); --ink: var(--ink-2); }
   .discussion { padding: var(--pad) calc(var(--pad) + 4px) calc(var(--pad) + 4px); }
-  .new { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
   .bar { padding: 0 0 6px; border-bottom: 1px solid var(--line-soft); }
-  .new .row { display: flex; gap: 8px; }
 </style>

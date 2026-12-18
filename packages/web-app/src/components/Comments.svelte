@@ -28,6 +28,7 @@
   import { markdown } from "../lib/sanitize.ts";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
+  import Share from "./Share.svelte";
   import Edited from "./Edited.svelte";
   import ItemMenu from "./ItemMenu.svelte";
   import Comments from "./Comments.svelte";
@@ -94,7 +95,7 @@
           <button class:down={sc.my === -1} aria-pressed={sc.my === -1} aria-label="Downvote" onclick={() => vote(v, -1)}><Icon name="down" size={15} /></button>
         </span>
         <button aria-label="Reply" aria-expanded={replyingTo === v.comment.id} onclick={() => (auth.current ? (replyingTo = replyingTo === v.comment.id ? null : v.comment.id) : beginSignIn())}><Icon name="reply" size={15} /></button>
-        <a href="/comment/{v.comment.id}" aria-label="Link to this comment"><Icon name="link" size={15} /></a>
+        <Share url="/comment/{v.comment.id}" size={15} />
         {#if auth.current}<ItemMenu size={15} target={{ kind: "comment", view: v }} onchange={(t) => t.kind === "comment" && Object.assign(v, t.view)} />{/if}
       </div>
       {#if replyingTo === v.comment.id}
@@ -125,7 +126,7 @@
   .role.mod { color: var(--accent); }
   .content { margin: 4px 0 0; font-size: var(--text); }
   .actions { margin-left: -8px; }
-  .actions button, .actions a { min-height: 30px; }
+  .actions button, .actions :global(.share) { min-height: 30px; }
   .on { color: var(--accent) !important; }
   .down { color: var(--danger) !important; }
   .children { margin-left: 4px; padding-left: 12px; border-left: 2px solid var(--line); }

@@ -23,12 +23,13 @@
 
 <script lang="ts">
   import HumanBadge from "./HumanBadge.svelte";
-  import Editor from "./Editor.svelte";
   import { ago, count, mastodon, statusHref, VISIBILITY } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { sanitize } from "../lib/sanitize.ts";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
+  import ReplyComposer from "./ReplyComposer.svelte";
+  import Share from "./Share.svelte";
   import Edited from "./Edited.svelte";
   import ItemMenu from "./ItemMenu.svelte";
   import Replies from "./Replies.svelte";
@@ -47,8 +48,6 @@
   let changed = $state<Record<string, MStatus>>({});
   const isFolded = (id: string) => folded[id] ?? openDepth <= 0;
   let replyingTo = $state<string | null>(null);
-  let draft = $state("");
-  let sending = $state(false);
   /** Each reply's favourite, boost and save, as changed here (the thread isn't reloaded). */
   type Marks = { favourited: boolean; favourites_count: number; reblogged: boolean; reblogs_count: number; bookmarked: boolean };
   let marks = $state<Record<string, Marks>>({});
@@ -74,19 +73,7 @@
     }
   }
 
-  async function send(parent: MStatus) {
-    if (!draft.trim()) return;
-    sending = true;
-    try {
-      const mention = parent.account.acct === auth.current?.acct ? "" : `@${parent.account.acct} `;
-      const posted = await mastodon.publish({ status: mention + draft.trim(), visibility: parent.visibility === "direct" ? "direct" : "public", in_reply_to_id: parent.id });
-      draft = "";
-      replyingTo = null;
-      onreply(posted);
-    } finally {
-      sending = false;
-    }
-  }
+
 </script>
 
 {#each nodes as node (node.status.id)}
@@ -116,15 +103,11 @@
         {/if}
         <button class:on={m.favourited} aria-pressed={m.favourited} aria-label="Favourite" onclick={() => toggle(s, "favourite")}><Icon name="heart" size={15} />{count(m.favourites_count)}</button>
         <button class:on={m.bookmarked} aria-pressed={m.bookmarked} aria-label="Save" onclick={() => toggle(s, "bookmark")}><Icon name="bookmark" size={15} /></button>
-        <a href={statusHref(s)} aria-label="Link to this reply"><Icon name="link" size={15} /></a>
+        <Share url={statusHref(s)} size={15} />
         {#if auth.current}<ItemMenu size={15} target={{ kind: "status", status: s }} onchange={(t) => t.kind === "status" && (changed[s.id] = t.status)} />{/if}
       </div>
       {#if replyingTo === s.id}
-        <form class="form" onsubmit={(e) => (e.preventDefault(), send(s))}>
-          <label class="sr" for="r{s.id}">Reply to {s.account.acct}</label>
-          <Editor id="r{s.id}" autofocus bind:value={draft} />
-          <div><button class="btn primary" disabled={sending || !draft.trim()}>Reply</button> <button type="button" class="btn quiet" onclick={() => (replyingTo = null)}>Cancel</button></div>
-        </form>
+        <ReplyComposer parent={s} oncancel={() => (replyingTo = null)} onposted={(posted) => ((replyingTo = null), onreply(posted))} />
       {/if}
       {#if node.children.length}
         <div class="children"><Replies nodes={node.children} {opId} {onreply} openDepth={openDepth - 1} /></div>
@@ -143,9 +126,8 @@
   .pics { display: flex; gap: 6px; margin-top: 6px; }
   .pics img { width: 120px; height: 90px; object-fit: cover; border-radius: var(--radius-sm); }
   .actions { margin-left: -8px; }
-  .actions button, .actions a { min-height: 30px; }
+  .actions button, .actions :global(.share) { min-height: 30px; }
   .on { color: var(--accent) !important; }
   .children { margin-left: 4px; padding-left: 12px; border-left: 2px solid var(--line); }
-  .form { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; }
   .vis { display: inline-flex; align-self: center; }
 </style>

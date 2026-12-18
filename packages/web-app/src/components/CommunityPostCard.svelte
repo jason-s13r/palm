@@ -11,6 +11,7 @@
   import Avatar from "./Avatar.svelte";
   import HumanBadge from "./HumanBadge.svelte";
   import Icon from "./Icon.svelte";
+  import Share from "./Share.svelte";
   import Edited from "./Edited.svelte";
   import ItemMenu from "./ItemMenu.svelte";
   import { fromLemmyPost, lengthOf, player, videoSpot } from "../lib/player.svelte.ts";
@@ -133,6 +134,7 @@
     <a href={href} aria-label="Comments, {v.counts.comments}"><Icon name="comments" size={16} />{count(v.counts.comments)}</a>
     <button class:on={v.saved} aria-pressed={v.saved} aria-label="Save" onclick={save}><Icon name="bookmark" size={16} /></button>
     {#if playable}<button class:on={queued} aria-pressed={queued} aria-label={queued ? "Remove from the queue" : "Add to the queue"} onclick={() => (queued ? player.remove(playable.id) : player.enqueue({ ...playable, duration: Math.round(length) }))}><Icon name="queue" size={16} />{queued ? "queued" : "queue"}</button>{/if}
+    <Share url={href} title={p.name} />
     {#if !origin && auth.current}<ItemMenu target={{ kind: "post", view: v }} onchange={(t) => t.kind === "post" && (local = t.view)} />{/if}
   </footer>
 </article>

@@ -6,6 +6,7 @@
    */
   import { markdown as render } from "../lib/sanitize.ts";
   import Icon from "./Icon.svelte";
+  import { lemmy } from "../lib/api.ts";
 
   let {
     value = $bindable(""),
@@ -29,6 +30,37 @@
 
   let box = $state<HTMLTextAreaElement>();
   let preview = $state(false);
+  let uploading = $state(0);
+  let uploadError = $state("");
+
+  /** Pictures go up to palm and in as Markdown, as Lemmy's own editor puts them. */
+  async function addPictures(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const files = [...(input.files ?? [])].filter((f) => f.type.startsWith("image/"));
+    input.value = "";
+    if (!files.length) return;
+    uploadError = "";
+    const at = box?.selectionEnd ?? value.length;
+    uploading = files.length;
+    try {
+      const parts: string[] = [];
+      for (const f of files) {
+        parts.push(`![](${await lemmy.uploadImage(f)})`);
+        uploading--;
+      }
+      const before = value.slice(0, at);
+      const insert = `${before && !before.endsWith("\n") ? "\n\n" : ""}${parts.join("\n\n")}\n`;
+      value = before + insert + value.slice(at);
+      queueMicrotask(() => {
+        box?.focus();
+        box?.setSelectionRange(at + insert.length, at + insert.length);
+      });
+    } catch (err) {
+      uploadError = err instanceof Error ? err.message : String(err);
+    } finally {
+      uploading = 0;
+    }
+  }
 
   // Grow to fit the text, up to most of the screen; past that it scrolls.
   $effect(() => {
@@ -113,6 +145,7 @@
           <button type="button" title="Numbered list" aria-label="Numbered list" onclick={() => lines((i) => `${i + 1}. `)}><span class="mono">1.</span></button>
           <button type="button" title="Superscript" aria-label="Superscript" onclick={() => wrap("^")}>x<sup>2</sup></button>
           <button type="button" title="Spoiler" aria-label="Spoiler" onclick={spoiler}><Icon name="eye" size={15} /></button>
+          <label class="pic" title="Add a picture" aria-label="Add a picture"><Icon name="image" size={15} /><input class="sr" type="file" accept="image/*" multiple onchange={addPictures} /></label>
         </div>
       {/if}
     </div>
@@ -122,6 +155,8 @@
   {:else}
     <textarea bind:this={box} {id} {rows} {placeholder} {maxlength} aria-label={label} bind:value onkeydown={keydown}></textarea>
   {/if}
+  {#if uploading}<p class="note meta">Uploading {uploading} picture{uploading === 1 ? "" : "s"}…</p>{/if}
+  {#if uploadError}<p class="note error">{uploadError}</p>{/if}
   {#if maxlength}<span class="left meta" class:near={value.length > maxlength * 0.9}>{maxlength - value.length}</span>{/if}
 </div>
 
@@ -135,7 +170,9 @@
   .tabs button[aria-pressed="true"] { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--line); }
   .tools { display: flex; gap: 0; overflow-x: auto; scrollbar-width: none; flex: 1; min-width: 0; }
   .tools button { flex-shrink: 0; width: 32px; height: 30px; border-radius: 6px; color: var(--ink-2); font-size: 14px; display: flex; align-items: center; justify-content: center; }
-  .tools button:hover { background: var(--chip); }
+  .tools button:hover, .tools .pic:hover { background: var(--chip); }
+  .tools .pic { flex-shrink: 0; width: 32px; height: 30px; border-radius: 6px; color: var(--ink-2); display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .note { margin: 0; padding: 4px 12px 8px; font-size: 12px; }
   .tools .mono { font-size: 12px; }
   .preview { padding: 10px 12px; min-height: 5em; font-size: 15px; }
   .left { position: absolute; right: 8px; bottom: 4px; font-size: 11px; pointer-events: none; }
