@@ -82,6 +82,8 @@
   </div>
 {:else if failed}
   <p class="meta">{domain ?? "This server"} didn't share its figures.</p>
+{:else}
+  <p class="meta">Loading figures…</p>
 {/if}
 
 <style>
