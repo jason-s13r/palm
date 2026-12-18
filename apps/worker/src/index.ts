@@ -19,10 +19,16 @@ import { avatarResponse, headerResponse, identiconResponse } from "./assets.ts";
 import { servePublic, serveUpload } from "./public-cache.ts";
 import { retryDelay } from "./retry.ts";
 import { VERSION } from "./version.ts";
+import { buildSuffix } from "@palm/web-app";
 
 export { ConfigError, defineConfig } from "@palm/core";
 export type { ApiKind, DomainConfig, InstanceConfig, PalmBindings, PalmConfig, Surface } from "@palm/core";
 export { VERSION };
+/**
+ * The version this build runs as: palm's release, or between releases (staging,
+ * built from main) that release and how far past it, "0.29.0-7-abcdef1".
+ */
+export const RUNNING_VERSION = `${VERSION}${buildSuffix}`;
 /** The Durable Object for Mastodon streaming: a deployment exports it from its entry point. */
 export { PalmStreaming } from "@palm/adapter-mastodon";
 
@@ -137,7 +143,7 @@ function requestContext(
     domain,
     host,
     bindings: env,
-    version: VERSION,
+    version: RUNNING_VERSION,
     waitUntil: (promise: Promise<unknown>) => executionCtx.waitUntil(promise),
   } as RequestContext;
   // The sink delivers with the finished context, so it's attached after.
@@ -214,7 +220,7 @@ async function handleRequest(
   if (url.pathname === "/_palm/version") {
     return json({
       software: "palm",
-      version: VERSION,
+      version: RUNNING_VERSION,
       surface: surface?.kind ?? null,
       domain: surface?.domain.domain ?? null,
     });

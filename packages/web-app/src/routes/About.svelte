@@ -4,7 +4,7 @@
   import ServerFigures from "../components/ServerFigures.svelte";
 
   interface AboutData {
-    release: { version: string; date: string; packages: { name: string; version: string; notes: string }[] };
+    release: { version: string; date: string; unreleased?: boolean; packages: { name: string; version: string; notes: string }[] };
     libraries: { name: string; version: string; license: string; homepage: string; usedBy: string; licenseText: string }[];
   }
 
@@ -45,7 +45,8 @@
 
 {#if data}
   <section class="card list">
-    <h2>What's new in palm {data.release.version} <span class="meta">{data.release.date}</span></h2>
+    <h2>{data.release.unreleased ? "Since the last release" : "What's new in palm"} {data.release.version} <span class="meta">{data.release.date}</span></h2>
+    {#if data.release.unreleased}<p class="meta preview">A build of main between releases: what the next release has so far, from its commits.</p>{/if}
     {#each data.release.packages as pkg, i (pkg.name)}
       <details open={i === 0}>
         <summary><span class="name">{pkg.name}</span><span class="meta">{pkg.version}</span></summary>
@@ -73,6 +74,7 @@
 {/if}
 
 <style>
+  .preview { margin: 0; padding: 0 var(--pad) 8px; font-size: 12px; }
   .pad { padding: var(--pad) calc(var(--pad) + 4px); }
   .figures-title { padding: 0; }
   h1 { margin: 0 0 8px; font-size: 21px; }
