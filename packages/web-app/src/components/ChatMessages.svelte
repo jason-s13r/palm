@@ -38,6 +38,11 @@
   let now = $state(Date.now());
   let lastTyped = 0;
   let suggest = $state<ChatAccount[]>([]);
+  // A voice message being recorded.
+  let recorder: MediaRecorder | null = null;
+  let recording = $state(false);
+  let recordedFor = $state(0);
+  let recordTimer: ReturnType<typeof setInterval> | undefined;
   let suggestAt = -1;
 
   const nameOf = (id: string) => {
@@ -267,6 +272,61 @@
     document.querySelector(`#m-${m.id} .actions`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
 
+  /** The audio types this browser records in, as palm takes them (without codecs). */
+  const recordType = () => ["audio/mp4", "audio/webm", "audio/ogg"].find((t) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(t)) ?? "";
+
+  async function record() {
+    if (recording) return stopRecording(true);
+    error = "";
+    const type = recordType();
+    if (!type) return void (error = "This browser can't record audio");
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      return void (error = "palm needs your microphone to record");
+    }
+    const chunks: Blob[] = [];
+    recorder = new MediaRecorder(stream, { mimeType: type });
+    recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    recorder.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop());
+      clearInterval(recordTimer);
+      const keep = recorder?.state === "inactive" && sendRecording;
+      recording = false;
+      recorder = null;
+      if (!keep || !chunks.length) return;
+      const ext = type === "audio/mp4" ? "m4a" : type === "audio/webm" ? "weba" : "ogg";
+      const file = new File(chunks, `voice-message.${ext}`, { type });
+      uploading = true;
+      try {
+        const media = await mastodon.upload(file, "Voice message");
+        const sent = await chatApi.send(channel.id, { content: "", media_ids: [media.id], ...(replyTo ? { reply_to: replyTo.id } : {}) });
+        if (!messages.some((m) => m.id === sent.id)) messages = [...messages, sent];
+        replyTo = null;
+        await toBottom();
+      } catch (e) {
+        error = (e as Error).message;
+      } finally {
+        uploading = false;
+      }
+    };
+    recorder.start();
+    recording = true;
+    recordedFor = 0;
+    recordTimer = setInterval(() => {
+      recordedFor++;
+      // Five minutes at most: a voice message, not a podcast.
+      if (recordedFor >= 300) stopRecording(true);
+    }, 1000);
+  }
+
+  let sendRecording = true;
+  function stopRecording(send: boolean) {
+    sendRecording = send;
+    recorder?.stop();
+  }
+
   function startReply(m: ChatMessage) {
     editing = null;
     replyTo = m;
@@ -386,7 +446,7 @@
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
           <div class="bubble" class:deleted={m.deleted} class:selected={selected === m.id} class:mentioned={m.mentions_me} onclick={() => select(m)}>
             {#if !m.mine && startsRun(i) && m.account}
-              <a class="who" href="/@{m.account.acct}" onclick={(e) => e.stopPropagation()}>{m.account.display_name}<span class="acct">@{m.account.acct}</span></a>
+              <a class="who" href="/@{m.account.acct}" onclick={(e) => e.stopPropagation()}>{m.account.display_name}{#if m.webhook}<span class="bot">bot</span>{:else}<span class="acct">@{m.account.acct}</span>{/if}</a>
             {/if}
             {#if m.reply_to}
               <button class="quote" onclick={(e) => (e.stopPropagation(), jumpTo(m.reply_to!.id))}>
@@ -400,6 +460,9 @@
               {#each m.attachments as a (a.url)}
                 {#if a.type.startsWith("image/")}
                   <a class="pic" href={a.url} target="_blank" rel="noopener" onclick={(e) => e.stopPropagation()}><img src={a.url} alt={a.description ?? ""} onload={() => atBottom && scroller && (scroller.scrollTop = scroller.scrollHeight)} style:aspect-ratio={a.width && a.height ? `${a.width} / ${a.height}` : undefined} /></a>
+                {:else if a.type.startsWith("audio/")}
+                  <!-- svelte-ignore a11y_media_has_caption -->
+                  <audio class="voice" src={a.url} controls preload="metadata"></audio>
                 {:else if a.type.startsWith("video/")}
                   <!-- svelte-ignore a11y_media_has_caption -->
                   <video class="pic" src={a.url} controls preload="metadata"></video>
@@ -473,8 +536,16 @@
         <button type="button" class="tool" aria-label="Attach a picture" disabled={uploading || files.length >= 4} onclick={() => fileInput?.click()}><Icon name="clip" size={20} /></button>
         <input bind:this={fileInput} type="file" accept="image/*,video/*" multiple hidden onchange={attach} />
       {/if}
+      {#if recording}
+        <div class="recording" role="status"><span class="dot-rec"></span>Recording {Math.floor(recordedFor / 60)}:{String(recordedFor % 60).padStart(2, "0")}<button type="button" class="cancel" onclick={() => stopRecording(false)}>Cancel</button></div>
+      {:else}
       <textarea bind:this={input} bind:value={text} rows="1" placeholder={uploading ? "Uploading…" : `Message #${channel.name}`} oninput={() => (resize(), typed(), findMention())} onclick={findMention} onkeydown={keydown} maxlength="4000"></textarea>
+      {/if}
+      {#if !editing && !text.trim() && !files.length}
+        <button type="button" class="send" class:rec={recording} aria-label={recording ? "Send voice message" : "Record a voice message"} disabled={uploading} onclick={record}>{#if recording}<Icon name="send" size={20} />{:else}<Icon name="mic" size={20} />{/if}</button>
+      {:else}
       <button class="send" type="submit" aria-label={editing ? "Save" : "Send"} disabled={sending || uploading || (!text.trim() && !files.length)}><Icon name={editing ? "edit" : "send"} size={20} /></button>
+      {/if}
     </div>
   </form>
 {:else}
@@ -531,6 +602,7 @@
   :global(.flash) .bubble { animation: flash 1.2s ease; }
   @keyframes flash { 0%, 60% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: none; } }
   .who { display: block; font-weight: 600; font-size: 13px; color: var(--community); margin-bottom: 2px; }
+  .who .bot { margin-left: 6px; padding: 0 5px; border-radius: 4px; background: var(--community); color: #fff; font-size: 10px; font-weight: 700; text-transform: uppercase; vertical-align: 1px; }
   .who .acct { font-weight: 400; color: var(--muted); margin-left: 6px; }
   .quote { display: flex; flex-direction: column; text-align: left; width: 100%; border-left: 3px solid var(--accent); background: rgb(127 127 127 / 0.1); border-radius: 6px; padding: 4px 8px; margin: 2px 0 4px; font-size: 13px; }
   .quote span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
@@ -568,5 +640,11 @@
   .tool:hover { background: var(--chip); }
   .send { background: var(--accent); color: var(--accent-ink); }
   .send:disabled { opacity: 0.4; }
+  .voice { display: block; width: min(260px, 70vw); height: 40px; margin: 2px 0; }
+  .recording { flex: 1; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px; border-radius: 20px; background: var(--bg); border: 1px solid var(--line); color: var(--ink); font-size: 14px; }
+  .dot-rec { width: 10px; height: 10px; border-radius: 50%; background: var(--badge); animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: 0.3; } }
+  .recording .cancel { margin-left: auto; color: var(--danger); font-size: 13px; }
+  .send.rec { background: var(--badge); }
   .readonly { border-top: 1px solid var(--line); padding: 14px; text-align: center; color: var(--muted); background: var(--surface); }
 </style>

@@ -499,6 +499,7 @@ const hostOf = (url: string) => {
  * the path isn't one, so the caller can redirect or answer 404.
  */
 export { handlePalmApi, isPalmApiPath } from "./api.ts";
+export { handleChatWebhook, isChatWebhookPath } from "./chat.ts";
 
 export async function handleWeb(request: Request, ctx: RequestContext): Promise<Response | null> {
   if (request.method !== "GET" && request.method !== "HEAD") return null;

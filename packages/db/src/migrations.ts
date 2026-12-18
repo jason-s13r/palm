@@ -1231,6 +1231,34 @@ CREATE TABLE IF NOT EXISTS chat_mentions (
 CREATE INDEX IF NOT EXISTS chat_mentions_account ON chat_mentions (account_id, message_id)
 `,
   },
+  {
+    version: 44,
+    name: "chat webhooks",
+    // Incoming webhooks for a channel, in Discord's format, as Harmony takes
+    // them: a secret URL that posts as the name (and picture) its sender
+    // gives. Their messages belong to whoever made the webhook, shown under
+    // the sender's name.
+    sql: `
+CREATE TABLE IF NOT EXISTS chat_webhooks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  server_id INTEGER NOT NULL,
+  channel_id INTEGER NOT NULL,
+  token TEXT NOT NULL,
+  name TEXT NOT NULL,
+  avatar_url TEXT,
+  created_by INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+)
+;
+CREATE INDEX IF NOT EXISTS chat_webhooks_channel ON chat_webhooks (channel_id)
+;
+ALTER TABLE chat_messages ADD COLUMN author_name TEXT
+;
+ALTER TABLE chat_messages ADD COLUMN author_avatar TEXT
+;
+ALTER TABLE chat_messages ADD COLUMN webhook_id INTEGER
+`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

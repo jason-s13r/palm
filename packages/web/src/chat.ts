@@ -13,6 +13,10 @@ import {
   chatMemberHosts,
   chatMembers,
   chatMentionedIds,
+  chatWebhooksOf,
+  createChatWebhook,
+  deleteChatWebhook,
+  chatWebhook,
   chatPins,
   setChatMentions,
   setChatPinned,
@@ -161,12 +165,15 @@ async function messageViews(c: C, messages: ChatMessage[]) {
     const author = authors.get(m.accountId);
     const reply = m.replyTo ? replies.get(m.replyTo) : undefined;
     const replyAuthor = reply ? authors.get(reply.accountId) : undefined;
+    const shown = author ? accountView(ctx, author) : null;
     return {
       id: String(m.id),
       channel_id: String(m.channelId),
       server_id: String(m.serverId),
       uri: m.apId,
-      account: author ? accountView(ctx, author) : null,
+      // A webhook's message shows under the name and picture its sender gave.
+      account: shown && m.authorName ? { ...shown, display_name: m.authorName, avatar: m.authorAvatar ?? shown.avatar } : shown,
+      webhook: m.webhookId !== null || m.authorName !== null,
       content: m.deleted ? "" : m.contentHtml,
       text: m.deleted ? "" : m.source,
       attachments: m.deleted ? [] : m.attachments.map((a) => ({ url: a.url, type: a.mediaType, description: a.name, width: a.width ?? null, height: a.height ?? null })),
@@ -711,3 +718,87 @@ chatApi.post("/channels/:id/typing", async (c) => {
   await emitChatEvent(c.env.bindings.DB, { serverId: found.server.id, type: "typing", channelId: found.channel.id, by: me.id });
   return c.body(null, 204);
 });
+
+// --- webhooks -------------------------------------------------------------------
+
+const webhookUrl = (c: C, w: { channelId: number; token: string }) => `https://${c.env.domain.domain}/webhooks/channels/${w.channelId}/${w.token}`;
+
+chatApi.get("/servers/:id/webhooks", async (c) => {
+  const found = await seen(c, num(c.req.param("id")));
+  if (!found || !manages(found.server, found.member)) return error(c, 403, "Only the group's admins can see its webhooks");
+  const hooks = await chatWebhooksOf(c.env.bindings.DB, found.server.id);
+  return c.json(hooks.map((w) => ({ id: String(w.id), channel_id: String(w.channelId), name: w.name, url: webhookUrl(c, w) })));
+});
+
+chatApi.post("/channels/:id/webhooks", async (c) => {
+  const found = await managedChannel(c);
+  if (!found || found.channel.kind !== "text") return error(c, 404, "There's no such channel you can change");
+  const input = await body<{ name: string }>(c);
+  const name = typeof input.name === "string" && input.name.trim() ? input.name.trim().slice(0, 80) : "Webhook";
+  const hook = await createChatWebhook(c.env.bindings.DB, { serverId: found.server.id, channelId: found.channel.id, name, createdBy: c.get("account").id });
+  return c.json({ id: String(hook.id), channel_id: String(hook.channelId), name: hook.name, url: webhookUrl(c, hook) });
+});
+
+chatApi.delete("/webhooks/:id", async (c) => {
+  const db = c.env.bindings.DB;
+  const hook = await chatWebhook(db, num(c.req.param("id")) ?? -1);
+  const found = hook ? await seen(c, hook.serverId) : null;
+  if (!hook || !found || !manages(found.server, found.member)) return error(c, 404, "There's no such webhook");
+  await deleteChatWebhook(db, hook.id);
+  return c.body(null, 204);
+});
+
+const WEBHOOK_PATH = /^\/webhooks\/channels\/(\d+)\/([A-Za-z0-9_-]{16,64})$/;
+export const isChatWebhookPath = (path: string) => WEBHOOK_PATH.test(path);
+
+/**
+ * POST /webhooks/channels/{channel}/{token}: a message from elsewhere (CI, a
+ * feed reader, a Discord bot), in Discord's execute-webhook body: content,
+ * username, avatar_url and embeds. Answers 204, or the message with ?wait=true.
+ */
+export async function handleChatWebhook(request: Request, ctx: RequestContext): Promise<Response> {
+  const reply = (status: number, body?: unknown) =>
+    new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  if (request.method !== "POST") return reply(405, { message: "Method not allowed" });
+  const url = new URL(request.url);
+  const [, channelId, token] = WEBHOOK_PATH.exec(url.pathname)!;
+  const db = ctx.bindings.DB;
+  const channel = await chatChannelById(db, Number(channelId));
+  const hooks = channel ? await chatWebhooksOf(db, channel.serverId) : [];
+  const hook = hooks.find((w) => w.channelId === channel?.id && w.token.length === token!.length && w.token === token);
+  if (!channel || channel.removed || !hook) return reply(404, { message: "Unknown Webhook" });
+  const server = await chatServerById(db, channel.serverId);
+  const creator = await accountById(db, hook.createdBy);
+  if (!server?.local || !creator) return reply(404, { message: "Unknown Webhook" });
+  const payload = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!payload) return reply(400, { message: "Cannot send an empty message" });
+  const lines: string[] = [];
+  if (typeof payload.content === "string" && payload.content.trim()) lines.push(payload.content.slice(0, 2000));
+  for (const e of (Array.isArray(payload.embeds) ? payload.embeds : []).slice(0, 10) as Record<string, unknown>[]) {
+    const title = typeof e.title === "string" ? e.title.slice(0, 256) : "";
+    const link = typeof e.url === "string" && /^https?:\/\//.test(e.url) ? e.url : "";
+    const description = typeof e.description === "string" ? e.description.slice(0, 2000) : "";
+    if (title) lines.push(link ? `**[${title}](${link})**` : `**${title}**`);
+    else if (link) lines.push(link);
+    if (description) lines.push(description.split("\n").map((l) => `> ${l}`).join("\n"));
+  }
+  const content = lines.join("\n\n").trim();
+  if (!content) return reply(400, { message: "Cannot send an empty message" });
+  const name = typeof payload.username === "string" && payload.username.trim() ? payload.username.trim().slice(0, 80) : hook.name;
+  const avatar = typeof payload.avatar_url === "string" && /^https:\/\//.test(payload.avatar_url) ? payload.avatar_url : hook.avatarUrl;
+  const message = await createChatMessage(db, {
+    apId: urls.chatMessage(creator.domain, crypto.randomUUID()),
+    serverId: server.id,
+    channelId: channel.id,
+    accountId: creator.id,
+    source: content,
+    contentHtml: markdownToHtml(content),
+    authorName: name,
+    authorAvatar: avatar,
+    webhookId: hook.id,
+  });
+  ctx.activities.sendNow({ kind: "chat_message", messageId: message!.id, action: "create" });
+  await emitChatEvent(db, { serverId: server.id, type: "message", channelId: channel.id, messageId: message!.id });
+  if (url.searchParams.get("wait") === "true") return reply(200, { id: String(message!.id), channel_id: String(channel.id), content });
+  return reply(204);
+}

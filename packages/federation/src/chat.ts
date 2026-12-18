@@ -287,6 +287,8 @@ export async function groupObject(ctx: RequestContext, server: ChatServer, full:
 
 const attachmentObject = (a: ChatAttachment): Json => ({
   type: a.mediaType.startsWith("image/") ? "Image" : a.mediaType.startsWith("video/") ? "Video" : "Document",
+  // A recorded clip, as Harmony marks voice messages.
+  ...(a.mediaType.startsWith("audio/") ? { "harmony:voiceMessage": { duration: null } } : {}),
   mediaType: a.mediaType,
   url: a.url,
   name: a.name ?? "",
@@ -326,6 +328,8 @@ export async function noteObject(db: D1Database, message: ChatMessage, author: A
         }
       : {}),
     ...(message.pinnedAt ? { "harmony:pinnedAt": new Date(message.pinnedAt * 1000).toISOString() } : {}),
+    // A webhook's (or bridge's) message, posted under another name.
+    ...(message.authorName ? { "harmony:webhook": { name: message.authorName, ...(message.authorAvatar ? { avatar: message.authorAvatar } : {}) } } : {}),
   };
 }
 
@@ -525,7 +529,11 @@ async function personFor(ctx: RequestContext, apId: string): Promise<Account | n
 }
 
 /** A received Note's text, attachments and reply, as palm keeps them. */
-async function readNote(db: D1Database, note: Json, localHosts: string[] = []): Promise<{ source: string; html: string; attachments: ChatAttachment[]; replyTo: number | null; mentions: number[] }> {
+async function readNote(
+  db: D1Database,
+  note: Json,
+  localHosts: string[] = [],
+): Promise<{ source: string; html: string; attachments: ChatAttachment[]; replyTo: number | null; mentions: number[]; authorName: string | null; authorAvatar: string | null }> {
   const raw = str(h(note, "rawContent"));
   const content = str(note.content) ?? "";
   const html = content ? sanitizeHtml(content) : textToHtml(raw ?? "");
@@ -536,7 +544,8 @@ async function readNote(db: D1Database, note: Json, localHosts: string[] = []): 
     const url = idOf(a.url) ?? (isObject(a.url) ? str(a.url.href) : null) ?? str(a.href);
     if (!url || !/^https:\/\//.test(url)) continue;
     const kind = typeOf(a);
-    const mediaType = str(a.mediaType) ?? (kind === "Image" ? "image/jpeg" : kind === "Video" ? "video/mp4" : "application/octet-stream");
+    const voice = h(a, "voiceMessage") !== undefined;
+    const mediaType = str(a.mediaType) ?? (kind === "Image" ? "image/jpeg" : kind === "Video" ? "video/mp4" : kind === "Audio" || voice ? "audio/mpeg" : "application/octet-stream");
     attachments.push({ url, mediaType, name: str(a.name), width: typeof a.width === "number" ? a.width : null, height: typeof a.height === "number" ? a.height : null });
   }
   const inReplyTo = idOf(note.inReplyTo) ?? str(h(note, "parentMessageId"));
@@ -557,7 +566,10 @@ async function readNote(db: D1Database, note: Json, localHosts: string[] = []): 
       if (found) mentions.push(found.id);
     }
   }
-  return { source, html, attachments, replyTo: reply?.id ?? null, mentions };
+  const hook = h(note, "webhook");
+  const authorName = isObject(hook) && typeof hook.name === "string" ? hook.name.slice(0, 80) : null;
+  const avatar = isObject(hook) && typeof hook.avatar === "string" && /^https:\/\//.test(hook.avatar) ? hook.avatar : null;
+  return { source, html, attachments, replyTo: reply?.id ?? null, mentions, authorName, authorAvatar: authorName ? avatar : null };
 }
 
 const reactionEmoji = (activity: Json): string => {
@@ -645,6 +657,8 @@ async function asHost(ctx: RequestContext, server: ChatServer, activity: Json, s
         replyTo: read.replyTo,
         attachments: read.attachments,
         createdAt: publishedOf(note),
+        authorName: read.authorName,
+        authorAvatar: read.authorAvatar,
       });
       if (!stored) return;
       if (read.mentions.length) await setChatMentions(db, stored.id, read.mentions);
@@ -844,6 +858,8 @@ async function relayed(ctx: RequestContext, server: ChatServer, inner: Json): Pr
       replyTo: read.replyTo,
       attachments: read.attachments,
       createdAt: publishedOf(note),
+      authorName: read.authorName,
+      authorAvatar: read.authorAvatar,
     });
     if (stored && read.mentions.length) await setChatMentions(db, stored.id, read.mentions);
     if (stored) await emitChatEvent(db, { serverId: server.id, type: "message", channelId: channel.id, messageId: stored.id });

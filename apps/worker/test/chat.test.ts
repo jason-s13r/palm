@@ -286,3 +286,25 @@ describe("chat: Markdown, mentions, pins and the directory", () => {
     expect(dir.orderedItems.map((i) => i.id)).toContain(group.url);
   });
 });
+
+describe("chat webhooks", () => {
+  it("post Discord-style messages under the name they give, for admins to make and take away", async () => {
+    const owner = await person("hookowner");
+    const group = (await owner.call<Server>("POST", "/servers", { name: "Hooks" })).body;
+    const channel = group.channels[0]!.id;
+    const hook = (await owner.call<{ id: string; url: string }>("POST", `/channels/${channel}/webhooks`, { name: "CI" })).body;
+    expect(hook.url).toMatch(/^https:\/\/palm\.test\/webhooks\/channels\/\d+\/[\w-]+$/);
+
+    const post = (body: unknown, url = hook.url) => worker.fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    expect((await post({ content: "Build passed", username: "GitHub", embeds: [{ title: "main", url: "https://example.org/run/1", description: "all green" }] })).status).toBe(204);
+    expect((await post({ content: "nope" }, hook.url.replace(/[\w-]+$/, "wrongwrongwrongwrongwrong"))).status).toBe(404);
+    expect((await post({})).status).toBe(400);
+
+    const messages = (await owner.call<{ messages: (Message & { webhook: boolean; account: { display_name: string } })[] }>("GET", `/channels/${channel}/messages`)).body.messages;
+    expect(messages.map((m) => [m.account.display_name, m.webhook])).toEqual([["GitHub", true]]);
+    expect(messages[0]!.content).toContain('<a href="https://example.org/run/1"');
+
+    expect((await owner.call("DELETE", `/webhooks/${hook.id}`)).status).toBe(204);
+    expect((await post({ content: "gone" })).status).toBe(404);
+  });
+});

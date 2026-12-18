@@ -30,6 +30,8 @@ export interface ChatMessage {
   reply_to: { id: string; account: { acct: string; display_name: string } | null; text: string; deleted: boolean } | null;
   reactions: { emoji: string; count: number; me: boolean }[];
   mentions_me: boolean;
+  /** Posted by a webhook (or bridge), under the name it gave. */
+  webhook: boolean;
   pinned_at: string | null;
   created_at: string;
   edited_at: string | null;
@@ -154,6 +156,9 @@ export const chatApi = {
   react: (id: string, emoji: string) => call<ChatMessage>("POST", `${BASE}/messages/${id}/reactions`, { emoji }),
   pins: (channel: string) => call<{ messages: ChatMessage[] }>("GET", `${BASE}/channels/${channel}/pins`),
   pin: (id: string, on: boolean) => call<ChatMessage>(on ? "POST" : "DELETE", `${BASE}/messages/${id}/pin`),
+  webhooks: (id: string) => call<{ id: string; channel_id: string; name: string; url: string }[]>("GET", `${BASE}/servers/${id}/webhooks`),
+  addWebhook: (channel: string, name: string) => call<{ id: string; channel_id: string; name: string; url: string }>("POST", `${BASE}/channels/${channel}/webhooks`, { name }),
+  removeWebhook: (id: string) => call<null>("DELETE", `${BASE}/webhooks/${id}`),
   typing: (channel: string) => call<null>("POST", `${BASE}/channels/${channel}/typing`),
   unreact: (id: string, emoji: string) => call<ChatMessage>("DELETE", `${BASE}/messages/${id}/reactions`, undefined, { emoji }),
   // Direct messages.

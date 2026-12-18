@@ -80,6 +80,21 @@ export interface ChatMessage {
   editedAt: number | null;
   deleted: boolean;
   pinnedAt: number | null;
+  /** A webhook's message: the name and picture its sender gave. */
+  authorName: string | null;
+  authorAvatar: string | null;
+  webhookId: number | null;
+}
+
+export interface ChatWebhook {
+  id: number;
+  serverId: number;
+  channelId: number;
+  token: string;
+  name: string;
+  avatarUrl: string | null;
+  createdBy: number;
+  createdAt: number;
 }
 
 export interface ChatInvite {
@@ -206,6 +221,9 @@ interface MessageRow {
   edited_at: number | null;
   deleted: number;
   pinned_at: number | null;
+  author_name: string | null;
+  author_avatar: string | null;
+  webhook_id: number | null;
 }
 
 const toMessage = (r: MessageRow): ChatMessage => ({
@@ -222,6 +240,9 @@ const toMessage = (r: MessageRow): ChatMessage => ({
   editedAt: r.edited_at,
   deleted: r.deleted === 1,
   pinnedAt: r.pinned_at ?? null,
+  authorName: r.author_name ?? null,
+  authorAvatar: r.author_avatar ?? null,
+  webhookId: r.webhook_id ?? null,
 });
 
 interface InviteRow {
@@ -694,14 +715,17 @@ export interface NewChatMessage {
   replyTo?: number | null;
   attachments?: ChatAttachment[];
   createdAt?: number;
+  authorName?: string | null;
+  authorAvatar?: string | null;
+  webhookId?: number | null;
 }
 
 /** Stores a message; a second delivery of the same one returns null. */
 export async function createChatMessage(db: D1Database, m: NewChatMessage): Promise<ChatMessage | null> {
   const row = await db
     .prepare(
-      `INSERT INTO chat_messages (ap_id, server_id, channel_id, account_id, source, content_html, reply_to, attachments, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (ap_id) DO NOTHING RETURNING *`,
+      `INSERT INTO chat_messages (ap_id, server_id, channel_id, account_id, source, content_html, reply_to, attachments, created_at, author_name, author_avatar, webhook_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (ap_id) DO NOTHING RETURNING *`,
     )
     .bind(
       m.apId,
@@ -713,6 +737,9 @@ export async function createChatMessage(db: D1Database, m: NewChatMessage): Prom
       m.replyTo ?? null,
       m.attachments?.length ? JSON.stringify(m.attachments) : null,
       m.createdAt ?? now(),
+      m.authorName ?? null,
+      m.authorAvatar ?? null,
+      m.webhookId ?? null,
     )
     .first<MessageRow>();
   return row ? toMessage(row) : null;
@@ -899,6 +926,54 @@ export async function chatPins(db: D1Database, channelId: number): Promise<ChatM
     .bind(channelId)
     .all<MessageRow>();
   return results.map(toMessage);
+}
+
+// --- webhooks -------------------------------------------------------------------
+
+interface WebhookRow {
+  id: number;
+  server_id: number;
+  channel_id: number;
+  token: string;
+  name: string;
+  avatar_url: string | null;
+  created_by: number;
+  created_at: number;
+}
+
+const toWebhook = (r: WebhookRow): ChatWebhook => ({
+  id: r.id,
+  serverId: r.server_id,
+  channelId: r.channel_id,
+  token: r.token,
+  name: r.name,
+  avatarUrl: r.avatar_url,
+  createdBy: r.created_by,
+  createdAt: r.created_at,
+});
+
+export async function createChatWebhook(db: D1Database, w: { serverId: number; channelId: number; name: string; createdBy: number }): Promise<ChatWebhook> {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  const token = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const row = await db
+    .prepare("INSERT INTO chat_webhooks (server_id, channel_id, token, name, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING *")
+    .bind(w.serverId, w.channelId, token, w.name, w.createdBy, now())
+    .first<WebhookRow>();
+  return toWebhook(row!);
+}
+
+export async function chatWebhook(db: D1Database, id: number): Promise<ChatWebhook | null> {
+  const row = await db.prepare("SELECT * FROM chat_webhooks WHERE id = ?").bind(id).first<WebhookRow>();
+  return row ? toWebhook(row) : null;
+}
+
+export async function chatWebhooksOf(db: D1Database, serverId: number): Promise<ChatWebhook[]> {
+  const { results } = await db.prepare("SELECT * FROM chat_webhooks WHERE server_id = ? ORDER BY id").bind(serverId).all<WebhookRow>();
+  return results.map(toWebhook);
+}
+
+export async function deleteChatWebhook(db: D1Database, id: number): Promise<void> {
+  await db.prepare("DELETE FROM chat_webhooks WHERE id = ?").bind(id).run();
 }
 
 // --- events -------------------------------------------------------------------

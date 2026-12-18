@@ -177,12 +177,13 @@ export async function accountStatsMany(ctx: RequestContext, accounts: Account[])
 export function mediaAttachment(ctx: RequestContext, m: Media, domain = ctx.domain.domain) {
   const url = urls.media(domain, m.file);
   const video = m.contentType.startsWith("video/");
+  const audio = m.contentType.startsWith("audio/");
   return {
     id: m.id,
-    type: video ? "video" : "image",
+    type: video ? "video" : audio ? "audio" : "image",
     url,
     // Without a still to show, apps play the video itself as its preview.
-    preview_url: video ? null : url,
+    preview_url: video || audio ? null : url,
     remote_url: null,
     preview_remote_url: null,
     text_url: null,

@@ -20,6 +20,13 @@ export const MEDIA_TYPES: Record<string, string> = {
   "video/x-m4v": "m4v",
   "video/mpeg": "mpg",
   "video/ogg": "ogv",
+  // Audio: voice messages in chat, and Mastodon's audio attachments.
+  "audio/mpeg": "mp3",
+  "audio/mp4": "m4a",
+  "audio/aac": "aac",
+  "audio/ogg": "ogg",
+  "audio/webm": "weba",
+  "audio/wav": "wav",
 };
 
 /** Videos that play in browsers and phones as they are. Others wait for a transcoder. */

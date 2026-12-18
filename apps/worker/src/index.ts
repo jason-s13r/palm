@@ -13,7 +13,7 @@ import {
 } from "@palm/federation";
 import { contextScope, defineConfig, enterContext, LOCAL_POST_PATH, normaliseHost, presentationFor, resolveSurface, type DomainConfig, type PalmBindings, type PalmConfig, type RequestContext } from "@palm/core";
 import { claimFollowImports, deleteMedia, domainOf, mediaById, migrate, pendingDeletes, pendingMoves, prune, removeEndedStories } from "@palm/db";
-import { handlePalmApi, handleWeb, isPalmApiPath } from "@palm/web";
+import { handleChatWebhook, handlePalmApi, handleWeb, isChatWebhookPath, isPalmApiPath } from "@palm/web";
 import { hasAppCookie, isAppOnlyPath, isPublicPagePath, serveAppFile, shellResponse, withApp } from "./app-shell.ts";
 import { avatarResponse, headerResponse, identiconResponse } from "./assets.ts";
 import { servePublic, serveUpload } from "./public-cache.ts";
@@ -269,6 +269,8 @@ async function handleRequest(
         if (url.pathname.startsWith("/api/v3/") || url.pathname.startsWith("/pictrs/")) return handleLemmy(request, ctx);
         // palm's own API, for what no app's API covers (vouches).
         if (isPalmApiPath(url.pathname)) return handlePalmApi(request, ctx);
+        // Incoming webhooks for chat channels, in Discord's format.
+        if (isChatWebhookPath(url.pathname)) return handleChatWebhook(request, ctx);
         // Chat servers' Groups, their inboxes (and copies' of servers elsewhere),
         // messages and invite previews. Browsers on these get the web app.
         if (isChatPath(url.pathname)) {

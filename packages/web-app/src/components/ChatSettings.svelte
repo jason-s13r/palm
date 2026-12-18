@@ -15,6 +15,9 @@
   let open = $state(false);
   let newChannel = $state("");
   let copied = $state("");
+  let hooks = $state<{ id: string; channel_id: string; name: string; url: string }[]>([]);
+  let hookName = $state("");
+  let hookChannel = $state("");
 
   async function load() {
     try {
@@ -22,6 +25,8 @@
       name = server.name;
       description = server.description ?? "";
       open = server.public;
+      if (server.can_manage) hooks = await chatApi.webhooks(serverId).catch(() => []);
+      hookChannel ||= server.channels.find((c) => c.kind === "text")?.id ?? "";
     } catch (e) {
       error = (e as Error).message;
     }
@@ -84,6 +89,18 @@
     if ((action === "kick" || action === "ban") && !confirm(`${action === "ban" ? "Ban" : "Remove"} ${label}?`)) return;
     const next = await run(() => chatApi.member(serverId, accountId, action));
     if (next) server = next;
+  };
+  const addHook = async (e: Event) => {
+    e.preventDefault();
+    const made = await run(() => chatApi.addWebhook(hookChannel, hookName || "Webhook"));
+    if (made) {
+      hookName = "";
+      await load();
+      await copy(made.url);
+    }
+  };
+  const dropHook = async (id: string) => {
+    if (confirm("Delete this webhook? Anything still posting to it will stop.") && (await run(() => chatApi.removeWebhook(id)))) await load();
   };
   const leave = async () => {
     if (!server || !confirm(`Leave ${server.name}?`)) return;
@@ -160,6 +177,29 @@
       </section>
     {/if}
 
+    {#if server.can_manage}
+      <section class="card">
+        <h3>Webhooks</h3>
+        <p class="muted">A secret address that posts into a channel, in Discord's webhook format, so tools like GitHub or a feed reader can post here. Anyone with the address can post.</p>
+        <ul class="list">
+          {#each hooks as w (w.id)}
+            <li>
+              <span class="grow">{w.name}<small>#{server.channels.find((c) => c.id === w.channel_id)?.name ?? ""}</small></span>
+              <button onclick={() => copy(w.url)}>{copied === w.url ? "Copied" : "Copy address"}</button>
+              <button class="danger" onclick={() => dropHook(w.id)}>Delete</button>
+            </li>
+          {/each}
+        </ul>
+        <form class="inline" onsubmit={addHook}>
+          <select bind:value={hookChannel} aria-label="Channel">
+            {#each server.channels.filter((c) => c.kind === "text") as c (c.id)}<option value={c.id}>#{c.name}</option>{/each}
+          </select>
+          <input bind:value={hookName} placeholder="Name" maxlength="80" />
+          <button class="btn" type="submit">Add</button>
+        </form>
+      </section>
+    {/if}
+
     <section class="card">
       <h3>Members <span class="muted">{server.member_count}</span></h3>
       <ul class="list">
@@ -224,6 +264,7 @@
   .role { font-size: 11px; text-transform: uppercase; color: var(--muted); font-weight: 700; }
   .inline { display: flex; gap: 8px; }
   .inline input { flex: 1; min-width: 0; }
+  .inline select { max-width: 40%; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg); color: var(--ink); padding: 0 6px; }
   .inline .btn { flex-shrink: 0; white-space: nowrap; }
   .handle, .muted { color: var(--muted); font-size: 13px; margin: 0; }
   .danger, .list li .danger { color: var(--danger); }
