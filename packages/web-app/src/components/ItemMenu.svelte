@@ -51,6 +51,10 @@
   const me = $derived(auth.current);
   const lemmyItem = $derived(target.kind === "status" ? null : target.view);
   const creator = $derived<LPerson | null>(lemmyItem ? lemmyItem.creator : null);
+  /** Whoever wrote it, by palm's account ID, for a ban. */
+  const author = $derived(
+    target.kind === "status" ? { id: Number(target.status.account.id), acct: target.status.account.acct } : creator ? { id: creator.id, acct: acctOf(creator) } : null,
+  );
   const mine = $derived(
     !!me && (target.kind === "status" ? target.status.account.id === me.id : !!creator && creator.local && String(creator.id) === me.id),
   );
@@ -65,8 +69,10 @@
   $effect(() => {
     const who = me;
     const id = communityId;
-    if (!who || target.kind === "status") return void (mod = false);
+    if (!who) return void (mod = false);
     if (who.admin) return void (mod = true);
+    // A status outside any community: its moderators are this server's admins.
+    if (target.kind === "status") return void (mod = false);
     if (id === null) return void (mod = false);
     void moderatesFor(who.id).then((ids) => (mod = ids.has(id)));
   });
@@ -192,11 +198,14 @@
 
   function setRemoved(on: boolean) {
     const t = target;
-    if (t.kind === "status") return;
     const why = reason.trim() || undefined;
     return run(
       async () => {
-        if (t.kind === "post") {
+        if (t.kind === "status") {
+          // palm's remove takes any post by its ID; like a post's, it deletes and tells other servers.
+          await lemmy.setRemoved("post", Number(t.status.id), on, why);
+          onchange?.({ kind: "status", status: { ...t.status, content: "<p>[deleted]</p>", media_attachments: [], card: null } });
+        } else if (t.kind === "post") {
           await lemmy.setRemoved("post", t.view.post.id, on, why);
           // palm removes by deleting (other servers are told), so the post goes from lists.
           onchange?.({ kind: "post", view: { ...t.view, post: { ...t.view.post, removed: on, deleted: on } } });
@@ -222,12 +231,12 @@
   }
 
   function ban(site: boolean) {
-    if (!creator) return;
-    const person = creator;
+    if (!author) return;
+    const person = author;
     const why = reason.trim() || undefined;
     return run(
       () => (site ? lemmy.ban(person.id, true) : lemmy.banFromCommunity(communityId!, person.id, true, why)),
-      site ? `@${acctOf(person)} is banned from this server.` : `@${acctOf(person)} is banned from the community.`,
+      site ? `@${person.acct} is banned from this server.` : `@${person.acct} is banned from the community.`,
     ).then(() => (reason = ""));
   }
 
@@ -239,7 +248,7 @@
 <svelte:window onkeydown={keys} onscroll={() => menu && closeMenu()} onresize={() => menu && closeMenu()} />
 
 <span class="anchor">
-  {#if mod && lemmyItem}<button bind:this={modButton} class="more" aria-label="Moderate" title="Moderate" aria-haspopup="menu" aria-expanded={menu === "mod"} onclick={(e) => (e.stopPropagation(), show("mod"))}><Icon name="shield" {size} /></button>{/if}
+  {#if mod}<button bind:this={modButton} class="more" aria-label="Moderate" title="Moderate" aria-haspopup="menu" aria-expanded={menu === "mod"} onclick={(e) => (e.stopPropagation(), show("mod"))}><Icon name="shield" {size} /></button>{/if}
   <button bind:this={button} class="more" aria-label="More" aria-haspopup="menu" aria-expanded={menu === "more"} onclick={(e) => (e.stopPropagation(), show("more"))}><Icon name="more" {size} /></button>
   {#if note}<span class="toast" role="status">{note}</span>{/if}
 </span>
@@ -260,7 +269,7 @@
       <button role="menuitem" onclick={() => ((reason = ""), openSheet("report"))}><Icon name="warn" size={16} />Report</button>
     {/if}
   </div>
-{:else if menu === "mod" && lemmyItem}
+{:else if menu === "mod" && mod}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="catch" onclick={(e) => (e.stopPropagation(), closeMenu())}></div>
   <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -274,7 +283,7 @@
         <button role="menuitem" onclick={() => lock(!target.view.post.locked)} disabled={busy}><Icon name="lock" size={16} />{target.view.post.locked ? "Unlock comments" : "Lock comments"}</button>
         <button role="menuitem" onclick={() => feature(!target.view.post.featured_community)} disabled={busy}><Icon name="bookmark" size={16} />{target.view.post.featured_community ? "Unpin" : "Pin in community"}</button>
       {/if}
-      {#if !mine && creator}<button role="menuitem" class="danger" onclick={() => ((reason = ""), openSheet("ban"))}><Icon name="users" size={16} />Ban @{acctOf(creator)}…</button>{/if}
+      {#if !mine && author}<button role="menuitem" class="danger" onclick={() => ((reason = ""), openSheet("ban"))}><Icon name="users" size={16} />Ban @{author.acct}…</button>{/if}
   </div>
 {/if}
 
@@ -284,7 +293,7 @@
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
   <div class="sheet card" role="dialog" aria-modal="true" aria-label="About this {target.kind === 'status' ? 'post' : target.kind}" tabindex="-1" onclick={(e) => e.stopPropagation()}>
     <header>
-      <strong>{sheet === "edit" ? "Edit" : sheet === "report" ? "Report" : sheet === "ban" ? `Ban @${creator ? acctOf(creator) : ""}` : sheet === "confirm-delete" ? "Delete?" : target.kind === "comment" ? "Comment details" : "Post details"}</strong>
+      <strong>{sheet === "edit" ? "Edit" : sheet === "report" ? "Report" : sheet === "ban" ? `Ban @${author?.acct ?? ""}` : sheet === "confirm-delete" ? "Delete?" : target.kind === "comment" ? "Comment details" : "Post details"}</strong>
       <button class="icon" aria-label="Close" onclick={close}><Icon name="close" size={18} /></button>
     </header>
     {#if error}<p class="error">{error}</p>{/if}
@@ -354,7 +363,7 @@
         <p class="meta">This server's moderators see the report{local || !original ? "" : `, and ${new URL(original).host} is told too`}.</p>
         <div class="row"><button class="btn primary" disabled={busy || !reason.trim()}>Report</button><button type="button" class="btn quiet" onclick={close}>Cancel</button></div>
       </form>
-    {:else if sheet === "ban" && creator}
+    {:else if sheet === "ban" && author}
       <form class="form" onsubmit={(e) => e.preventDefault()}>
         <label>Reason (optional) <input bind:value={reason} /></label>
         <div class="row">

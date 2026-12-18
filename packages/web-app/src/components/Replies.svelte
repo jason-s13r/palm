@@ -29,6 +29,8 @@
   import { sanitize } from "../lib/sanitize.ts";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
+  import Edited from "./Edited.svelte";
+  import ItemMenu from "./ItemMenu.svelte";
   import Replies from "./Replies.svelte";
 
   /** openDepth: how many levels start open; deeper replies start collapsed. */
@@ -41,6 +43,8 @@
 
   // Set by hand once tapped; until then, open or collapsed by depth.
   let folded = $state<Record<string, boolean>>({});
+  /** Replies edited or deleted here, from their ⋯ menu. */
+  let changed = $state<Record<string, MStatus>>({});
   const isFolded = (id: string) => folded[id] ?? openDepth <= 0;
   let replyingTo = $state<string | null>(null);
   let draft = $state("");
@@ -86,7 +90,7 @@
 </script>
 
 {#each nodes as node (node.status.id)}
-  {@const s = node.status}
+  {@const s = changed[node.status.id] ?? node.status}
   {@const m = marksOf(s)}
   <div class="reply">
     <div class="head meta">
@@ -94,7 +98,7 @@
       <Avatar src={s.account.avatar} name={s.account.display_name || s.account.username} size={20} />
       <a class="who" href="/@{s.account.acct}">{s.account.display_name || s.account.username}</a><HumanBadge url={s.account.url} />
       {#if s.account.id === opId}<span class="op">op</span>{/if}
-      <span>@{s.account.acct} · {ago(s.created_at)}</span>
+      <span>@{s.account.acct} · {ago(s.created_at)}</span>{#if s.edited_at}<Edited id={s.id} at={s.edited_at} />{/if}
       {#if s.visibility !== "public" && VISIBILITY[s.visibility]}<span class="vis" title={VISIBILITY[s.visibility]!.label} role="img" aria-label={VISIBILITY[s.visibility]!.label}><Icon name={VISIBILITY[s.visibility]!.icon} size={12} /></span>{/if}
       {#if isFolded(s.id) && node.children.length}<span>· {node.children.length} replies hidden</span>{/if}
     </div>
@@ -113,6 +117,7 @@
         <button class:on={m.favourited} aria-pressed={m.favourited} aria-label="Favourite" onclick={() => toggle(s, "favourite")}><Icon name="heart" size={15} />{count(m.favourites_count)}</button>
         <button class:on={m.bookmarked} aria-pressed={m.bookmarked} aria-label="Save" onclick={() => toggle(s, "bookmark")}><Icon name="bookmark" size={15} /></button>
         <a href={statusHref(s)} aria-label="Link to this reply"><Icon name="link" size={15} /></a>
+        {#if auth.current}<ItemMenu size={15} target={{ kind: "status", status: s }} onchange={(t) => t.kind === "status" && (changed[s.id] = t.status)} />{/if}
       </div>
       {#if replyingTo === s.id}
         <form class="form" onsubmit={(e) => (e.preventDefault(), send(s))}>
