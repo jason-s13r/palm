@@ -13,7 +13,10 @@
 
   $effect(() => {
     // Built with the app: this release's notes and the libraries palm ships.
-    fetch("/_palm/app/about.json")
+    // Asked for by version, so a copy cached from an earlier release isn't shown after an update.
+    const v = site.version;
+    if (!v) return;
+    fetch(`/_palm/app/about.json?v=${encodeURIComponent(v)}`)
       .then((r) => (r.ok ? (r.json() as Promise<AboutData>) : Promise.reject(new Error(`about.json: ${r.status}`))))
       .then((d) => (data = d), (e: unknown) => (error = String(e)));
   });
