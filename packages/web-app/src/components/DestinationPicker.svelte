@@ -17,6 +17,20 @@
   let found = $state<LCommunityView[]>([]);
   let looking = $state(false);
   let input = $state<HTMLInputElement>();
+  let root = $state<HTMLDivElement>();
+
+  // Closes on a tap outside, not on blur: scrolling the list by touch can blur the box.
+  $effect(() => {
+    if (!open) return;
+    const outside = (e: PointerEvent) => {
+      if (root && !root.contains(e.target as Node)) {
+        open = false;
+        query = "";
+      }
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  });
 
   const FIXED = [
     { value: "profile", label: "Your profile", hint: "Mastodon and Pixelfed" },
@@ -80,7 +94,7 @@
   }
 </script>
 
-<div class="picker">
+<div class="picker" bind:this={root}>
   <input
     bind:this={input}
     class="box"
@@ -93,11 +107,10 @@
     value={open ? query : labelOf(value)}
     oninput={(e) => ((query = e.currentTarget.value), (open = true))}
     onfocus={() => ((open = true), (query = ""))}
-    onblur={() => setTimeout(() => ((open = false), (query = "")), 150)}
     onkeydown={keydown}
   />
   {#if open}
-    <ul id="dest-list" class="list" role="listbox">
+    <ul id="dest-list" class="list" role="listbox" onmousedown={(e) => e.preventDefault()}>
       {#each options.fixed as f (f.value)}
         <li role="option" aria-selected={value === f.value}><button type="button" onmousedown={(e) => e.preventDefault()} onclick={() => choose(f.value)}><strong>{f.label}</strong><span class="meta">{f.hint}</span></button></li>
       {/each}
@@ -119,7 +132,7 @@
   .box { width: 100%; min-height: 38px; border: 1px solid var(--line); border-radius: 999px; padding: 0 14px; font: inherit; font-weight: 600; background: transparent; }
   .box::placeholder { color: inherit; }
   .box:focus::placeholder { color: var(--muted); font-weight: 400; }
-  .list { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; right: 0; max-height: 50vh; overflow: auto; margin: 0; padding: 4px; list-style: none; background: var(--card, #fff); border: 1px solid var(--line); border-radius: var(--radius-sm); box-shadow: 0 8px 24px rgb(0 0 0 / 0.15); }
+  .list { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; right: 0; max-height: min(50vh, 340px); overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; margin: 0; padding: 4px; list-style: none; background: var(--card, #fff); border: 1px solid var(--line); border-radius: var(--radius-sm); box-shadow: 0 8px 24px rgb(0 0 0 / 0.15); }
   .list button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; background: none; text-align: left; font: inherit; border-radius: var(--radius-sm); cursor: pointer; flex-wrap: wrap; }
   .list button:hover, [aria-selected="true"] button { background: var(--soft, rgb(0 0 0 / 0.05)); }
   .list img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; }
