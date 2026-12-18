@@ -170,7 +170,7 @@
 {#snippet hidden(key: string, nodes: ReplyNode[], when: string, onPath: boolean)}
   <!-- Replies off the path, where they fall in time: the first level open, deeper ones collapsed. -->
   <div class="aside" class:step={onPath} data-group={key} aria-label="{when} replies">
-    <div class="card discussion"><Replies {nodes} openDepth={1} opId={(ancestors[0] ?? status)!.account.id} onreply={(s) => (others = [...others, s])} /></div>
+    <div class="offpath"><Replies {nodes} openDepth={1} opId={(ancestors[0] ?? status)!.account.id} onreply={(s) => (others = [...others, s])} /></div>
   </div>
 {/snippet}
 
@@ -184,8 +184,8 @@
   }
   .aside { display: flex; flex-direction: column; }
   .aside.step::after { bottom: calc(-1 * var(--gap)); height: calc(100% + 2 * var(--gap)); z-index: 0; }
-  /* An opened group's card sits over the line, which shows in the gaps around it. */
-  .aside .card { position: relative; z-index: 1; }
+  /* Off the path: on the page's background, muted, to the right of the line. */
+  .offpath { padding: 2px var(--pad) 2px calc(var(--pad) + 34px); opacity: 0.8; }
   .discussion { padding: var(--pad) calc(var(--pad) + 4px) calc(var(--pad) + 4px); }
   .new { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
   .bar { padding: 0 0 6px; border-bottom: 1px solid var(--line-soft); }
