@@ -475,3 +475,17 @@ export type {
   RemoteChannel,
   RemoteServer,
 } from "./chat.ts";
+export {
+  createCommunityWithKeys,
+  createInvites,
+  createLocalAccount,
+  deleteInvite,
+  exportAccountData,
+  invitesOf,
+  localCommunities,
+  localNameTaken,
+  localPeople,
+  replaceAccountKeys,
+  replaceCommunityKeys,
+} from "./admin.ts";
+export type { InviteSummary, LocalCommunitySummary, LocalPerson } from "./admin.ts";

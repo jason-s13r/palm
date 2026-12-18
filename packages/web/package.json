@@ -12,6 +12,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@palm/auth": "workspace:*",
     "@palm/core": "workspace:*",
     "@palm/db": "workspace:*",
     "hono": "^4.13.18"

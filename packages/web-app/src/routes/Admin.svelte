@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AdminAccounts from "../components/AdminAccounts.svelte";
   import ServerFigures from "../components/ServerFigures.svelte";
   import { acctOf, ago, lemmy, palm, type LPerson, type LReport } from "../lib/api.ts";
   import { auth } from "../lib/auth.svelte.ts";
@@ -8,8 +9,8 @@
   /**
    * The admin side: open reports (remove what was reported, ban its author,
    * or close the report), banned people, and blocked servers. palm's admins
-   * use the same API Lemmy apps' admin screens do. Invites and new accounts
-   * stay with the CLI (pnpm palm invite create).
+   * use the same API Lemmy apps' admin screens do. People, communities,
+   * signing keys and invites (the CLI's commands) are in AdminAccounts.
    */
   let reports = $state<(LReport & { kind: "post" | "comment" })[]>([]);
   let banned = $state<LPerson[]>([]);
@@ -126,10 +127,11 @@
   <section class="card pad">
     <h1>Admin</h1>
     <ServerFigures />
-    <p class="meta">Invites and new accounts are made with the CLI: <span class="mono">pnpm palm invite create</span>.</p>
   </section>
   {#if notice}<div class="card pad notice">{notice}</div>{/if}
   {#if error}<div class="error">{error}</div>{/if}
+
+  <AdminAccounts onnotice={(t) => ((notice = t), (error = ""))} onerror={(t) => ((error = t), (notice = ""))} />
 
   <section class="card list">
     <h2>Open reports</h2>

@@ -240,6 +240,9 @@ importers:
 
   packages/web:
     dependencies:
+      '@palm/auth':
+        specifier: workspace:*
+        version: link:../auth
       '@palm/core':
         specifier: workspace:*
         version: link:../core

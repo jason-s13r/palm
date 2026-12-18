@@ -1,6 +1,7 @@
 import type { RequestContext } from "@palm/core";
 import { accountById, addVouch, cachedServers, clearServerCache, busiestServers, covers, followedServers, humanDocs, knownSoftware, rememberSoftware, humanUrl, localVouches, MAX_VOUCHES, removeVouch, storeHumanDoc, tokenGrant, vouchersOf, vouchesOf, type Account } from "@palm/db";
 import { Hono, type Context } from "hono";
+import { adminApi } from "./admin.ts";
 import { chatApi } from "./chat.ts";
 
 /**
@@ -61,6 +62,9 @@ app.use("*", async (c, next) => {
 
 // Chat servers, their channels and messages (chat.ts).
 app.route("/chat", chatApi);
+
+// The admin CLI's commands, for admins in the web app (admin.ts).
+app.route("/admin", adminApi);
 
 // --- admins: the cache of other servers ------------------------------------------------
 

@@ -502,7 +502,48 @@ export const palm = {
   cachedServers: () => get<{ servers: { host: string; counts: Record<string, number>; total: number; missingKeys: number }[] }>("/api/palm/v1/admin/cache"),
   /** Admins: forget one server's cache, or every server's with no host. */
   clearCache: (host?: string) => call<{ cleared: number }>("DELETE", "/api/palm/v1/admin/cache", host ? { query: { host } } : {}),
+  admin: {
+    people: (q = "", offset = 0) => get<AdminPerson[]>("/api/palm/v1/admin/people", { q, offset }),
+    createPerson: (p: { username: string; password?: string; admin?: boolean; keys: ActorKeyPair[] }) =>
+      post<{ person: AdminPerson; password?: string }>("/api/palm/v1/admin/people", p),
+    personKeys: (id: string, keys: ActorKeyPair[]) => post<null>(`/api/palm/v1/admin/people/${id}/keys`, { keys }),
+    aliases: (id: string, aliases: string[]) => call<null>("PUT", `/api/palm/v1/admin/people/${id}/aliases`, { json: { aliases } }),
+    move: (id: string, target: string | null) => call<null>("PUT", `/api/palm/v1/admin/people/${id}/move`, { json: { target } }),
+    role: (id: string, role: "user" | "admin") => call<null>("PUT", `/api/palm/v1/admin/people/${id}/role`, { json: { role } }),
+    remove: (id: string, keepPosts: boolean) => call<null>("DELETE", `/api/palm/v1/admin/people/${id}`, keepPosts ? { query: { keep_posts: "true" } } : {}),
+    exportPerson: (id: string) => get<Record<string, unknown>>(`/api/palm/v1/admin/people/${id}/export`),
+    importFollows: (id: string, text: string, via?: "mastodon" | "lemmy") =>
+      post<{ queued: number; hours: number }>(`/api/palm/v1/admin/people/${id}/import`, { text, ...(via ? { via } : {}) }),
+    communities: () => get<{ id: string; name: string; title: string; created_at: string; keys: string[] }[]>("/api/palm/v1/admin/communities"),
+    createCommunity: (c: { name: string; title?: string; description?: string; keys: ActorKeyPair[] }) =>
+      post<{ id: string; name: string; title: string }>("/api/palm/v1/admin/communities", c),
+    communityKeys: (id: string, keys: ActorKeyPair[]) => post<null>(`/api/palm/v1/admin/communities/${id}/keys`, { keys }),
+    invites: () => get<{ code: string; created_at: string; used_at: string | null; used_by: string | null }[]>("/api/palm/v1/admin/invites"),
+    createInvites: (invites: ActorKeyPair[][]) => post<{ codes: string[] }>("/api/palm/v1/admin/invites", { invites }),
+    withdrawInvite: (code: string) => call<null>("DELETE", `/api/palm/v1/admin/invites/${encodeURIComponent(code)}`),
+    spareKeys: () => get<{ count: number }>("/api/palm/v1/admin/spare-keys"),
+    addSpareKeys: (keySets: ActorKeyPair[][]) => post<{ count: number }>("/api/palm/v1/admin/spare-keys", { key_sets: keySets }),
+  },
 };
+
+export interface ActorKeyPair {
+  algorithm: "RSASSA-PKCS1-v1_5" | "Ed25519";
+  publicJwk: JsonWebKey;
+  privateJwk: JsonWebKey;
+}
+
+export interface AdminPerson {
+  id: string;
+  username: string;
+  display_name: string | null;
+  role: "user" | "admin";
+  created_at: string;
+  banned: boolean;
+  deleted: boolean;
+  also_known_as: string[];
+  moved_to: string | null;
+  keys: string[];
+}
 
 /** A URL as human.json compares them (palm stores them so too). */
 export function humanUrl(input: string): string | null {
