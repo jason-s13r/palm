@@ -62,3 +62,16 @@ describe("Private messages", () => {
     expect(annList.private_messages[0]!.private_message).toMatchObject({ creator_id: ben.id, recipient_id: ann.id });
   });
 });
+
+describe("Direct posts in Lemmy apps", () => {
+  it("show as private messages without the mentions that address them", async () => {
+    const cat = await both("pm_cat");
+    const dan = await both("pm_dan");
+    await cat.masto("POST", "/api/v1/statuses", { status: "@pm_dan see you at 6", visibility: "direct" });
+    const list = await until(async () => {
+      const got = await (await dan.lemmy("GET", "/private_message/list")).json<{ private_messages: PM[] }>();
+      return got.private_messages.length ? got : false;
+    });
+    expect(list.private_messages.map((m) => m.private_message.content)).toEqual(["see you at 6"]);
+  });
+});

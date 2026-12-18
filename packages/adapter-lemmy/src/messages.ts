@@ -51,7 +51,8 @@ async function views(c: C, me: Account, messages: DirectMessage[]): Promise<Priv
           id: m.post.id,
           creator_id: creator.id,
           recipient_id: recipient.id,
-          content: m.post.contentSource,
+          // A direct post starts with the mentions that address it; a Lemmy private message has none.
+          content: m.post.contentSource.replace(/^(\s*@[\w.-]+(@[\w.-]+)?)+\s*/, "") || m.post.contentSource,
           deleted: false,
           read: m.read,
           published: iso(m.post.createdAt),
