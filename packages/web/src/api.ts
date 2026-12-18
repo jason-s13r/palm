@@ -163,7 +163,7 @@ app.get("/humans", async (c) => {
 async function vouchesFrom(c: C, sites: string[], spend: () => boolean): Promise<Map<string, string[]>> {
   const db = c.env.bindings.DB;
   const out = await localVouches(db, c.env.domain.domain, sites);
-  const remote = sites.filter((s) => !out.has(s) && !new URL(s).host.endsWith(c.env.domain.domain));
+  const remote = sites.filter((s) => !out.has(s) && new URL(s).host !== c.env.domain.domain);
   const docs = await humanDocs(db, remote);
   const now = Math.floor(Date.now() / 1000);
   const stale: string[] = [];

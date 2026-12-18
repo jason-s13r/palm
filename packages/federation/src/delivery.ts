@@ -304,7 +304,10 @@ export async function runTask(ctx: RequestContext, task: FederationTask): Promis
       const follow = new Follow({ id: new URL(task.followApId), actor: actorUri(account), object: communityUri(community) });
       const activity = task.undo ? new Undo({ id: new URL(`${task.followApId}/undo`), actor: actorUri(account), object: follow }) : follow;
       const to = recipientOf(community);
-      if (to) await send(people, await personKeys(people, account), to, activity);
+      if (!to) return;
+      // Subscriptions wait on the other server's Accept: a note that the request went out, for when one stays pending.
+      await send(people, await personKeys(people, account), to, activity);
+      console.log(JSON.stringify({ palm: "subscription_sent", community: community.apId, undo: task.undo }));
       return;
     }
     case "community_updated": {

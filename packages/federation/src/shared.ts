@@ -67,6 +67,11 @@ export async function federationsFor(bindings: RequestContext["bindings"], trust
         })()
       : {}),
     outboxRetryPolicy,
+    // Sign with draft-cavage HTTP Signatures first, as Mastodon, Lemmy and
+    // PeerTube read them: PeerTube can't parse RFC 9421 and refuses with a
+    // 403 or 503, which Fedify's fallback (on 400 and 401) doesn't catch.
+    // Fedify remembers per server when RFC 9421 works instead.
+    firstKnock: "draft-cavage-http-signatures-12" as const,
     permanentFailureStatusCodes: PERMANENT_FAILURE_STATUS_CODES,
     // A server that keeps failing has its deliveries held rather than
     // retried one by one. Each hold puts the delivery back on the queue, so
