@@ -11,6 +11,7 @@
   import CommunityPostCard from "./CommunityPostCard.svelte";
   import HumanBadge from "./HumanBadge.svelte";
   import Icon from "./Icon.svelte";
+  import Poll from "./Poll.svelte";
   import Edited from "./Edited.svelte";
   import ItemMenu from "./ItemMenu.svelte";
   import { fromAttachment, lengthOf, player, videoSpot } from "../lib/player.svelte.ts";
@@ -174,6 +175,7 @@
       <div class="content">{@html sanitize(s.content)}</div>
     {/if}
   </div>
+  {#if s.poll}<Poll poll={s.poll} mine={!!auth.current && s.account.id === auth.current.id} />{/if}
 
   {#if images.length}
     <div class="media" class:grid={images.length > 1} class:hidden>

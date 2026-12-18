@@ -33,6 +33,19 @@
   let text = $state(params.get("body") ?? "");
   let cw = $state("");
   let showCw = $state(false);
+  // A poll (Mastodon's): 2 to 4 options, open for a while.
+  let showPoll = $state(false);
+  let pollOptions = $state(["", ""]);
+  let pollFor = $state(86400);
+  let pollMultiple = $state(false);
+  const POLL_FOR = [
+    [300, "5 minutes"],
+    [3600, "1 hour"],
+    [21600, "6 hours"],
+    [86400, "1 day"],
+    [259200, "3 days"],
+    [604800, "7 days"],
+  ] as const;
   let visibility = $state("public");
   let files = $state<File[]>([]);
   let alt = $state<string[]>([]);
@@ -215,12 +228,14 @@
         router.go(`/post/${post_view.post.id}`);
       } else {
         if (!text.trim() && !files.length && !(showLink && link.trim())) throw new Error("Write something, or add a photo, video or link.");
+        const options = pollOptions.map((o) => o.trim()).filter(Boolean);
+        if (showPoll && options.length < 2) throw new Error("A poll needs at least two options.");
         if (video && video.size > SINGLE_UPLOAD_MAX) throw new Error("That video's too big for a post: send it to your channel instead.");
         const media_ids: string[] = [];
         for (const [i, f] of files.entries()) media_ids.push((await mastodon.upload(f, alt[i] || undefined)).id);
         // A link goes on the end, where Mastodon makes its preview card.
         const status = showLink && link.trim() && !files.length ? [text.trim(), link.trim()].filter(Boolean).join("\n\n") : text;
-        const posted = await mastodon.publish({ status, visibility, ...(showCw && cw.trim() ? { spoiler_text: cw.trim() } : {}), ...(media_ids.length ? { media_ids } : {}), ...(media_ids.length && sensitive ? { sensitive: true } : {}) });
+        const posted = await mastodon.publish({ status, visibility, ...(showCw && cw.trim() ? { spoiler_text: cw.trim() } : {}), ...(media_ids.length ? { media_ids } : {}), ...(media_ids.length && sensitive ? { sensitive: true } : {}), ...(showPoll && !media_ids.length ? { poll: { options, expires_in: pollFor, multiple: pollMultiple } } : {}) });
         router.go(`/@${posted.account.acct}/${posted.id}`);
       }
     } catch (err) {
@@ -323,6 +338,24 @@
         {#if trim}<Trim src={videoUrl} bind:start={cutStart} bind:end={cutEnd} bind:length={cutLength} />{/if}
       {/if}
     {/if}
+    {#if showPoll && dest === "profile" && !files.length}
+      <fieldset class="pollset">
+        <legend class="sr">Poll</legend>
+        {#each pollOptions as _, i (i)}
+          <div class="linkrow">
+            <input bind:value={pollOptions[i]} maxlength="50" placeholder="Option {i + 1}" aria-label="Option {i + 1}" />
+            {#if pollOptions.length > 2}<button type="button" class="btn quiet" aria-label="Remove option {i + 1}" onclick={() => (pollOptions = pollOptions.filter((_, j) => j !== i))}><Icon name="close" size={14} /></button>{/if}
+          </div>
+        {/each}
+        <div class="pollrow">
+          {#if pollOptions.length < 4}<button type="button" class="btn quiet" onclick={() => (pollOptions = [...pollOptions, ""])}>Add option</button>{/if}
+          <select bind:value={pollFor} aria-label="Open for">
+            {#each POLL_FOR as [secs, label] (secs)}<option value={secs}>{label}</option>{/each}
+          </select>
+          <label class="check"><input type="checkbox" bind:checked={pollMultiple} /> Pick any</label>
+        </div>
+      </fieldset>
+    {/if}
     {#if showLink && !files.length && dest !== "channel"}
       <div class="linkrow">
         <input type="url" bind:value={link} placeholder="https://" aria-label="Link" />
@@ -342,6 +375,9 @@
       {/if}
       {#if files.length}
         <button type="button" class="tool" aria-pressed={sensitive} title="Sensitive: hidden until tapped" onclick={() => (sensitive = !sensitive)}><Icon name="eye" size={20} /><span class="sr">Mark as sensitive</span></button>
+      {/if}
+      {#if dest === "profile" && !files.length}
+        <button type="button" class="tool" aria-pressed={showPoll} title="Poll" onclick={() => (showPoll = !showPoll)}><Icon name="poll" size={20} /><span class="sr">Add a poll</span></button>
       {/if}
       {#if dest === "profile"}
         <button type="button" class="tool" aria-pressed={showCw} title="Content warning" onclick={() => (showCw = !showCw)}><Icon name="warn" size={20} /><span class="sr">Content warning</span></button>
@@ -365,6 +401,9 @@
 {/if}
 
 <style>
+  .pollset { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 0; padding: 0; border: 0; }
+  .pollrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .pollrow select { min-height: 36px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; padding: 0 8px; }
   .pad { padding: var(--pad) calc(var(--pad) + 4px); }
   /* Visible: the destination list hangs below the box, past the card's edge if it must. */
   .compose { display: flex; flex-direction: column; gap: 12px; overflow: visible; }

@@ -106,7 +106,20 @@ export interface MStatus {
   tags?: { name: string; url: string }[];
   edited_at?: string | null;
   language?: string | null;
+  poll?: MPoll | null;
   application?: { name: string; website?: string | null } | null;
+}
+
+export interface MPoll {
+  id: string;
+  expires_at: string | null;
+  expired: boolean;
+  multiple: boolean;
+  votes_count: number;
+  voters_count: number | null;
+  options: { title: string; votes_count: number | null }[];
+  voted?: boolean;
+  own_votes?: number[];
 }
 
 export interface Story {
@@ -191,8 +204,16 @@ export const mastodon = {
   react: (id: string, emoji: string, on: boolean) => call<MStatus>(on ? "PUT" : "DELETE", `/api/v1/pleroma/statuses/${id}/reactions/${encodeURIComponent(emoji)}`),
   reblog: (id: string, on: boolean) => post<MStatus>(`/api/v1/statuses/${id}/${on ? "reblog" : "unreblog"}`),
   bookmark: (id: string, on: boolean) => post<MStatus>(`/api/v1/statuses/${id}/${on ? "bookmark" : "unbookmark"}`),
-  publish: (s: { status: string; visibility: string; spoiler_text?: string; media_ids?: string[]; in_reply_to_id?: string; sensitive?: boolean }) =>
-    post<MStatus>("/api/v1/statuses", s),
+  publish: (s: {
+    status: string;
+    visibility: string;
+    spoiler_text?: string;
+    media_ids?: string[];
+    in_reply_to_id?: string;
+    sensitive?: boolean;
+    poll?: { options: string[]; expires_in: number; multiple?: boolean };
+  }) => post<MStatus>("/api/v1/statuses", s),
+  vote: (pollId: string, choices: number[]) => post<MPoll>(`/api/v1/polls/${pollId}/votes`, { choices }),
   upload: (file: File, description?: string) => {
     const form = new FormData();
     form.set("file", file);
