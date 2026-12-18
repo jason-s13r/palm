@@ -1,5 +1,12 @@
 # Changelog
 
+## web-app@0.6.0 (2026-12-18)
+
+### Features
+
+- Explore shows search results first, every result opens, and browsing is one list with tabs
+
+
 ## web-app@0.5.0 (2026-12-18)
 
 ### Features

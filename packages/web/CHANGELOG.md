@@ -1,5 +1,12 @@
 # Changelog
 
+## web@0.7.1 (2026-12-18)
+
+### Fixes
+
+- sign deliveries with draft-cavage HTTP Signatures first, so PeerTube accepts them; log each subscription request sent; another server under this domain isn't this server
+
+
 ## web@0.7.0 (2026-12-18)
 
 ### Features

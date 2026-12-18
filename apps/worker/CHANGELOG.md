@@ -1,5 +1,21 @@
 # Changelog
 
+## worker@0.22.0 (2026-12-18)
+
+### Features
+
+- Explore shows search results first, every result opens, and browsing is one list with tabs
+
+### Fixes
+
+- sign deliveries with draft-cavage HTTP Signatures first, so PeerTube accepts them; log each subscription request sent; another server under this domain isn't this server
+
+### Dependencies
+
+- federation: 0.12.0 -> 0.12.1
+- web: 0.7.0 -> 0.7.1
+
+
 ## worker@0.21.0 (2026-12-18)
 
 ### Features
