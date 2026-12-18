@@ -1,5 +1,41 @@
 # Changelog
 
+## worker@0.25.0 (2026-12-18)
+
+### Features
+
+- admins see what palm has cached about each other server, and clear one server's or all of it
+  Fedify's cached documents, keys and signature style, server software and human.json files go, and the server's people and communities are fetched afresh; records of activities already handled stay.
+
+- your profile links go to /@name, and /me becomes it; a profile's Lemmy comments are laid out as its replies are, with votes; Home's feed menus match the others
+
+- the composer's destination is typed to pick, any community by name included; visibility and sensitive are icons by Post; photos are tiles with their own remove, edit, order and description controls
+
+- one composer: write, add photos, a video or a link, and pick where it goes; communities get a New post button and a folding sidebar; reply boxes open when asked for
+
+- a video upload goes into the channel the app names, which on palm is any community the uploader may post in
+
+- a status from another server with a video and no picture gives Lemmy apps the video as its link, with url_content_type
+
+### Fixes
+
+- actors and keys keep https:// IDs when a proxy passes requests as http://, so other servers find the key a signature names
+  Behind staging's Caddy a community was fetched as http://, and 1j.nz cached its key as missing: every Accept from it failed, leaving joins pending both ways. Accepts now go after the response, logged either way, so a failure no longer turns the Follow into a 500.
+
+- the composer's card doesn't cut off its destination list
+
+- the composer's destination list scrolls by touch, closing only on a tap outside it
+
+- opening the floating video's post plays it in the post, not the floating player
+
+### Dependencies
+
+- db: 0.14.0 -> 0.15.0
+- adapter-lemmy: 0.11.1 -> 0.12.0
+- federation: 0.12.1 -> 0.12.2
+- web: 0.8.0 -> 0.9.0
+
+
 ## worker@0.24.0 (2026-12-18)
 
 ### Features

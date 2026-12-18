@@ -1,5 +1,13 @@
 # Changelog
 
+## db@0.15.0 (2026-12-18)
+
+### Features
+
+- admins see what palm has cached about each other server, and clear one server's or all of it
+  Fedify's cached documents, keys and signature style, server software and human.json files go, and the server's people and communities are fetched afresh; records of activities already handled stay.
+
+
 ## db@0.14.0 (2026-12-18)
 
 ### Features

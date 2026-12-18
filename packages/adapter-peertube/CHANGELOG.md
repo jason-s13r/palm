@@ -1,5 +1,12 @@
 # Changelog
 
+## adapter-peertube@0.7.0 (2026-12-18)
+
+### Features
+
+- a video upload goes into the channel the app names, which on palm is any community the uploader may post in
+
+
 ## adapter-peertube@0.6.0 (2026-12-18)
 
 ### Features

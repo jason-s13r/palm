@@ -1,5 +1,17 @@
 # Changelog
 
+## federation@0.12.2 (2026-12-18)
+
+### Fixes
+
+- actors and keys keep https:// IDs when a proxy passes requests as http://, so other servers find the key a signature names
+  Behind staging's Caddy a community was fetched as http://, and 1j.nz cached its key as missing: every Accept from it failed, leaving joins pending both ways. Accepts now go after the response, logged either way, so a failure no longer turns the Follow into a 500.
+
+### Dependencies
+
+- db: 0.14.0 -> 0.15.0
+
+
 ## federation@0.12.1 (2026-12-18)
 
 ### Fixes

@@ -1,5 +1,16 @@
 # Changelog
 
+## adapter-lemmy@0.12.0 (2026-12-18)
+
+### Features
+
+- a status from another server with a video and no picture gives Lemmy apps the video as its link, with url_content_type
+
+### Dependencies
+
+- db: 0.14.0 -> 0.15.0
+
+
 ## adapter-lemmy@0.11.1 (2026-12-18)
 
 ### Fixes

@@ -1,5 +1,27 @@
 # Changelog
 
+## web-app@0.9.0 (2026-12-18)
+
+### Features
+
+- admins see what palm has cached about each other server, and clear one server's or all of it
+  Fedify's cached documents, keys and signature style, server software and human.json files go, and the server's people and communities are fetched afresh; records of activities already handled stay.
+
+- your profile links go to /@name, and /me becomes it; a profile's Lemmy comments are laid out as its replies are, with votes; Home's feed menus match the others
+
+- the composer's destination is typed to pick, any community by name included; visibility and sensitive are icons by Post; photos are tiles with their own remove, edit, order and description controls
+
+- one composer: write, add photos, a video or a link, and pick where it goes; communities get a New post button and a folding sidebar; reply boxes open when asked for
+
+### Fixes
+
+- the composer's card doesn't cut off its destination list
+
+- the composer's destination list scrolls by touch, closing only on a tap outside it
+
+- opening the floating video's post plays it in the post, not the floating player
+
+
 ## web-app@0.8.0 (2026-12-18)
 
 ### Features
