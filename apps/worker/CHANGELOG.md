@@ -1,5 +1,17 @@
 # Changelog
 
+## worker@0.32.1 (2026-12-19)
+
+### Fixes
+
+- pass ID lists as one JSON value, not past D1's 100 bound variables
+
+### Dependencies
+
+- db: 0.21.0 -> 0.21.1
+- adapter-lemmy: 0.14.0 -> 0.14.1
+
+
 ## worker@0.32.0 (2026-12-19)
 
 ### Features

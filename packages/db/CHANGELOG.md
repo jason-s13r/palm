@@ -1,5 +1,12 @@
 # Changelog
 
+## db@0.21.1 (2026-12-19)
+
+### Fixes
+
+- pass ID lists as one JSON value, not past D1's 100 bound variables
+
+
 ## db@0.21.0 (2026-12-19)
 
 ### Features
