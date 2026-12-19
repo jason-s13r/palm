@@ -328,8 +328,9 @@ export const lemmy = {
   posts: (q: { type_?: "All" | "Local" | "Subscribed"; sort?: string; page?: number; community_name?: string; liked_only?: boolean; disliked_only?: boolean; show_hidden?: boolean }) =>
     get<{ posts: LPostView[] }>("/api/v3/post/list", { limit: 20, sort: "New", ...q }),
   post: (id: string | number) => get<{ post_view: LPostView; community_view: LCommunityView; moderators: { moderator: LPerson }[] }>("/api/v3/post", { id }),
-  comments: (post_id: string | number, sort = "Top") =>
-    get<{ comments: LCommentView[] }>("/api/v3/comment/list", { post_id, sort, max_depth: 8, limit: 200, type_: "All" }),
+  /** A thread's comments to COMMENT_DEPTH; deeper branches load from their comment with `parent_id`. */
+  comments: (post_id: string | number, sort = "Top", parent_id?: number) =>
+    get<{ comments: LCommentView[] }>("/api/v3/comment/list", { post_id, sort, max_depth: COMMENT_DEPTH, limit: 200, type_: "All", parent_id }),
   comment: (id: string | number) => get<{ comment_view: LCommentView }>("/api/v3/comment", { id }),
   /** Comments you voted on: 1 up, -1 down. */
   votedComments: (score: 1 | -1, page = 1) =>
@@ -427,6 +428,9 @@ export interface PTChannel {
 
 /** A PeerTube channel's handle: "name" here, "name@host" elsewhere. */
 export const channelHandle = (c: { name: string; host: string }) => (c.host === location.host ? c.name : `${c.name}@${c.host}`);
+
+/** How deep a thread loads at once: a comment at this depth with replies offers "more replies". */
+export const COMMENT_DEPTH = 4;
 
 export const peertube = {
   videos: (start = 0, localOnly = false, sort = "-publishedAt") =>

@@ -33,7 +33,31 @@
   import ItemMenu from "./ItemMenu.svelte";
   import Comments from "./Comments.svelte";
 
-  let { nodes, postId, opId, highlight, onreply }: { nodes: Node[]; postId: number; opId: number; highlight?: number | undefined; onreply: (view: LCommentView) => void } = $props();
+  let {
+    nodes,
+    postId,
+    opId,
+    highlight,
+    onreply,
+    onmore,
+  }: {
+    nodes: Node[];
+    postId: number;
+    opId: number;
+    highlight?: number | undefined;
+    onreply: (view: LCommentView) => void;
+    /** Loads the replies under a comment that came without them (deeper than the first load). */
+    onmore?: ((id: number) => Promise<void>) | undefined;
+  } = $props();
+  let loadingMore = $state<Record<number, boolean>>({});
+  async function more(id: number) {
+    loadingMore[id] = true;
+    try {
+      await onmore?.(id);
+    } finally {
+      loadingMore[id] = false;
+    }
+  }
 
   let collapsed = $state<Record<number, boolean>>({});
   let replyingTo = $state<number | null>(null);
@@ -107,8 +131,12 @@
       {/if}
       {#if node.children.length}
         <div class="children">
-          <Comments nodes={node.children} {postId} {opId} {highlight} {onreply} />
+          <Comments nodes={node.children} {postId} {opId} {highlight} {onreply} {onmore} />
         </div>
+      {:else if v.counts.child_count > 0 && onmore}
+        <button class="more meta" disabled={loadingMore[v.comment.id]} onclick={() => more(v.comment.id)}>
+          {loadingMore[v.comment.id] ? "Loading…" : `${v.counts.child_count} more ${v.counts.child_count === 1 ? "reply" : "replies"}`}
+        </button>
       {/if}
     {/if}
   </div>
@@ -130,5 +158,6 @@
   .on { color: var(--accent) !important; }
   .down { color: var(--danger) !important; }
   .children { margin-left: 4px; padding-left: 12px; border-left: 2px solid var(--line); }
+  .more { margin: 2px 0 4px 12px; color: var(--accent); font-weight: 600; min-height: 30px; }
   .reply { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; }
 </style>

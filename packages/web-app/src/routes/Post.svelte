@@ -32,7 +32,7 @@
   import Edited from "../components/Edited.svelte";
   import ItemMenu from "../components/ItemMenu.svelte";
   import VideoCard from "../components/VideoCard.svelte";
-  import { acctOf, ago, count, isImageLink, lemmy, peertube, type LCommentView, type LCommunityView, type LPostView, type PTVideo, ApiError } from "../lib/api.ts";
+  import { COMMENT_DEPTH, acctOf, ago, count, isImageLink, lemmy, peertube, type LCommentView, type LCommunityView, type LPostView, type PTVideo, ApiError } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { fromLemmyPost, player, videoSpot, type Playable } from "../lib/player.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
@@ -137,13 +137,41 @@
       if (String(view?.post.id ?? video?.id) !== postId) return;
       const res = await lemmy.comments(postId, sort).catch((e: unknown) => ((commentsError = e instanceof ApiError ? `${e.status} ${e.message}` : e instanceof Error ? e.message : String(e)), null));
       if (res) got = res.comments;
-      // Enough, or it's palm's own post (nothing to fetch): done.
-      if (got && (got.length >= expected() || view?.post.local)) break;
+      // Enough (with the replies waiting under the deepest ones), or palm's own post: done.
+      const waiting = (got ?? []).reduce((n, c) => n + (c.comment.path.split(".").length - 1 === COMMENT_DEPTH ? c.counts.child_count : 0), 0);
+      if (got && (got.length + waiting >= expected() || view?.post.local)) break;
     }
     commentsLoading = false;
     if (got) comments = got;
     else commentsFailed = true;
+    if (highlight) await reachHighlight(postId);
     if (highlight) requestAnimationFrame(() => document.getElementById(`c${highlight}`)?.scrollIntoView({ block: "center" }));
+  }
+
+  /** Brings in the replies under one comment, to COMMENT_DEPTH below it. */
+  async function loadMore(parentId: number) {
+    const postId = view?.post.id ?? video?.id;
+    if (!postId) return;
+    const res = await lemmy.comments(postId, sort, parentId);
+    const have = new Set(comments.map((c) => c.comment.id));
+    comments = [...comments, ...res.comments.filter((c) => !have.has(c.comment.id))];
+  }
+
+  /** A linked comment deeper than the first load: open the branches down to it. */
+  async function reachHighlight(postId: string) {
+    if (!highlight || comments.some((c) => c.comment.id === highlight)) return;
+    const target = await lemmy.comment(highlight).catch(() => null);
+    if (!target) return;
+    const chain = target.comment_view.comment.path.split(".").slice(1).map(Number);
+    for (let i = 0; i < 10 && !comments.some((c) => c.comment.id === highlight); i++) {
+      if (String(view?.post.id ?? video?.id) !== postId) return;
+      // The deepest comment on the way that's here already.
+      const at = [...chain].reverse().find((id) => comments.some((c) => c.comment.id === id));
+      if (at === undefined) return;
+      const before = comments.length;
+      await loadMore(at).catch(() => undefined);
+      if (comments.length === before) return;
+    }
   }
 
   $effect(() => {
@@ -373,7 +401,7 @@
         <button class:on={sort === s} onclick={() => ((sort = s), loadComments(String(view?.post.id ?? video?.id)))}>{s.toLowerCase()}</button>
       {/each}
     </div>
-    <Comments nodes={nodes} postId={view?.post.id ?? video!.id} opId={view?.creator.id ?? -1} {highlight} onreply={(c) => (comments = [...comments, c])} />
+    <Comments nodes={nodes} postId={view?.post.id ?? video!.id} opId={view?.creator.id ?? -1} {highlight} onreply={(c) => (comments = [...comments, c])} onmore={loadMore} />
   </section>
 {:else if !error && !remoteLink}
   <div class="empty">Loading…</div>
