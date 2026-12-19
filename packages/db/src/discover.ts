@@ -67,7 +67,7 @@ export async function directoryAccountIds(
   // Other servers' people only if they post statuses of their own (Mastodon,
   // Pixelfed and the like): Lemmy's post only in communities, and a directory
   // of them isn't a list of feeds. Candidates come from the newest posts (a
-  // bounded read) plus this server's own people, who are few; a pass over every
+  // bounded read: the last 5,000 posts at most, as most are Lemmy comments the filter skips) plus this server's own people, who are few; a pass over every
   // account and its posts read the whole posts table each time.
   const posted = options.local ? "ap_id IS NULL" : "(ap_id IS NULL OR (community_id IS NULL AND visibility IN ('public', 'unlisted')))";
   const order = options.order === "new" ? "a.created_at DESC, a.id DESC" : "MAX(c.last) DESC NULLS LAST, a.id DESC";
@@ -75,7 +75,9 @@ export async function directoryAccountIds(
     .prepare(
       `WITH recent AS (
          SELECT account_id, MAX(created_at) AS last FROM (
-           SELECT account_id, created_at FROM posts WHERE deleted_at IS NULL AND reblog_of IS NULL AND ${posted} ORDER BY id DESC LIMIT 1500
+           SELECT account_id, created_at FROM posts
+           WHERE id > (SELECT MAX(id) FROM posts) - 5000 AND deleted_at IS NULL AND reblog_of IS NULL AND ${posted}
+           ORDER BY id DESC LIMIT 1500
          ) GROUP BY account_id
        ),
        c AS (

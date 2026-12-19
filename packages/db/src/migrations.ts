@@ -1508,6 +1508,14 @@ CREATE TRIGGER IF NOT EXISTS remote_votes_tally_update AFTER UPDATE OF score ON 
 END
 `,
   },
+  {
+    version: 52,
+    name: "banned accounts by date",
+    // Admin's banned list read every account to find the few banned ones.
+    sql: `
+CREATE INDEX IF NOT EXISTS accounts_banned ON accounts (banned_at) WHERE banned_at IS NOT NULL
+`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
