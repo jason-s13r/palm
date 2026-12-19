@@ -58,8 +58,8 @@ export async function directMessages(
 export async function markMessagesRead(db: D1Database, accountId: number, postIds: number[], read = true): Promise<void> {
   if (!postIds.length) return;
   await db
-    .prepare(`UPDATE notifications SET read = ? WHERE account_id = ? AND post_id IN (${postIds.map(() => "?").join(", ")})`)
-    .bind(read ? 1 : 0, accountId, ...postIds)
+    .prepare(`UPDATE notifications SET read = ? WHERE account_id = ? AND post_id IN (SELECT value FROM json_each(?))`)
+    .bind(read ? 1 : 0, accountId, JSON.stringify(postIds))
     .run();
 }
 

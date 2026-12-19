@@ -194,8 +194,8 @@ export async function listReports(
   const params: (number | string)[] = [];
   if (options.unresolvedOnly) where.push("r.resolved = 0");
   if (options.communityIds) {
-    where.push(`p.community_id IN (${options.communityIds.map(() => "?").join(", ")})`);
-    params.push(...options.communityIds);
+    where.push(`p.community_id IN (SELECT value FROM json_each(?))`);
+    params.push(JSON.stringify(options.communityIds));
   }
   const { results } = await db
     .prepare(`SELECT r.* FROM reports r JOIN posts p ON p.id = r.post_id WHERE ${where.join(" AND ")} ORDER BY r.id DESC LIMIT ? OFFSET ?`)
@@ -215,13 +215,13 @@ export async function resolveReport(db: D1Database, id: number, resolverId: numb
 
 export async function countOpenReports(db: D1Database, communityIds: number[] | null): Promise<{ posts: number; comments: number }> {
   if (communityIds && !communityIds.length) return { posts: 0, comments: 0 };
-  const scope = communityIds ? `AND p.community_id IN (${communityIds.map(() => "?").join(", ")})` : "";
+  const scope = communityIds ? `AND p.community_id IN (SELECT value FROM json_each(?))` : "";
   const row = await db
     .prepare(
       `SELECT SUM(p.root_id IS NULL) AS posts, SUM(p.root_id IS NOT NULL) AS comments
        FROM reports r JOIN posts p ON p.id = r.post_id WHERE r.resolved = 0 ${scope}`,
     )
-    .bind(...(communityIds ?? []))
+    .bind(...(communityIds ? [JSON.stringify(communityIds)] : []))
     .first<{ posts: number | null; comments: number | null }>();
   return { posts: row?.posts ?? 0, comments: row?.comments ?? 0 };
 }

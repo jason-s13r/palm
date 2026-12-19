@@ -108,10 +108,10 @@ export async function relationships(
 ): Promise<Map<number, { following: FollowState | null; followedBy: boolean }>> {
   const out = new Map<number, { following: FollowState | null; followedBy: boolean }>();
   if (!ids.length) return out;
-  const marks = ids.map(() => "?").join(", ");
+  const list = JSON.stringify(ids);
   const [mine, theirs] = await Promise.all([
-    db.prepare(`SELECT target_id, state FROM account_follows WHERE account_id = ? AND mastodon = 1 AND target_id IN (${marks})`).bind(viewerId, ...ids).all<{ target_id: number; state: FollowState }>(),
-    db.prepare(`SELECT account_id FROM account_follows WHERE target_id = ? AND state = 'accepted' AND mastodon = 1 AND account_id IN (${marks})`).bind(viewerId, ...ids).all<{ account_id: number }>(),
+    db.prepare(`SELECT target_id, state FROM account_follows WHERE account_id = ? AND mastodon = 1 AND target_id IN (SELECT value FROM json_each(?))`).bind(viewerId, list).all<{ target_id: number; state: FollowState }>(),
+    db.prepare(`SELECT account_id FROM account_follows WHERE target_id = ? AND state = 'accepted' AND mastodon = 1 AND account_id IN (SELECT value FROM json_each(?))`).bind(viewerId, list).all<{ account_id: number }>(),
   ]);
   for (const id of ids) out.set(id, { following: null, followedBy: false });
   for (const r of mine.results) out.get(r.target_id)!.following = r.state;
@@ -222,8 +222,8 @@ export async function mentionedIds(db: D1Database, postIds: number[]): Promise<M
   const unique = [...new Set(postIds)];
   if (!unique.length) return out;
   const { results } = await db
-    .prepare(`SELECT post_id, account_id FROM mentions WHERE post_id IN (${unique.map(() => "?").join(", ")})`)
-    .bind(...unique)
+    .prepare(`SELECT post_id, account_id FROM mentions WHERE post_id IN (SELECT value FROM json_each(?))`)
+    .bind(JSON.stringify(unique))
     .all<{ post_id: number; account_id: number }>();
   for (const r of results) out.set(r.post_id, [...(out.get(r.post_id) ?? []), r.account_id]);
   return out;
@@ -302,8 +302,8 @@ export async function listNotifications(
   const where = ["account_id = ?"];
   const params: (string | number)[] = [accountId];
   if (options.kinds?.length) {
-    where.push(`kind IN (${options.kinds.map(() => "?").join(", ")})`);
-    params.push(...options.kinds);
+    where.push(`kind IN (SELECT value FROM json_each(?))`);
+    params.push(JSON.stringify(options.kinds));
   }
   if (options.unreadOnly) where.push("read = 0");
   if (options.maxId !== undefined) {
@@ -341,8 +341,8 @@ export async function countUnreadNotifications(db: D1Database, accountId: number
 /** Marks notifications read: all of them, or only these IDs. */
 export async function markNotificationsRead(db: D1Database, accountId: number, ids?: number[]): Promise<void> {
   if (ids && !ids.length) return;
-  const filter = ids ? ` AND id IN (${ids.map(() => "?").join(", ")})` : "";
-  await db.prepare(`UPDATE notifications SET read = 1 WHERE account_id = ?${filter}`).bind(accountId, ...(ids ?? [])).run();
+  const filter = ids ? ` AND id IN (SELECT value FROM json_each(?))` : "";
+  await db.prepare(`UPDATE notifications SET read = 1 WHERE account_id = ?${filter}`).bind(accountId, ...(ids ? [JSON.stringify(ids)] : [])).run();
 }
 
 export async function dismissNotifications(db: D1Database, accountId: number, id?: number): Promise<void> {

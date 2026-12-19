@@ -122,15 +122,15 @@ export async function blockStates(
   const out = new Map<number, { blocking: boolean; muting: boolean; mutingNotifications: boolean; blockedBy: boolean }>();
   for (const id of ids) out.set(id, { blocking: false, muting: false, mutingNotifications: false, blockedBy: false });
   if (!ids.length) return out;
-  const marks = ids.map(() => "?").join(", ");
+  const list = JSON.stringify(ids);
   const [mine, theirs] = await Promise.all([
     db
-      .prepare(`SELECT target_id, kind, hide_notifications FROM account_blocks WHERE account_id = ? AND target_id IN (${marks}) AND (expires_at IS NULL OR expires_at > ?)`)
-      .bind(viewerId, ...ids, now())
+      .prepare(`SELECT target_id, kind, hide_notifications FROM account_blocks WHERE account_id = ? AND target_id IN (SELECT value FROM json_each(?)) AND (expires_at IS NULL OR expires_at > ?)`)
+      .bind(viewerId, list, now())
       .all<{ target_id: number; kind: BlockKind; hide_notifications: number }>(),
     db
-      .prepare(`SELECT account_id FROM account_blocks WHERE target_id = ? AND kind = 'block' AND account_id IN (${marks})`)
-      .bind(viewerId, ...ids)
+      .prepare(`SELECT account_id FROM account_blocks WHERE target_id = ? AND kind = 'block' AND account_id IN (SELECT value FROM json_each(?))`)
+      .bind(viewerId, list)
       .all<{ account_id: number }>(),
   ]);
   for (const r of mine.results) {

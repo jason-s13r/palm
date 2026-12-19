@@ -151,8 +151,8 @@ export async function mediaForPosts(db: D1Database, postIds: number[]): Promise<
   const out = new Map<number, Media[]>();
   if (!unique.length) return out;
   const { results } = await db
-    .prepare(`SELECT * FROM media WHERE post_id IN (${unique.map(() => "?").join(", ")}) ORDER BY post_id, position`)
-    .bind(...unique)
+    .prepare(`SELECT * FROM media WHERE post_id IN (SELECT value FROM json_each(?)) ORDER BY post_id, position`)
+    .bind(JSON.stringify(unique))
     .all<MediaRow>();
   for (const row of results) {
     const list = out.get(row.post_id!) ?? [];

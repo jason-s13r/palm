@@ -31,8 +31,8 @@ export async function pinnedIds(db: D1Database, postIds: number[]): Promise<Set<
   const unique = [...new Set(postIds)];
   if (!unique.length) return new Set();
   const { results } = await db
-    .prepare(`SELECT post_id FROM pinned_posts WHERE post_id IN (${unique.map(() => "?").join(", ")})`)
-    .bind(...unique)
+    .prepare(`SELECT post_id FROM pinned_posts WHERE post_id IN (SELECT value FROM json_each(?))`)
+    .bind(JSON.stringify(unique))
     .all<{ post_id: number }>();
   return new Set(results.map((r) => r.post_id));
 }

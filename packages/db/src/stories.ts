@@ -242,11 +242,10 @@ export async function removeEndedStories(db: D1Database, batch = 100): Promise<{
     .bind(now(), batch)
     .all<{ id: number; media_id: string | null }>();
   if (!doomed.length) return { removed: 0, mediaIds: [] };
-  const doomedMarks = doomed.map(() => "?").join(", ");
-  const doomedIds = doomed.map((r) => r.id);
+  const doomedIds = JSON.stringify(doomed.map((r) => r.id));
   await db.batch([
-    db.prepare(`DELETE FROM story_views WHERE story_id IN (${doomedMarks})`).bind(...doomedIds),
-    db.prepare(`DELETE FROM stories WHERE id IN (${doomedMarks})`).bind(...doomedIds),
+    db.prepare(`DELETE FROM story_views WHERE story_id IN (SELECT value FROM json_each(?))`).bind(doomedIds),
+    db.prepare(`DELETE FROM stories WHERE id IN (SELECT value FROM json_each(?))`).bind(doomedIds),
   ]);
   return { removed: doomed.length, mediaIds: doomed.flatMap((r) => (r.media_id ? [r.media_id] : [])) };
 }

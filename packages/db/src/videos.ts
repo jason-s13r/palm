@@ -184,8 +184,8 @@ export async function videosByPostIds(db: D1Database, ids: number[]): Promise<Ma
   const unique = [...new Set(ids)];
   if (!unique.length) return out;
   const { results } = await db
-    .prepare(`SELECT * FROM videos WHERE post_id IN (${unique.map(() => "?").join(", ")})`)
-    .bind(...unique)
+    .prepare(`SELECT * FROM videos WHERE post_id IN (SELECT value FROM json_each(?))`)
+    .bind(JSON.stringify(unique))
     .all<VideoRow>();
   for (const r of results) out.set(r.post_id, toVideo(r));
   return out;
@@ -267,8 +267,8 @@ export async function listVideos(db: D1Database, listing: VideoListing): Promise
   }
   if (listing.postIds) {
     if (!listing.postIds.length) return { total: 0, data: [] };
-    where.push(`p.id IN (${listing.postIds.map(() => "?").join(", ")})`);
-    values.push(...listing.postIds);
+    where.push(`p.id IN (SELECT value FROM json_each(?))`);
+    values.push(JSON.stringify(listing.postIds));
   }
   // Only public videos show in lists; unlisted ones are found by their link.
   if (!listing.postIds && !listing.includeUnlisted) where.push("p.visibility = 'public'");
@@ -293,9 +293,9 @@ export async function channelVideoCounts(db: D1Database, channelIds: number[]): 
   const { results } = await db
     .prepare(
       `SELECT v.channel_id AS id, COUNT(*) AS n FROM videos v JOIN posts p ON p.id = v.post_id
-       WHERE p.deleted_at IS NULL AND p.visibility = 'public' AND v.channel_id IN (${unique.map(() => "?").join(", ")}) GROUP BY v.channel_id`,
+       WHERE p.deleted_at IS NULL AND p.visibility = 'public' AND v.channel_id IN (SELECT value FROM json_each(?)) GROUP BY v.channel_id`,
     )
-    .bind(...unique)
+    .bind(JSON.stringify(unique))
     .all<{ id: number; n: number }>();
   for (const r of results) out.set(r.id, r.n);
   return out;
@@ -378,8 +378,8 @@ export async function watchPositions(db: D1Database, accountId: number, postIds:
   const unique = [...new Set(postIds)];
   if (!unique.length) return out;
   const { results } = await db
-    .prepare(`SELECT post_id, watched_to FROM video_history WHERE account_id = ? AND post_id IN (${unique.map(() => "?").join(", ")})`)
-    .bind(accountId, ...unique)
+    .prepare(`SELECT post_id, watched_to FROM video_history WHERE account_id = ? AND post_id IN (SELECT value FROM json_each(?))`)
+    .bind(accountId, JSON.stringify(unique))
     .all<{ post_id: number; watched_to: number }>();
   for (const r of results) out.set(r.post_id, r.watched_to);
   return out;

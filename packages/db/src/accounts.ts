@@ -130,8 +130,8 @@ export async function accountsByIds(db: D1Database, ids: number[]): Promise<Map<
   const unique = [...new Set(ids)];
   if (!unique.length) return new Map();
   const { results } = await db
-    .prepare(`SELECT ${COLUMNS} FROM accounts WHERE id IN (${unique.map(() => "?").join(", ")})`)
-    .bind(...unique)
+    .prepare(`SELECT ${COLUMNS} FROM accounts WHERE id IN (SELECT value FROM json_each(?))`)
+    .bind(JSON.stringify(unique))
     .all<AccountRow>();
   return new Map(results.map((r) => [r.id, toAccount(r)]));
 }

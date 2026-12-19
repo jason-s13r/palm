@@ -107,7 +107,7 @@ export async function savePoll(db: D1Database, poll: Poll): Promise<void> {
 export async function pollsFor(db: D1Database, postIds: number[]): Promise<Map<number, Poll>> {
   const unique = [...new Set(postIds)];
   if (!unique.length) return new Map();
-  const { results } = await db.prepare(`SELECT * FROM polls WHERE post_id IN (${unique.map(() => "?").join(", ")})`).bind(...unique).all<PollRow>();
+  const { results } = await db.prepare(`SELECT * FROM polls WHERE post_id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(unique)).all<PollRow>();
   return new Map(results.map((r) => [r.post_id, toPoll(r)]));
 }
 
@@ -117,8 +117,8 @@ export async function pollChoices(db: D1Database, accountId: number | null | und
   const out = new Map<number, number[]>();
   if (!accountId || !unique.length) return out;
   const { results } = await db
-    .prepare(`SELECT post_id, choice FROM poll_votes WHERE account_id = ? AND post_id IN (${unique.map(() => "?").join(", ")})`)
-    .bind(accountId, ...unique)
+    .prepare(`SELECT post_id, choice FROM poll_votes WHERE account_id = ? AND post_id IN (SELECT value FROM json_each(?))`)
+    .bind(accountId, JSON.stringify(unique))
     .all<{ post_id: number; choice: number }>();
   for (const r of results) out.set(r.post_id, [...(out.get(r.post_id) ?? []), r.choice]);
   return out;

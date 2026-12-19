@@ -109,7 +109,7 @@ export async function listThreadPosts(db: D1Database, listing: PostListing): Pro
   if (listing.query) bind("(p.title LIKE ? OR p.content_source LIKE ?)", `%${listing.query}%`, `%${listing.query}%`);
   if (listing.ids) {
     if (!listing.ids.length) return [];
-    bind(`p.id IN (${listing.ids.map(() => "?").join(", ")})`, ...listing.ids);
+    bind(`p.id IN (SELECT value FROM json_each(?))`, JSON.stringify(listing.ids));
   }
   const order = {
     new: "p.id DESC",
@@ -195,7 +195,7 @@ export async function listThreadComments(db: D1Database, listing: CommentListing
   }
   if (listing.ids) {
     if (!listing.ids.length) return [];
-    bind(`p.id IN (${listing.ids.map(() => "?").join(", ")})`, ...listing.ids);
+    bind(`p.id IN (SELECT value FROM json_each(?))`, JSON.stringify(listing.ids));
   }
   const order = {
     new: "p.id DESC",
@@ -344,7 +344,7 @@ export async function listStatusPosts(db: D1Database, listing: StatusListing): P
   };
   if (listing.authorIds) {
     if (!listing.authorIds.length) return [];
-    bind(`p.account_id IN (${listing.authorIds.map(() => "?").join(", ")})`, ...listing.authorIds);
+    bind(`p.account_id IN (SELECT value FROM json_each(?))`, JSON.stringify(listing.authorIds));
   }
   const followed = "p.account_id IN (SELECT target_id FROM account_follows WHERE account_id = ? AND state = 'accepted' AND mastodon = 1)";
   const subscribed = "p.account_id IN (SELECT target_id FROM account_follows WHERE account_id = ? AND state = 'accepted' AND lemmy = 1)";
@@ -356,7 +356,7 @@ export async function listStatusPosts(db: D1Database, listing: StatusListing): P
   if (any.length) bind(`(${any.map(([sql]) => sql).join(" OR ")})`, ...any.map(([, value]) => value));
   if (listing.ids) {
     if (!listing.ids.length) return [];
-    bind(`p.id IN (${listing.ids.map(() => "?").join(", ")})`, ...listing.ids);
+    bind(`p.id IN (SELECT value FROM json_each(?))`, JSON.stringify(listing.ids));
   }
   const order = {
     new: "p.id DESC",

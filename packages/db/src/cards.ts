@@ -12,8 +12,8 @@ export async function cardsFor(db: D1Database, urls: string[]): Promise<Map<stri
   const out = new Map<string, LinkCard>();
   if (!unique.length) return out;
   const { results } = await db
-    .prepare(`SELECT url, title, description, image, provider FROM link_cards WHERE url IN (${unique.map(() => "?").join(", ")})`)
-    .bind(...unique)
+    .prepare(`SELECT url, title, description, image, provider FROM link_cards WHERE url IN (SELECT value FROM json_each(?))`)
+    .bind(JSON.stringify(unique))
     .all<LinkCard>();
   for (const r of results) if (r.title || r.image) out.set(r.url, r);
   return out;

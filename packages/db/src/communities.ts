@@ -130,8 +130,8 @@ export async function communitiesByIds(db: D1Database, ids: number[]): Promise<M
   const unique = [...new Set(ids)];
   if (!unique.length) return new Map();
   const { results } = await db
-    .prepare(`SELECT * FROM communities WHERE id IN (${unique.map(() => "?").join(", ")})`)
-    .bind(...unique)
+    .prepare(`SELECT * FROM communities WHERE id IN (SELECT value FROM json_each(?))`)
+    .bind(JSON.stringify(unique))
     .all<CommunityRow>();
   return new Map(results.map((r) => [r.id, toCommunity(r)]));
 }
@@ -169,8 +169,8 @@ export async function listCommunities(db: D1Database, listing: CommunityListing)
   }
   if (listing.ids) {
     if (!listing.ids.length) return [];
-    where.push(`c.id IN (${listing.ids.map(() => "?").join(", ")})`);
-    params.push(...listing.ids);
+    where.push(`c.id IN (SELECT value FROM json_each(?))`);
+    params.push(JSON.stringify(listing.ids));
   }
   if (listing.query) {
     where.push("(c.name LIKE ? OR c.title LIKE ?)");

@@ -41,8 +41,8 @@ export async function isBlockedHost(db: D1Database, host: string): Promise<boole
   const candidates = parts.map((_, i) => parts.slice(i).join(".")).filter((d) => d.includes("."));
   if (!candidates.length) return false;
   const row = await db
-    .prepare(`SELECT 1 AS x FROM blocked_domains WHERE domain IN (${candidates.map(() => "?").join(", ")}) LIMIT 1`)
-    .bind(...candidates)
+    .prepare(`SELECT 1 AS x FROM blocked_domains WHERE domain IN (SELECT value FROM json_each(?)) LIMIT 1`)
+    .bind(JSON.stringify(candidates))
     .first();
   return row !== null;
 }
@@ -54,7 +54,7 @@ export async function isBlockedHost(db: D1Database, host: string): Promise<boole
 export async function setBlockedDomains(db: D1Database, domains: string[]): Promise<void> {
   const wanted = [...new Set(domains.map((d) => d.trim().toLowerCase()).filter((d) => /^[a-z0-9.-]+\.[a-z]{2,}$/.test(d)))];
   const current = new Set(await blockedDomains(db));
-  const statements = [db.prepare(`DELETE FROM blocked_domains WHERE domain NOT IN (${wanted.map(() => "?").join(", ") || "''"})`).bind(...wanted)];
+  const statements = [db.prepare(`DELETE FROM blocked_domains WHERE domain NOT IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(wanted))];
   for (const domain of wanted) {
     if (current.has(domain)) continue;
     statements.push(db.prepare("INSERT INTO blocked_domains (domain, created_at) VALUES (?, ?)").bind(domain, now()));

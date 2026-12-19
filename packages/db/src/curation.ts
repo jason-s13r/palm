@@ -204,10 +204,10 @@ export async function setPostMarks(db: D1Database, accountId: number, postIds: n
 export async function postMarks(db: D1Database, accountId: number | null | undefined, postIds: number[]): Promise<{ read: Set<number>; hidden: Set<number> }> {
   const unique = [...new Set(postIds)];
   if (!accountId || !unique.length) return { read: new Set(), hidden: new Set() };
-  const marks = unique.map(() => "?").join(", ");
+  const list = JSON.stringify(unique);
   const [read, hidden] = await db.batch<{ post_id: number }>([
-    db.prepare(`SELECT post_id FROM post_reads WHERE account_id = ? AND post_id IN (${marks})`).bind(accountId, ...unique),
-    db.prepare(`SELECT post_id FROM post_hides WHERE account_id = ? AND post_id IN (${marks})`).bind(accountId, ...unique),
+    db.prepare(`SELECT post_id FROM post_reads WHERE account_id = ? AND post_id IN (SELECT value FROM json_each(?))`).bind(accountId, list),
+    db.prepare(`SELECT post_id FROM post_hides WHERE account_id = ? AND post_id IN (SELECT value FROM json_each(?))`).bind(accountId, list),
   ]);
   return { read: new Set(read!.results.map((r) => r.post_id)), hidden: new Set(hidden!.results.map((r) => r.post_id)) };
 }

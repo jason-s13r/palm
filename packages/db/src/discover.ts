@@ -114,9 +114,9 @@ export async function latestLikers(
     .prepare(
       `SELECT v.post_id, v.account_id, COUNT(*) OVER (PARTITION BY v.post_id) AS total,
               ROW_NUMBER() OVER (PARTITION BY v.post_id ORDER BY v.created_at DESC) AS n
-       FROM votes v WHERE v.score = 1 AND v.post_id IN (${unique.map(() => "?").join(", ")})`,
+       FROM votes v WHERE v.score = 1 AND v.post_id IN (SELECT value FROM json_each(?))`,
     )
-    .bind(...unique)
+    .bind(JSON.stringify(unique))
     .all<{ post_id: number; account_id: number; total: number; n: number }>();
   for (const r of results) if (r.n === 1) out.set(r.post_id, { accountId: r.account_id, total: r.total });
   return out;

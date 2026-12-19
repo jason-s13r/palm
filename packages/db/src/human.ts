@@ -71,9 +71,9 @@ export async function localVouches(db: D1Database, domain: string, sites: string
     .prepare(
       `SELECT lower(a.username) AS name, v.url FROM accounts a LEFT JOIN human_vouches v ON v.account_id = a.id
        WHERE a.ap_id IS NULL AND a.banned_at IS NULL AND (a.actor_type IS NULL OR a.actor_type != 'Service')
-         AND lower(a.username) IN (${list.map(() => "?").join(",")})`,
+         AND lower(a.username) IN (SELECT value FROM json_each(?))`,
     )
-    .bind(...list)
+    .bind(JSON.stringify(list))
     .all<{ name: string; url: string | null }>();
   for (const r of results) {
     const site = names.get(r.name)!;
@@ -94,8 +94,8 @@ export async function humanDocs(db: D1Database, sites: string[]): Promise<Map<st
   for (let i = 0; i < sites.length; i += 50) {
     const chunk = sites.slice(i, i + 50);
     const { results } = await db
-      .prepare(`SELECT url, vouches, fetched_at FROM human_docs WHERE url IN (${chunk.map(() => "?").join(",")})`)
-      .bind(...chunk)
+      .prepare(`SELECT url, vouches, fetched_at FROM human_docs WHERE url IN (SELECT value FROM json_each(?))`)
+      .bind(JSON.stringify(chunk))
       .all<{ url: string; vouches: string | null; fetched_at: number }>();
     for (const r of results) out.set(r.url, { vouches: r.vouches ? (JSON.parse(r.vouches) as string[]) : null, fetchedAt: r.fetched_at });
   }

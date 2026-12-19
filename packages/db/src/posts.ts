@@ -476,8 +476,8 @@ export async function postsByIds(db: D1Database, ids: number[]): Promise<Map<num
   const unique = [...new Set(ids)];
   if (!unique.length) return new Map();
   const { results } = await db
-    .prepare(`SELECT * FROM posts WHERE deleted_at IS NULL AND id IN (${unique.map(() => "?").join(", ")})`)
-    .bind(...unique)
+    .prepare(`SELECT * FROM posts WHERE deleted_at IS NULL AND id IN (SELECT value FROM json_each(?))`)
+    .bind(JSON.stringify(unique))
     .all<PostRow>();
   return new Map(results.map((r) => [r.id, toPost(r)]));
 }
@@ -494,8 +494,8 @@ export async function tagsFor(db: D1Database, postIds: number[]): Promise<Map<nu
   const unique = [...new Set(postIds)];
   if (!unique.length) return out;
   const { results } = await db
-    .prepare(`SELECT post_id, tag FROM post_tags WHERE post_id IN (${unique.map(() => "?").join(", ")})`)
-    .bind(...unique)
+    .prepare(`SELECT post_id, tag FROM post_tags WHERE post_id IN (SELECT value FROM json_each(?))`)
+    .bind(JSON.stringify(unique))
     .all<{ post_id: number; tag: string }>();
   for (const r of results) out.set(r.post_id, [...(out.get(r.post_id) ?? []), r.tag]);
   return out;
@@ -558,9 +558,9 @@ export async function accountCounts(
          (SELECT MAX(created_at) FROM posts p WHERE p.account_id = a.id AND p.deleted_at IS NULL) AS last_at,
          (SELECT COUNT(*) FROM followers f WHERE f.account_id = a.id AND f.pending = 0) AS followers,
          (SELECT COUNT(*) FROM account_follows f WHERE f.account_id = a.id AND f.state = 'accepted' AND f.mastodon = 1) AS following
-       FROM accounts a WHERE a.id IN (${ids.map(() => "?").join(", ")})`,
+       FROM accounts a WHERE a.id IN (SELECT value FROM json_each(?))`,
     )
-    .bind(...ids)
+    .bind(JSON.stringify(ids))
     .all<{ id: number; statuses: number; last_at: number | null; followers: number; following: number }>();
   for (const r of results) out.set(r.id, { statuses: r.statuses, followers: r.followers, following: r.following, lastStatusAt: r.last_at });
   return out;
@@ -573,8 +573,8 @@ export async function postIdsByApIds(db: D1Database, apIds: string[]): Promise<M
   for (let i = 0; i < apIds.length; i += 90) {
     const chunk = apIds.slice(i, i + 90);
     const { results } = await db
-      .prepare(`SELECT id, ap_id FROM posts WHERE ap_id IN (${chunk.map(() => "?").join(", ")})`)
-      .bind(...chunk)
+      .prepare(`SELECT id, ap_id FROM posts WHERE ap_id IN (SELECT value FROM json_each(?))`)
+      .bind(JSON.stringify(chunk))
       .all<{ id: number; ap_id: string }>();
     for (const r of results) out.set(r.ap_id, r.id);
   }
@@ -626,9 +626,9 @@ export async function postReactions(db: D1Database, postIds: number[], actor: st
   const { results } = await db
     .prepare(
       `SELECT post_id, emoji, MAX(emoji_url) AS url, COUNT(*) AS n, MAX(actor = ?) AS me FROM post_reactions
-       WHERE post_id IN (${ids.map(() => "?").join(", ")}) GROUP BY post_id, emoji ORDER BY MIN(created_at)`,
+       WHERE post_id IN (SELECT value FROM json_each(?)) GROUP BY post_id, emoji ORDER BY MIN(created_at)`,
     )
-    .bind(actor ?? "", ...ids)
+    .bind(actor ?? "", JSON.stringify(ids))
     .all<{ post_id: number; emoji: string; url: string | null; n: number; me: number }>();
   for (const r of results) out.set(r.post_id, [...(out.get(r.post_id) ?? []), { emoji: r.emoji, url: r.url, count: r.n, me: r.me === 1 }]);
   return out;

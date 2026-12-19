@@ -133,4 +133,32 @@ describe("Community moderation", () => {
     expect(await names("")).toEqual(expect.arrayContaining(["gardening_here", "gardening_far"]));
     expect(await names("&listing_type=Local")).toEqual(["gardening_here"]);
   });
+
+  it("answers a thread of more comments, by more people, than D1 binds in one query", async () => {
+    const mod = await lemmyUser("bigthread");
+    await spareKeys();
+    const community = await (await mod.call("POST", "/community", { name: "bigthread_c", title: "Big thread" })).json<{ community_view: { community: { id: number } } }>();
+    const post = await (await mod.call("POST", "/post", { name: "Lots", community_id: community.community_view.community.id })).json<{ post_view: { post: { id: number } } }>();
+    const postId = post.post_view.post.id;
+    const root = await db.prepare("SELECT community_id FROM posts WHERE id = ?").bind(postId).first<{ community_id: number }>();
+    // 150 comments from 150 other servers' people, written straight into D1.
+    const statements = [];
+    for (let i = 0; i < 150; i++) {
+      statements.push(
+        db.prepare("INSERT INTO accounts (domain, username, created_at, ap_id, inbox, fetched_at) VALUES (?, 'c', 1, ?, ?, 1)").bind(`big${i}.test`, `https://big${i}.test/u/c`, `https://big${i}.test/inbox`),
+        db
+          .prepare(
+            `INSERT INTO posts (account_id, content_source, content_html, visibility, created_at, community_id, root_id, parent_id, path, ap_id)
+             VALUES ((SELECT id FROM accounts WHERE ap_id = ?), 'hi', '<p>hi</p>', 'public', ?, ?, ?, ?, '0', ?)`,
+          )
+          .bind(`https://big${i}.test/u/c`, 10 + i, root!.community_id, postId, postId, `https://big${i}.test/comment/${i}`),
+      );
+    }
+    await db.batch(statements);
+    for (const q of ["max_depth=8", "limit=50"]) {
+      const res = await mod.call("GET", `/comment/list?post_id=${postId}&${q}`);
+      expect(res.status, q).toBe(200);
+      expect((await res.json<{ comments: unknown[] }>()).comments.length).toBeGreaterThanOrEqual(50);
+    }
+  });
 });

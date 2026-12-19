@@ -842,7 +842,7 @@ export async function chatMessageByApId(db: D1Database, apId: string): Promise<C
 export async function chatMessagesByIds(db: D1Database, ids: number[]): Promise<Map<number, ChatMessage>> {
   if (!ids.length) return new Map();
   const unique = [...new Set(ids)];
-  const { results } = await db.prepare(`SELECT * FROM chat_messages WHERE id IN (${unique.map(() => "?").join(", ")})`).bind(...unique).all<MessageRow>();
+  const { results } = await db.prepare(`SELECT * FROM chat_messages WHERE id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(unique)).all<MessageRow>();
   return new Map(results.map((r) => [r.id, toMessage(r)]));
 }
 
@@ -891,10 +891,10 @@ export async function lastChatMessages(db: D1Database, channelIds: number[]): Pr
   const { results } = await db
     .prepare(
       `SELECT m.* FROM chat_messages m
-       JOIN (SELECT channel_id, MAX(id) AS id FROM chat_messages WHERE thread_id IS NULL AND channel_id IN (${channelIds.map(() => "?").join(", ")}) GROUP BY channel_id) last
+       JOIN (SELECT channel_id, MAX(id) AS id FROM chat_messages WHERE thread_id IS NULL AND channel_id IN (SELECT value FROM json_each(?)) GROUP BY channel_id) last
        ON last.id = m.id`,
     )
-    .bind(...channelIds)
+    .bind(JSON.stringify(channelIds))
     .all<MessageRow>();
   return new Map(results.map((r) => [r.channel_id, toMessage(r)]));
 }
@@ -933,10 +933,10 @@ export async function chatReactionsFor(db: D1Database, messageIds: number[], me:
   const { results } = await db
     .prepare(
       `SELECT message_id, emoji, COUNT(*) AS n, MAX(account_id = ?) AS mine, MIN(created_at) AS first
-       FROM chat_reactions WHERE message_id IN (${messageIds.map(() => "?").join(", ")})
+       FROM chat_reactions WHERE message_id IN (SELECT value FROM json_each(?))
        GROUP BY message_id, emoji ORDER BY first`,
     )
-    .bind(me ?? -1, ...messageIds)
+    .bind(me ?? -1, JSON.stringify(messageIds))
     .all<{ message_id: number; emoji: string; n: number; mine: number }>();
   for (const r of results) {
     const list = out.get(r.message_id) ?? [];
@@ -995,8 +995,8 @@ export async function chatMentionedIds(db: D1Database, messageIds: number[]): Pr
   const out = new Map<number, number[]>();
   if (!messageIds.length) return out;
   const { results } = await db
-    .prepare(`SELECT message_id, account_id FROM chat_mentions WHERE message_id IN (${messageIds.map(() => "?").join(", ")})`)
-    .bind(...messageIds)
+    .prepare(`SELECT message_id, account_id FROM chat_mentions WHERE message_id IN (SELECT value FROM json_each(?))`)
+    .bind(JSON.stringify(messageIds))
     .all<{ message_id: number; account_id: number }>();
   for (const r of results) out.set(r.message_id, [...(out.get(r.message_id) ?? []), r.account_id]);
   return out;
@@ -1084,9 +1084,9 @@ export async function chatThreadsFor(db: D1Database, parentIds: number[]): Promi
     .prepare(
       `SELECT t.*, (SELECT COUNT(*) FROM chat_messages m WHERE m.thread_id = t.id AND m.deleted = 0) AS n,
               (SELECT MAX(created_at) FROM chat_messages m WHERE m.thread_id = t.id) AS last_at
-       FROM chat_threads t WHERE t.parent_id IN (${parentIds.map(() => "?").join(", ")})`,
+       FROM chat_threads t WHERE t.parent_id IN (SELECT value FROM json_each(?))`,
     )
-    .bind(...parentIds)
+    .bind(JSON.stringify(parentIds))
     .all<ThreadRow & { n: number; last_at: number | null }>();
   for (const r of results) if (r.parent_id !== null) out.set(r.parent_id, { thread: toThread(r), count: r.n, lastAt: r.last_at });
   return out;
@@ -1133,8 +1133,8 @@ export async function chatPollChoices(db: D1Database, messageIds: number[], acco
   const out = new Map<number, number[]>();
   if (!messageIds.length) return out;
   const { results } = await db
-    .prepare(`SELECT message_id, choice FROM chat_poll_votes WHERE account_id = ? AND message_id IN (${messageIds.map(() => "?").join(", ")})`)
-    .bind(accountId, ...messageIds)
+    .prepare(`SELECT message_id, choice FROM chat_poll_votes WHERE account_id = ? AND message_id IN (SELECT value FROM json_each(?))`)
+    .bind(accountId, JSON.stringify(messageIds))
     .all<{ message_id: number; choice: number }>();
   for (const r of results) out.set(r.message_id, [...(out.get(r.message_id) ?? []), r.choice]);
   return out;
@@ -1195,17 +1195,17 @@ export async function visibleChannelIds(db: D1Database, accountId: number, chann
   const closed = channels.filter((c) => c.private && !isAdmin).map((c) => c.id);
   if (closed.length) {
     const { results } = await db
-      .prepare(`SELECT channel_id FROM chat_channel_members WHERE account_id = ? AND channel_id IN (${closed.map(() => "?").join(", ")})`)
-      .bind(accountId, ...closed)
+      .prepare(`SELECT channel_id FROM chat_channel_members WHERE account_id = ? AND channel_id IN (SELECT value FROM json_each(?))`)
+      .bind(accountId, JSON.stringify(closed))
       .all<{ channel_id: number }>();
     for (const r of results) out.add(r.channel_id);
     // And the channels opened to a role they hold.
     const byRole = await db
       .prepare(
         `SELECT DISTINCT cr.channel_id FROM chat_channel_roles cr JOIN chat_member_roles mr ON mr.role_id = cr.role_id
-         WHERE mr.account_id = ? AND cr.channel_id IN (${closed.map(() => "?").join(", ")})`,
+         WHERE mr.account_id = ? AND cr.channel_id IN (SELECT value FROM json_each(?))`,
       )
-      .bind(accountId, ...closed)
+      .bind(accountId, JSON.stringify(closed))
       .all<{ channel_id: number }>();
     for (const r of byRole.results) out.add(r.channel_id);
   }
@@ -1450,10 +1450,10 @@ export async function replaceChatRoles(db: D1Database, serverId: number, roles: 
 
 /** Each member's roles in a group, by account. */
 export async function chatMemberRoleIds(db: D1Database, serverId: number, accountIds?: number[]): Promise<Map<number, number[]>> {
-  const filter = accountIds?.length ? ` AND account_id IN (${accountIds.map(() => "?").join(", ")})` : "";
+  const filter = accountIds?.length ? ` AND account_id IN (SELECT value FROM json_each(?))` : "";
   const { results } = await db
     .prepare(`SELECT account_id, role_id FROM chat_member_roles WHERE server_id = ?${filter}`)
-    .bind(serverId, ...(accountIds ?? []))
+    .bind(serverId, ...(accountIds?.length ? [JSON.stringify(accountIds)] : []))
     .all<{ account_id: number; role_id: number }>();
   const out = new Map<number, number[]>();
   for (const r of results) out.set(r.account_id, [...(out.get(r.account_id) ?? []), r.role_id]);
@@ -1545,8 +1545,8 @@ export async function chatDevicesOf(db: D1Database, accountIds: number[]): Promi
   if (!accountIds.length) return [];
   const ids = [...new Set(accountIds)];
   const { results } = await db
-    .prepare(`SELECT * FROM chat_devices WHERE revoked = 0 AND account_id IN (${ids.map(() => "?").join(", ")}) ORDER BY id`)
-    .bind(...ids)
+    .prepare(`SELECT * FROM chat_devices WHERE revoked = 0 AND account_id IN (SELECT value FROM json_each(?)) ORDER BY id`)
+    .bind(JSON.stringify(ids))
     .all<DeviceRow>();
   return results.map(toDevice);
 }
@@ -1554,7 +1554,7 @@ export async function chatDevicesOf(db: D1Database, accountIds: number[]): Promi
 export async function chatDevicesByIds(db: D1Database, ids: number[]): Promise<Map<number, ChatDevice>> {
   if (!ids.length) return new Map();
   const unique = [...new Set(ids)];
-  const { results } = await db.prepare(`SELECT * FROM chat_devices WHERE id IN (${unique.map(() => "?").join(", ")})`).bind(...unique).all<DeviceRow>();
+  const { results } = await db.prepare(`SELECT * FROM chat_devices WHERE id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(unique)).all<DeviceRow>();
   return new Map(results.map((r) => [r.id, toDevice(r)]));
 }
 
@@ -1603,10 +1603,10 @@ export async function putChatKeyShares(db: D1Database, shares: ChatKeyShare[]): 
 /** The keys wrapped for a device, for the sessions asked about (or all of a channel's). */
 export async function chatKeySharesFor(db: D1Database, deviceId: number, q: { sessions?: string[]; channelId?: number }): Promise<ChatKeyShare[]> {
   const sessions = (q.sessions ?? []).slice(0, 200);
-  const where = sessions.length ? `session IN (${sessions.map(() => "?").join(", ")})` : "channel_id = ?";
+  const where = sessions.length ? `session IN (SELECT value FROM json_each(?))` : "channel_id = ?";
   const { results } = await db
     .prepare(`SELECT * FROM chat_key_shares WHERE device_id = ? AND ${where} ORDER BY created_at DESC LIMIT 500`)
-    .bind(deviceId, ...(sessions.length ? sessions : [q.channelId ?? -1]))
+    .bind(deviceId, sessions.length ? JSON.stringify(sessions) : (q.channelId ?? -1))
     .all<{ session: string; channel_id: number; device_id: number; from_device: number; wrapped: string }>();
   return results.map((r) => ({ session: r.session, channelId: r.channel_id, deviceId: r.device_id, fromDevice: r.from_device, wrapped: r.wrapped }));
 }
@@ -1630,9 +1630,9 @@ export async function chatKeyRequestsFor(
     .prepare(
       `SELECT r.session, r.channel_id, r.device_id FROM chat_key_requests r
        JOIN chat_key_shares k ON k.session = r.session AND k.device_id = ?
-       WHERE r.channel_id IN (${channelIds.map(() => "?").join(", ")}) AND r.device_id != ? LIMIT 200`,
+       WHERE r.channel_id IN (SELECT value FROM json_each(?)) AND r.device_id != ? LIMIT 200`,
     )
-    .bind(holderDevice, ...channelIds, holderDevice)
+    .bind(holderDevice, JSON.stringify(channelIds), holderDevice)
     .all<{ session: string; channel_id: number; device_id: number }>();
   return results.map((r) => ({ session: r.session, channelId: r.channel_id, deviceId: r.device_id }));
 }

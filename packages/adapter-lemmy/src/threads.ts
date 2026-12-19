@@ -202,8 +202,8 @@ async function contextFor(c: C, items: Placed[]) {
     followStates(db, viewer?.id ?? null),
     communityIds.length
       ? db
-          .prepare(`SELECT community_id, account_id FROM community_mods WHERE community_id IN (${communityIds.map(() => "?").join(", ")})`)
-          .bind(...communityIds)
+          .prepare(`SELECT community_id, account_id FROM community_mods WHERE community_id IN (SELECT value FROM json_each(?))`)
+          .bind(JSON.stringify(communityIds))
           .all<{ community_id: number; account_id: number }>()
           .then((r) => new Set(r.results.map((m) => `${m.community_id}:${m.account_id}`)))
       : Promise.resolve(new Set<string>()),
