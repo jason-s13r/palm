@@ -1,3 +1,26 @@
+<script lang="ts" module>
+  import { readSaved, save } from "../lib/saved.ts";
+  import type { LCommentView as CachedComment, LCommunityView as CachedCommunity, LPostView as CachedPost, PTVideo as CachedVideo } from "../lib/api.ts";
+
+  type Seen = { view: CachedPost | null; community: CachedCommunity | null; video: CachedVideo | null; comments: CachedComment[]; highlight?: number };
+
+  /**
+   * Threads opened before: this visit's in memory, and the last 50 in the
+   * browser (lib/saved.ts). One opened again shows at once, and the fresh copy
+   * replaces it when it comes; when palm can't be reached, the copy stays.
+   */
+  const opened = new Map<string, Seen>();
+  function keep(key: string, entry: Seen) {
+    opened.delete(key);
+    opened.set(key, entry);
+    while (opened.size > 30) opened.delete(opened.keys().next().value!);
+    void save(`thread:${key}`, entry);
+  }
+  async function recall(key: string): Promise<Seen | undefined> {
+    return opened.get(key) ?? (await readSaved<Seen>(`thread:${key}`));
+  }
+</script>
+
 <script lang="ts">
   import Editor from "../components/Editor.svelte";
   import { lightbox } from "../lib/lightbox.svelte.ts";
@@ -9,7 +32,7 @@
   import Edited from "../components/Edited.svelte";
   import ItemMenu from "../components/ItemMenu.svelte";
   import VideoCard from "../components/VideoCard.svelte";
-  import { acctOf, ago, count, isImageLink, lemmy, peertube, type LCommentView, type LCommunityView, type LPostView, type PTVideo } from "../lib/api.ts";
+  import { acctOf, ago, count, isImageLink, lemmy, peertube, type LCommentView, type LCommunityView, type LPostView, type PTVideo, ApiError } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { fromLemmyPost, player, videoSpot, type Playable } from "../lib/player.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
@@ -39,9 +62,20 @@
   async function load() {
     error = "";
     remoteLink = null;
-    view = null;
-    video = null;
-    comments = [];
+    // Per person: votes and saves in a copy are the viewer's.
+    const which = commentId ? `c${commentId}` : `p${id}`;
+    const key = `${auth.current?.id ?? "-"}:${which}`;
+    const seen = await recall(key);
+    // Moved on to another thread while the copy was read.
+    if ((commentId ? `c${commentId}` : `p${id}`) !== which) return;
+    if (seen) {
+      ({ view, community, video, comments } = seen);
+      highlight = seen.highlight;
+    } else {
+      view = null;
+      video = null;
+      comments = [];
+    }
     try {
       let postId = id;
       if (commentId) {
@@ -77,6 +111,7 @@
           .then((x) => (channelVideos = x.data.filter((c) => c.id !== vid.id)), () => undefined);
       }
       await loadComments(postId!);
+      if (view || video) keep(key, { view, community, video, comments, ...(highlight ? { highlight } : {}) });
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
@@ -84,6 +119,8 @@
 
   let commentsLoading = $state(false);
   let commentsFailed = $state(false);
+  /** Why the last read of the comments failed, as palm said. */
+  let commentsError = $state("");
 
   /**
    * Another server's thread: palm fetches its comments from their origin when it's
@@ -98,7 +135,7 @@
     for (const wait of [0, 2500, 5000, 10000]) {
       if (wait) await new Promise((r) => setTimeout(r, wait));
       if (String(view?.post.id ?? video?.id) !== postId) return;
-      const res = await lemmy.comments(postId, sort).catch(() => null);
+      const res = await lemmy.comments(postId, sort).catch((e: unknown) => ((commentsError = e instanceof ApiError ? `${e.status} ${e.message}` : e instanceof Error ? e.message : String(e)), null));
       if (res) got = res.comments;
       // Enough, or it's palm's own post (nothing to fetch): done.
       if (got && (got.length >= expected() || view?.post.local)) break;
@@ -329,7 +366,7 @@
       <p class="muted">Sign in to comment. <button class="btn" onclick={() => beginSignIn()}>Sign in</button></p>
     {/if}
     <div class="bar meta">
-      <span>{comments.length} comments{#if commentsLoading && comments.length < (view?.counts.comments ?? 0)} · loading more…{/if}{#if commentsFailed} · <button class="retry" onclick={() => loadComments(String(view?.post.id ?? video?.id))}>couldn't load, retry</button>{/if}</span>
+      <span>{comments.length} comments{#if commentsLoading && comments.length < (view?.counts.comments ?? 0)} · loading more…{/if}{#if commentsFailed} · <button class="retry" title={commentsError} onclick={() => loadComments(String(view?.post.id ?? video?.id))}>couldn't load{comments.length ? " new ones" : ""}{commentsError ? ` (${commentsError.slice(0, 60)})` : ""}, retry</button>{/if}</span>
       <span class="grow"></span>
       sort:
       {#each ["Top", "New", "Old"] as s (s)}

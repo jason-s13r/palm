@@ -480,12 +480,11 @@ export function activitySink(ctx: RequestContext): ActivitySink {
     resolveChatServer(query, asAccountId) {
       return resolveChatServer(ctx, query, asAccountId);
     },
-    async backfillThread(postId) {
+    async backfillThread(postId, options) {
       const { people } = await contextsFor(ctx);
-      await waitAWhile(
-        ctx,
-        backfillThread(people, postId).catch((error: unknown) => logProblem("thread_backfill_failed", { postId, error: String(error) })),
-      );
+      const work = backfillThread(people, postId).catch((error: unknown) => logProblem("thread_backfill_failed", { postId, error: String(error) }));
+      if (options?.wait === false) ctx.waitUntil(work);
+      else await waitAWhile(ctx, work);
     },
     async backfillProfile(accountId) {
       const { people } = await contextsFor(ctx);

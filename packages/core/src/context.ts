@@ -131,7 +131,8 @@ export interface ActivitySink {
    * Fills in a remote post's comments from its own server, for a thread
    * someone here has opened. Does nothing if palm did so recently.
    */
-  backfillThread(postId: number): Promise<void>;
+  /** wait false: answer with what palm has and fetch after the response (it already holds some of the thread). */
+  backfillThread(postId: number, options?: { wait?: boolean }): Promise<void>;
   /**
    * Finds a chat server on another instance by its handle (`name@host`), its
    * Group's URL or an invite link, and keeps a copy of it. `invite` is the

@@ -778,7 +778,11 @@ threadRoutes.get("/api/v3/comment/list", async (c) => {
   const postId = int(c.req.query("post_id"));
   if (postId !== undefined && !c.req.query("page_cursor") && (int(c.req.query("page")) ?? 1) === 1) {
     const root = await postByIdAny(c.env.bindings.DB, postId);
-    if (root?.apId) await c.env.activities.backfillThread(root.id);
+    if (root?.apId) {
+      // With some of the thread here already, answer at once; the rest arrives for the next look.
+      const held = await c.env.bindings.DB.prepare("SELECT 1 AS x FROM posts WHERE root_id = ? AND deleted_at IS NULL LIMIT 1").bind(root.id).first();
+      await c.env.activities.backfillThread(root.id, { wait: !held });
+    }
   }
   const sort = threadSort(c.req.query("sort") === "Hot" ? "Top" : c.req.query("sort"));
   // Under a status, the replies, threaded by what they reply to.

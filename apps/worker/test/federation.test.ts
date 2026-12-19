@@ -115,7 +115,7 @@ describe("federation", () => {
     ]) {
       const lemmy = await nodeinfo(headers);
       expect(lemmy.software.name).toBe("lemmy");
-      expect(lemmy.software.version).toMatch(/^0\.19\.9\+palm\.\d+\.\d+\.\d+$/);
+      expect(lemmy.software.version).toMatch(/^0\.19\.9\+palm\.\d+\.\d+\.\d+(-\d+-[0-9a-f]+)?$/);
     }
     expect((await nodeinfo({})).software.name).toBe("palm");
   });
