@@ -1468,6 +1468,46 @@ ALTER TABLE post_edits ADD COLUMN link_url TEXT
 CREATE INDEX IF NOT EXISTS posts_link_url ON posts (link_url, id) WHERE link_url IS NOT NULL AND root_id IS NULL
 `,
   },
+  {
+    version: 51,
+    name: "vote totals on posts",
+    // Up and down votes (votes and remote_votes together) kept on each post by
+    // triggers, so lists read one row per post instead of every vote.
+    sql: `
+ALTER TABLE posts ADD COLUMN vote_up INTEGER NOT NULL DEFAULT 0
+;
+ALTER TABLE posts ADD COLUMN vote_down INTEGER NOT NULL DEFAULT 0
+;
+UPDATE posts SET
+  vote_up = (SELECT COUNT(*) FROM votes v WHERE v.post_id = posts.id AND v.score = 1) + (SELECT COUNT(*) FROM remote_votes r WHERE r.post_id = posts.id AND r.score = 1),
+  vote_down = (SELECT COUNT(*) FROM votes v WHERE v.post_id = posts.id AND v.score = -1) + (SELECT COUNT(*) FROM remote_votes r WHERE r.post_id = posts.id AND r.score = -1)
+WHERE id IN (SELECT post_id FROM votes UNION SELECT post_id FROM remote_votes)
+;
+CREATE TRIGGER IF NOT EXISTS votes_tally_insert AFTER INSERT ON votes BEGIN
+  UPDATE posts SET vote_up = vote_up + (NEW.score = 1), vote_down = vote_down + (NEW.score = -1) WHERE id = NEW.post_id;
+END
+;
+CREATE TRIGGER IF NOT EXISTS votes_tally_delete AFTER DELETE ON votes BEGIN
+  UPDATE posts SET vote_up = vote_up - (OLD.score = 1), vote_down = vote_down - (OLD.score = -1) WHERE id = OLD.post_id;
+END
+;
+CREATE TRIGGER IF NOT EXISTS votes_tally_update AFTER UPDATE OF score ON votes BEGIN
+  UPDATE posts SET vote_up = vote_up - (OLD.score = 1) + (NEW.score = 1), vote_down = vote_down - (OLD.score = -1) + (NEW.score = -1) WHERE id = NEW.post_id;
+END
+;
+CREATE TRIGGER IF NOT EXISTS remote_votes_tally_insert AFTER INSERT ON remote_votes BEGIN
+  UPDATE posts SET vote_up = vote_up + (NEW.score = 1), vote_down = vote_down + (NEW.score = -1) WHERE id = NEW.post_id;
+END
+;
+CREATE TRIGGER IF NOT EXISTS remote_votes_tally_delete AFTER DELETE ON remote_votes BEGIN
+  UPDATE posts SET vote_up = vote_up - (OLD.score = 1), vote_down = vote_down - (OLD.score = -1) WHERE id = OLD.post_id;
+END
+;
+CREATE TRIGGER IF NOT EXISTS remote_votes_tally_update AFTER UPDATE OF score ON remote_votes BEGIN
+  UPDATE posts SET vote_up = vote_up - (OLD.score = 1) + (NEW.score = 1), vote_down = vote_down - (OLD.score = -1) + (NEW.score = -1) WHERE id = NEW.post_id;
+END
+`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

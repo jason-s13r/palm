@@ -74,7 +74,13 @@ export class PalmStreaming extends DurableObject {
   }
 
   override async webSocketClose(ws: WebSocket, code: number): Promise<void> {
-    ws.close(code === 1005 ? 1000 : code);
+    // close() takes 1000 or 3000-4999; the reserved codes a dropped connection
+    // reports (1005, 1006, 1015 and the like) throw there.
+    try {
+      ws.close(code === 1000 || (code >= 3000 && code <= 4999) ? code : 1000);
+    } catch {
+      // Already closed.
+    }
   }
 }
 

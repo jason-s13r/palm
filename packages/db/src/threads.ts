@@ -31,8 +31,12 @@ type TallyRow = { upvotes: number; downvotes: number; my_vote: number | null; sa
  * How many up (1) or down (-1) votes post `p` has: votes by accounts here,
  * plus remote_votes (other servers' people voting on other servers' posts).
  */
-export const voteCount = (score: 1 | -1, post = "p.id") =>
-  `((SELECT COUNT(*) FROM votes v WHERE v.post_id = ${post} AND v.score = ${score}) + (SELECT COUNT(*) FROM remote_votes rv WHERE rv.post_id = ${post} AND rv.score = ${score}))`;
+/**
+ * A post's up or down votes, palm's and other servers' together: the running
+ * totals triggers keep on posts (migration 51). Counting the vote rows each
+ * time read thousands of rows for a busy post.
+ */
+export const voteCount = (score: 1 | -1, post = "p.id") => `${post.replace(/\.id$/, "")}.${score === 1 ? "vote_up" : "vote_down"}`;
 
 const TALLY = `
   ${voteCount(1)} AS upvotes,
