@@ -1460,6 +1460,14 @@ ALTER TABLE post_edits ADD COLUMN title TEXT
 ALTER TABLE post_edits ADD COLUMN link_url TEXT
 `,
   },
+  {
+    version: 50,
+    name: "posts by link",
+    // Crossposts are found by their link; without this each look read every post.
+    sql: `
+CREATE INDEX IF NOT EXISTS posts_link_url ON posts (link_url, id) WHERE link_url IS NOT NULL AND root_id IS NULL
+`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

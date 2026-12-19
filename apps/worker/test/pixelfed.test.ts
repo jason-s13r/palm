@@ -177,8 +177,8 @@ describe("Pixelfed apps", () => {
       .first<{ id: number }>())!.id;
     const post = (account: number, communityId: number | null) =>
       db
-        .prepare("INSERT INTO posts (account_id, content_source, content_html, visibility, created_at, community_id) VALUES (?, 'x', '<p>x</p>', 'public', 2, ?)")
-        .bind(account, communityId)
+        .prepare("INSERT INTO posts (account_id, content_source, content_html, visibility, created_at, community_id, ap_id) VALUES (?, 'x', '<p>x</p>', 'public', 2, ?, ?)")
+        .bind(account, communityId, `https://remote.test/objects/${account}`)
         .run();
     await post(tooter, null);
     await post(lemming, community);

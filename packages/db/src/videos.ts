@@ -292,7 +292,7 @@ export async function channelVideoCounts(db: D1Database, channelIds: number[]): 
   if (!unique.length) return out;
   const { results } = await db
     .prepare(
-      `SELECT v.channel_id AS id, COUNT(*) AS n FROM videos v JOIN posts p ON p.id = v.post_id
+      `SELECT v.channel_id AS id, COUNT(*) AS n FROM videos v CROSS JOIN posts p ON p.id = v.post_id
        WHERE p.deleted_at IS NULL AND p.visibility = 'public' AND v.channel_id IN (SELECT value FROM json_each(?)) GROUP BY v.channel_id`,
     )
     .bind(JSON.stringify(unique))
@@ -656,10 +656,10 @@ export async function localVideoFigures(db: D1Database): Promise<{ views: number
   const [v, c, m, a] = await db.batch([
     db.prepare(
       `SELECT COALESCE(SUM(v.views), 0) AS views, COUNT(DISTINCT v.channel_id) AS channels
-       FROM videos v JOIN posts p ON p.id = v.post_id WHERE p.ap_id IS NULL AND p.deleted_at IS NULL`,
+       FROM videos v CROSS JOIN posts p ON p.id = v.post_id WHERE p.ap_id IS NULL AND p.deleted_at IS NULL`,
     ),
     db.prepare(
-      `SELECT COUNT(*) AS n FROM posts r JOIN videos v ON v.post_id = r.root_id JOIN posts p ON p.id = v.post_id
+      `SELECT COUNT(*) AS n FROM videos v CROSS JOIN posts p ON p.id = v.post_id CROSS JOIN posts r ON r.root_id = v.post_id
        WHERE p.ap_id IS NULL AND r.deleted_at IS NULL`,
     ),
     // Uploads and the renditions runners made, both kept as the person's media.

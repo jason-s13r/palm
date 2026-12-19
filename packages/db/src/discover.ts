@@ -66,18 +66,27 @@ export async function directoryAccountIds(
 ): Promise<number[]> {
   // Other servers' people only if they post statuses of their own (Mastodon,
   // Pixelfed and the like): Lemmy's post only in communities, and a directory
-  // of them isn't a list of feeds.
-  const where = options.local
-    ? "a.ap_id IS NULL AND a.domain = ?1"
-    : `(a.domain = ?1 AND a.ap_id IS NULL OR a.ap_id IS NOT NULL AND EXISTS (
-         SELECT 1 FROM posts s WHERE s.account_id = a.id AND s.community_id IS NULL AND s.deleted_at IS NULL AND s.visibility IN ('public', 'unlisted')
-       ))`;
-  const order =
-    options.order === "new"
-      ? "a.created_at DESC, a.id DESC"
-      : "(SELECT MAX(p.created_at) FROM posts p WHERE p.account_id = a.id AND p.deleted_at IS NULL) DESC NULLS LAST, a.id DESC";
+  // of them isn't a list of feeds. Candidates come from the newest posts (a
+  // bounded read) plus this server's own people, who are few; a pass over every
+  // account and its posts read the whole posts table each time.
+  const posted = options.local ? "ap_id IS NULL" : "(ap_id IS NULL OR (community_id IS NULL AND visibility IN ('public', 'unlisted')))";
+  const order = options.order === "new" ? "a.created_at DESC, a.id DESC" : "MAX(c.last) DESC NULLS LAST, a.id DESC";
   const { results } = await db
-    .prepare(`SELECT a.id FROM accounts a WHERE ${where} AND a.deleted_at IS NULL AND a.banned_at IS NULL ORDER BY ${order} LIMIT ?2 OFFSET ?3`)
+    .prepare(
+      `WITH recent AS (
+         SELECT account_id, MAX(created_at) AS last FROM (
+           SELECT account_id, created_at FROM posts WHERE deleted_at IS NULL AND reblog_of IS NULL AND ${posted} ORDER BY id DESC LIMIT 1500
+         ) GROUP BY account_id
+       ),
+       c AS (
+         SELECT account_id AS id, last FROM recent
+         UNION ALL
+         SELECT id, NULL FROM accounts WHERE ap_id IS NULL AND domain = ?1
+       )
+       SELECT a.id FROM c JOIN accounts a ON a.id = c.id
+       WHERE a.deleted_at IS NULL AND a.banned_at IS NULL AND (a.ap_id IS NOT NULL OR a.domain = ?1)
+       GROUP BY a.id ORDER BY ${order} LIMIT ?2 OFFSET ?3`,
+    )
     .bind(domain, options.limit, options.offset)
     .all<{ id: number }>();
   return results.map((r) => r.id);

@@ -176,25 +176,44 @@ export async function listCommunities(db: D1Database, listing: CommunityListing)
     where.push("(c.name LIKE ? OR c.title LIKE ?)");
     params.push(`%${listing.query}%`, `%${listing.query}%`);
   }
+  // The page first, by subscribers (small tables); then its posts and comments
+  // counted for those rows alone. Counting every community's comments to sort
+  // a list read most of the posts table.
   const { results } = await db
     .prepare(
       `SELECT c.*,
          (SELECT COUNT(*) FROM community_subscriptions s WHERE s.community_id = c.id)
            + (SELECT COUNT(*) FROM community_followers f WHERE f.community_id = c.id) AS subscribers,
-         (SELECT COUNT(*) FROM posts p WHERE p.community_id = c.id AND p.root_id IS NULL AND p.deleted_at IS NULL) AS post_count,
-         (SELECT COUNT(*) FROM posts x WHERE x.deleted_at IS NULL AND x.root_id IN
-            (SELECT p.id FROM posts p WHERE p.community_id = c.id AND p.root_id IS NULL)) AS comment_count,
          (SELECT state FROM community_subscriptions s WHERE s.community_id = c.id AND s.account_id = ?) AS subscription
        FROM communities c WHERE ${where.join(" AND ")}
        ORDER BY subscribers DESC, c.id LIMIT ? OFFSET ?`,
     )
     .bind(listing.viewerId ?? -1, ...params, listing.limit, listing.offset)
-    .all<CommunityRow & { subscribers: number; post_count: number; comment_count: number; subscription: string | null }>();
+    .all<CommunityRow & { subscribers: number; subscription: string | null }>();
+  if (!results.length) return [];
+  const ids = JSON.stringify(results.map((r) => r.id));
+  // Comments only for a community or three (one community's page); a list shows subscribers.
+  const withComments = results.length <= 3;
+  const { results: counts } = await db
+    .prepare(
+      `SELECT c.value AS id,
+         (SELECT COUNT(*) FROM posts p WHERE p.community_id = c.value AND p.root_id IS NULL AND p.deleted_at IS NULL) AS post_count,
+         ${
+           withComments
+             ? `(SELECT COUNT(*) FROM posts p CROSS JOIN posts x ON x.root_id = p.id
+                 WHERE p.community_id = c.value AND p.root_id IS NULL AND x.deleted_at IS NULL)`
+             : "0"
+         } AS comment_count
+       FROM json_each(?) c`,
+    )
+    .bind(ids)
+    .all<{ id: number; post_count: number; comment_count: number }>();
+  const byId = new Map(counts.map((r) => [r.id, r]));
   return results.map((r) => ({
     ...toCommunity(r),
     subscribers: r.subscribers,
-    posts: r.post_count,
-    comments: r.comment_count,
+    posts: byId.get(r.id)?.post_count ?? 0,
+    comments: byId.get(r.id)?.comment_count ?? 0,
     subscribed: r.subscription === "accepted",
     pending: r.subscription === "pending",
   }));
