@@ -64,7 +64,14 @@ export async function directoryAccountIds(
   domain: string,
   options: { local: boolean; order: "active" | "new"; offset: number; limit: number },
 ): Promise<number[]> {
-  const where = options.local ? "a.ap_id IS NULL AND a.domain = ?1" : "(a.ap_id IS NOT NULL OR a.domain = ?1)";
+  // Other servers' people only if they post statuses of their own (Mastodon,
+  // Pixelfed and the like): Lemmy's post only in communities, and a directory
+  // of them isn't a list of feeds.
+  const where = options.local
+    ? "a.ap_id IS NULL AND a.domain = ?1"
+    : `(a.domain = ?1 AND a.ap_id IS NULL OR a.ap_id IS NOT NULL AND EXISTS (
+         SELECT 1 FROM posts s WHERE s.account_id = a.id AND s.community_id IS NULL AND s.deleted_at IS NULL AND s.visibility IN ('public', 'unlisted')
+       ))`;
   const order =
     options.order === "new"
       ? "a.created_at DESC, a.id DESC"

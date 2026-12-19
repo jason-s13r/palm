@@ -90,14 +90,16 @@ export interface Region {
   servers: string[];
   /** Words that name the place, matched as whole words. */
   words: string[];
+  /** Mastodon servers for people there, whose directories list their people. */
+  mastodon?: string[];
 }
 export const REGIONS: readonly Region[] = [
-  { id: "nz", label: "New Zealand", servers: ["lemmy.nz"], words: ["new zealand", "aotearoa", "nz", "kiwi"] },
-  { id: "au", label: "Australia", servers: ["aussie.zone"], words: ["australia", "aussie", "aus"] },
-  { id: "ca", label: "Canada", servers: ["lemmy.ca"], words: ["canada", "canadian"] },
-  { id: "uk", label: "UK", servers: ["feddit.uk"], words: ["uk", "britain", "british", "england", "scotland", "wales"] },
+  { id: "nz", label: "New Zealand", servers: ["lemmy.nz"], words: ["new zealand", "aotearoa", "nz", "kiwi"], mastodon: ["mastodon.nz"] },
+  { id: "au", label: "Australia", servers: ["aussie.zone"], words: ["australia", "aussie", "aus"], mastodon: ["aus.social"] },
+  { id: "ca", label: "Canada", servers: ["lemmy.ca"], words: ["canada", "canadian"], mastodon: ["mstdn.ca"] },
+  { id: "uk", label: "UK", servers: ["feddit.uk"], words: ["uk", "britain", "british", "england", "scotland", "wales"], mastodon: ["mastodon.org.uk"] },
   { id: "de", label: "Germany, Austria, Switzerland", servers: ["feddit.org"], words: ["deutschland", "germany", "österreich", "austria", "schweiz", "switzerland"] },
-  { id: "nl", label: "Netherlands", servers: ["feddit.nl"], words: ["nederland", "netherlands", "dutch"] },
+  { id: "nl", label: "Netherlands", servers: ["feddit.nl"], words: ["nederland", "netherlands", "dutch"], mastodon: ["mastodon.nl"] },
   { id: "fr", label: "France", servers: ["jlai.lu"], words: ["france", "français", "french"] },
   { id: "it", label: "Italy", servers: ["feddit.it"], words: ["italia", "italy", "italian"] },
   { id: "dk", label: "Denmark", servers: ["feddit.dk"], words: ["danmark", "denmark", "danish"] },

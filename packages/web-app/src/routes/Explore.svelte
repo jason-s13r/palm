@@ -17,6 +17,7 @@
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
   import { site } from "../lib/site.svelte.ts";
+  import { everywhere, regionPeople } from "../lib/people-index.ts";
   import { guessRegion, isPeerTubeChannel, REGIONS, TOPICS, regionCommunities, searchCommunities, topCommunities, topicCommunities, topicsOf, type FoundCommunity } from "../lib/lemmy-index.ts";
 
   /** seen: everything palm has heard of; local: this server only. */
@@ -57,6 +58,27 @@
   let reach = $state<"local" | "nearby" | "" | "all">("");
   /** Nearby's region: picked, or guessed from the browser's time zone. */
   let near = $state(guessRegion());
+  /** People: the same reach, over Mastodon servers' directories. */
+  let peopleReach = $state<"local" | "nearby" | "" | "all">("");
+  let otherPeople = $state<MAccount[] | null>(null);
+  let peopleLoading = $state(false);
+  const nearServers = $derived(REGIONS.find((x) => x.id === near)?.mastodon ?? REGIONS.find((x) => x.mastodon)!.mastodon!);
+  $effect(() => {
+    const [r, servers] = [peopleReach, nearServers];
+    if (r !== "nearby" && r !== "all") return void ((otherPeople = null), (peopleLoading = false));
+    otherPeople = [];
+    peopleLoading = true;
+    (r === "all" ? everywhere() : regionPeople(servers)).then((list) => {
+      if (r !== peopleReach) return;
+      otherPeople = list;
+      peopleLoading = false;
+    });
+  });
+  const shownPeople = $derived(
+    otherPeople ?? (peopleReach === "local" ? people.filter((a) => !a.acct.includes("@")) : people).slice(0, 30),
+  );
+  /** A profile's note as one line of text. */
+  const plain = (html: string) => new DOMParser().parseFromString(html, "text/html").body.textContent?.replace(/\s+/g, " ").trim().slice(0, 120) ?? "";
   const region = $derived(reach === "nearby" ? near : reach);
   /** Local: this server's own communities, asked for when picked. */
   let ownCommunities = $state<LCommunityView[] | null>(null);
@@ -379,13 +401,32 @@
       {/if}
       <a class="row link more-row" href="/peertube-servers"><span class="names"><strong>PeerTube servers</strong><span class="meta">Find servers, browse their videos and channels</span></span></a>
     {:else}
-      {#each people.slice(0, 20) as a (a.id)}
+      <div class="narrow">
+        <label class="meta">Where
+          <select bind:value={peopleReach}>
+            <option value="local">Local</option>
+            <option value="nearby">Nearby</option>
+            <option value="">Wider</option>
+            <option value="all">All</option>
+          </select>
+          {#if peopleReach === "nearby"}
+            <select bind:value={near} aria-label="Region">
+              {#each REGIONS.filter((x) => x.mastodon) as x (x.id)}<option value={x.id}>{x.label}</option>{/each}
+            </select>
+          {/if}
+        </label>
+      </div>
+      <p class="meta empty-row">
+        {#if peopleReach === "local"}People on {site.domain}.{:else if peopleReach === "nearby"}People listed on {nearServers.join(", ")}.{:else if peopleReach === "all"}People who list themselves on Mastodon, from mastodon.social's directory.{:else}People on {site.domain}, and people elsewhere it has seen posting on Mastodon, Pixelfed and the like.{/if}
+      </p>
+      {#if peopleLoading}<p class="muted empty-row">Loading…</p>{/if}
+      {#each shownPeople as a (a.id)}
         <a class="row link" href="/@{a.acct}">
           <Avatar src={a.avatar} name={a.display_name || a.username} size={36} />
-          <span class="names"><strong>{a.display_name || a.username}</strong><span class="meta">@{a.acct}</span></span>
+          <span class="names"><strong>{a.display_name || a.username}</strong><span class="meta">@{a.acct}{#if a.note} · {plain(a.note)}{/if}</span></span>
         </a>
       {:else}
-        <p class="muted empty-row">No one listed yet.</p>
+        {#if !peopleLoading}<p class="muted empty-row">No one listed.</p>{/if}
       {/each}
     {/if}
   </section>

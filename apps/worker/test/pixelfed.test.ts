@@ -161,6 +161,33 @@ describe("Pixelfed apps", () => {
     expect(home.status).toBe(200);
   });
 
+  it("lists other servers' people in the directory only if they post statuses of their own", async () => {
+    const id = await createAccount("pf_dir", "pw-pw-pw");
+    await giveKeys(id);
+    const { get } = await signIn("pf_dir", "pw-pw-pw");
+    const remote = async (host: string) =>
+      (await db
+        .prepare("INSERT INTO accounts (domain, username, created_at, ap_id, inbox, fetched_at) VALUES (?, 'someone', 1, ?, ?, 1) RETURNING id")
+        .bind(host, `https://${host}/users/someone`, `https://${host}/inbox`)
+        .first<{ id: number }>())!.id;
+    const tooter = await remote("toots.test");
+    const lemming = await remote("links.test");
+    const community = (await db
+      .prepare("INSERT INTO communities (domain, name, title, ap_id, inbox, created_at) VALUES ('links.test', 'dir_c', 'C', 'https://links.test/c/dir_c', 'https://links.test/c/dir_c/inbox', 1) RETURNING id")
+      .first<{ id: number }>())!.id;
+    const post = (account: number, communityId: number | null) =>
+      db
+        .prepare("INSERT INTO posts (account_id, content_source, content_html, visibility, created_at, community_id) VALUES (?, 'x', '<p>x</p>', 'public', 2, ?)")
+        .bind(account, communityId)
+        .run();
+    await post(tooter, null);
+    await post(lemming, community);
+    const ids = (await get<{ id: string }[]>("api/v1/directory?local=false&limit=80")).map((a) => a.id);
+    expect(ids).toContain(String(tooter));
+    expect(ids).not.toContain(String(lemming));
+    expect(ids).toContain(String(id));
+  });
+
   it("posts stories, shows them to followers, and counts who saw them", async () => {
     const amyId = await createAccount("pf_story_amy", "pw-pw-pw");
     const benId = await createAccount("pf_story_ben", "pw-pw-pw");

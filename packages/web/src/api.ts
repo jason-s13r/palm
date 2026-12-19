@@ -389,7 +389,7 @@ app.get("/servers", async (c) => {
 });
 
 /** Public, read-only timelines a browser may ask palm to fetch for it. */
-const REMOTE_PATHS = /^\/api\/(v1\/timelines\/public|v1\/timelines\/tag\/[^/]{1,100}|v3\/post\/list|v3\/community\/list|v3\/search|v1\/videos|v1\/config\/about|v1\/server\/stats|v1\/instance|v1\/instances|v3\/site|v1\/video-channels|v1\/accounts\/lookup|v1\/accounts\/[A-Za-z0-9]{1,40}\/(?:followers|following))$/;
+const REMOTE_PATHS = /^\/api\/(v1\/timelines\/public|v1\/timelines\/tag\/[^/]{1,100}|v3\/post\/list|v3\/community\/list|v3\/search|v1\/videos|v1\/config\/about|v1\/server\/stats|v1\/instance|v1\/instances|v1\/directory|v3\/site|v1\/video-channels|v1\/accounts\/lookup|v1\/accounts\/[A-Za-z0-9]{1,40}\/(?:followers|following))$/;
 const MAX_REMOTE = 2_000_000;
 
 app.get("/remote", async (c) => {
