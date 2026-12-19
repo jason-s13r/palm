@@ -17,6 +17,7 @@
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
   import { site } from "../lib/site.svelte.ts";
+  import { searchCommunities, topCommunities, type FoundCommunity } from "../lib/lemmy-index.ts";
 
   /** seen: everything palm has heard of; local: this server only. */
   type Where = "local" | "seen";
@@ -31,7 +32,41 @@
   let found = $state<{ people: MAccount[]; communities: LCommunityView[]; channels: PTChannel[]; statuses: MStatus[] } | null>(null);
   let searchError = $state("");
   /** Browsing below the search: one list at a time. */
-  let browse = $state<"communities" | "channels" | "people">("communities");
+  let browse = $state<"communities" | "lemmy" | "channels" | "people">("communities");
+  /** Across Lemmy: communities found on the big Lemmy servers, palm knowing them or not. */
+  let across = $state<FoundCommunity[] | null>(null);
+  let acrossFound = $state<FoundCommunity[]>([]);
+  let acrossPage = $state(1);
+  let acrossMore = $state(true);
+  let joining = $state<Set<string>>(new Set());
+  let joined = $state<Set<string>>(new Set());
+
+  async function moreAcross() {
+    const page = await topCommunities(acrossPage);
+    acrossMore = page.length > 0;
+    const known = new Set((across ?? []).map((c) => c.actorId));
+    across = [...(across ?? []), ...page.filter((c) => !known.has(c.actorId))];
+    acrossPage++;
+  }
+  $effect(() => {
+    if (browse === "lemmy" && across === null) void moreAcross();
+  });
+
+  /** Brings a community palm may not know into palm, and joins it. */
+  async function joinFound(c: FoundCommunity) {
+    if (!auth.current) return beginSignIn();
+    joining = new Set([...joining, c.actorId]);
+    try {
+      const { community } = await lemmy.resolve(c.actorId);
+      if (!community) throw new Error(`${c.handle} couldn't be reached`);
+      if (community.subscribed !== "Subscribed") await lemmy.follow(community.community.id, true);
+      joined = new Set([...joined, c.actorId]);
+    } catch (e) {
+      searchError = e instanceof Error ? e.message : String(e);
+    } finally {
+      joining = new Set([...joining].filter((x) => x !== c.actorId));
+    }
+  }
 
   const signedIn = $derived(!!auth.current);
   /** What's typed, if it looks like a server's address rather than a handle. */
@@ -88,6 +123,10 @@
     searching = true;
     searchError = "";
     found = null;
+    acrossFound = [];
+    // Words rather than an address: also look across Lemmy, for communities palm hasn't met.
+    const words = !/[@!/.]/.test(query) || /\s/.test(query);
+    const acrossSearch = words ? searchCommunities(query).catch(() => []) : Promise.resolve([]);
     const [m, resolved, ch] = await Promise.all([
       mastodon.search(query).catch(() => ({ accounts: [], statuses: [], hashtags: [] })),
       // !name alone means this server's community.
@@ -98,7 +137,9 @@
     const asCommunity = resolved.community ? acctOf(resolved.community.community) : null;
     const channelsFound = ch.data.filter((c) => channelHandle(c) !== asCommunity && `${c.name}@${c.host}` !== asCommunity);
     found = { people: m.accounts, statuses: m.statuses, communities: resolved.community ? [resolved.community] : [], channels: channelsFound };
-    if (!m.accounts.length && !m.statuses.length && !resolved.community && !channelsFound.length) {
+    const here = new Set(found.communities.map((c) => (c.community as { actor_id?: string }).actor_id));
+    acrossFound = (await acrossSearch).filter((c) => !here.has(c.actorId));
+    if (!m.accounts.length && !m.statuses.length && !resolved.community && !channelsFound.length && !acrossFound.length) {
       searchError = "Nothing found. A full handle (name@server), a community (!name@server) or a link to a profile, post, community or channel works best.";
     }
     searching = false;
@@ -175,6 +216,10 @@
           <button class="btn {subscribed.has(channelHandle(ch)) ? 'quiet' : 'primary'}" onclick={() => subscribe(ch)}>{subscribed.has(channelHandle(ch)) ? "Subscribed" : "Subscribe"}</button>
         </div>
       {/each}
+      {#if acrossFound.length}
+        <h3 class="sub meta">Across Lemmy</h3>
+        {#each acrossFound as c (c.actorId)}{@render foundRow(c)}{/each}
+      {/if}
       {#each found.people as a (a.id)}
         <a class="row link" href="/@{a.acct}">
           <Avatar src={a.avatar} name={a.display_name || a.username} size={36} />
@@ -202,8 +247,9 @@
   {/if}
 
   <section class="card list">
-    <nav class="tabs" aria-label="Browse">
+    <nav class="tabbar tabs" aria-label="Browse">
       <button aria-pressed={browse === "communities"} onclick={() => (browse = "communities")}>Communities</button>
+      <button aria-pressed={browse === "lemmy"} onclick={() => (browse = "lemmy")}>Across Lemmy</button>
       <button aria-pressed={browse === "channels"} onclick={() => (browse = "channels")}>Channels</button>
       <button aria-pressed={browse === "people"} onclick={() => (browse = "people")}>People</button>
     </nav>
@@ -220,6 +266,11 @@
         <p class="muted empty-row">No communities yet.</p>
       {/each}
       <a class="row link more-row" href="/communities"><span class="names"><strong>Your communities</strong></span></a>
+    {:else if browse === "lemmy"}
+      <p class="meta empty-row">The busiest communities across Lemmy this month, from lemmy.world's view of the network, including ones {site.domain} hasn't met yet.</p>
+      {#if across === null}<p class="muted empty-row">Loading…</p>{/if}
+      {#each across ?? [] as c (c.actorId)}{@render foundRow(c)}{/each}
+      {#if across && acrossMore}<button class="row link more-row" onclick={moreAcross}><span class="names"><strong>More</strong></span></button>{/if}
     {:else if browse === "channels"}
       {#each channels as ch (ch.id)}
         <div class="row">
@@ -256,16 +307,27 @@
 </section>
 {/if}
 
+{#snippet foundRow(c: FoundCommunity)}
+  <div class="row">
+    <a class="grow link" href="/c/{c.handle}">
+      <Avatar src={c.icon} name={c.title} size={36} />
+      <span class="names"><strong>{c.title}</strong><span class="meta">!{c.handle} · {count(c.subscribers)} subscribers</span></span>
+    </a>
+    <button class="btn {joined.has(c.actorId) ? 'quiet' : 'primary'}" disabled={joining.has(c.actorId) || joined.has(c.actorId)} onclick={() => joinFound(c)}>
+      {joined.has(c.actorId) ? "Joined" : joining.has(c.actorId) ? "Joining…" : "Join"}
+    </button>
+  </div>
+{/snippet}
+
 <style>
+  .sub { margin: 8px var(--pad) 2px; font-size: 12px; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; }
   .results-head { display: flex; align-items: center; justify-content: space-between; padding-right: 10px; }
   .row .link, .row.link { display: flex !important; flex-direction: row !important; align-items: center; justify-content: flex-start; gap: 10px; color: var(--ink); min-width: 0; text-align: left; text-decoration: none; }
   .row .link { flex: 1; }
   a.row.link:hover, .row a.link:hover strong { text-decoration: underline; }
   .names { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
   .names strong, .names .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
-  .tabs button { min-height: 44px; font-size: 14px; color: var(--muted); }
-  .tabs button[aria-pressed="true"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
+  .tabs { border-bottom: 1px solid var(--line); }
   .more-row { color: var(--accent) !important; }
   .pad { padding: var(--pad) calc(var(--pad) + 4px); display: flex; flex-direction: column; gap: 10px; }
   h1 { margin: 0; font-size: 21px; }
