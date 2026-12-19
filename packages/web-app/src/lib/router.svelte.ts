@@ -153,6 +153,39 @@ export const router = new Router();
 /** Paths that aren't app pages, even on palm's own origin. */
 const NOT_APP = /^\/(api|oauth|pictrs|proxy|_palm|palm|static|lazy-static|users|objects|inbox|nodeinfo|\.well-known|videos\/(watch|embed)|w\/)/;
 
+/**
+ * Where a link to another fediverse server's page opens in palm, or null when
+ * it doesn't look like one. It's fetched in through /resolve, which offers
+ * the link itself if palm can't.
+ */
+export function fediversePath(href: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(href, location.href);
+  } catch {
+    return null;
+  }
+  if (url.origin === location.origin || !/^https:$/.test(url.protocol)) return null;
+  // Big sites with the same kinds of paths that aren't on the fediverse.
+  if (/(^|\.)(reddit\.com|youtube\.com|youtu\.be|github\.com|x\.com|twitter\.com|facebook\.com|instagram\.com|medium\.com|tumblr\.com|wikipedia\.org)$/.test(url.hostname)) return null;
+  const p = url.pathname.replace(/\/$/, "");
+  // People (/u/name, /@name), communities and magazines (/c/name, /m/name),
+  // and posts, comments, statuses and videos, by the URL their server gives them.
+  if (
+    /^\/(u|c|m)\/[A-Za-z0-9_.-]+$/.test(p) ||
+    /^\/@[A-Za-z0-9_.-]+$/.test(p) ||
+    /^\/(post|comment)\/\d+$/.test(p) ||
+    /^\/@[A-Za-z0-9_.-]+\/\d+$/.test(p) ||
+    /^\/users\/[^/]+\/statuses\/\d+$/.test(p) ||
+    /^\/notes\/[a-z0-9]+$/.test(p) ||
+    /^\/p\/[^/]+\/\d+$/.test(p) ||
+    /^\/(w|videos\/watch)\/[A-Za-z0-9-]+$/.test(p) ||
+    /^\/m\/[^/]+\/t\/\d+/.test(p)
+  )
+    return `/resolve?url=${encodeURIComponent(url.href)}`;
+  return null;
+}
+
 export function startRouter() {
   addEventListener("popstate", () => {
     router.path = location.pathname;
@@ -162,6 +195,12 @@ export function startRouter() {
   document.addEventListener("click", (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const link = (event.target as Element | null)?.closest?.("a");
+    // A link in a post's text to something on another fediverse server opens here.
+    const fedi = link && link.dataset.external === undefined && link.closest(".content, .text") ? fediversePath(link.href) : null;
+    if (fedi) {
+      event.preventDefault();
+      return router.go(fedi);
+    }
     if (!link || link.target || link.hasAttribute("download") || link.dataset.external !== undefined) return;
     const url = new URL(link.href, location.href);
     if (url.origin !== location.origin || NOT_APP.test(url.pathname)) return;

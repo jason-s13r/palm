@@ -355,7 +355,8 @@ export const lemmy = {
     get<{ communities: LCommunityView[] }>("/api/v3/community/list", { type_, sort, limit: 50, page }),
   /** A pasted handle or URL (!name@host, @name@host, https://...), fetched from its server if palm doesn't know it. */
   site: () => get<LSite>("/api/v3/site"),
-  resolve: (q: string) => get<{ community?: LCommunityView; post?: LPostView; person?: { person: LPerson } }>("/api/v3/resolve_object", { q }),
+  resolve: (q: string) =>
+    get<{ community?: LCommunityView; post?: LPostView; comment?: { comment: { id: number } }; person?: { person: LPerson } }>("/api/v3/resolve_object", { q }),
   follow: (community_id: number, follow: boolean) => post<{ community_view: LCommunityView }>("/api/v3/community/follow", { community_id, follow }),
   votePost: (post_id: number, score: number) => post<{ post_view: LPostView }>("/api/v3/post/like", { post_id, score }),
   voteComment: (comment_id: number, score: number) => post<{ comment_view: LCommentView }>("/api/v3/comment/like", { comment_id, score }),

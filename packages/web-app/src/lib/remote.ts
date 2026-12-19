@@ -100,6 +100,8 @@ export async function openResolved(url: string): Promise<boolean> {
   const account = m?.accounts[0];
   const to = l?.post
     ? `/post/${l.post.post.id}`
+    : l?.comment
+      ? `/comment/${l.comment.comment.id}`
     : l?.community
       ? `/c/${l.community.community.name}@${new URL(l.community.community.actor_id).host}`
       : status
