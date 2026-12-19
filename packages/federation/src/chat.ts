@@ -254,15 +254,30 @@ const DIRECTORY_PATH = "/servers/directory";
 /** Paths this module answers (for ActivityPub requests and deliveries; browsers get the web app). */
 export const isChatPath = (path: string) => path === DIRECTORY_PATH || SERVER_PATH.test(path) || MESSAGE_PATH.test(path) || INVITE_PATH.test(path);
 
-/** Whether a delivery to a person's or the shared inbox is from a chat server (a Group at /servers/...). */
+/**
+ * Whether a delivery to a person's or the shared inbox is chat: from a chat
+ * server (a Group at /servers/...), or a channel message its host's own
+ * members send themselves (Harmony sends those from the author, naming the
+ * server in the Note's serverId).
+ */
 export function isChatDelivery(activity: Json): boolean {
   const actor = idOf(activity.actor);
   if (!actor) return false;
   try {
-    return GROUP_PATH.test(new URL(actor).pathname);
+    if (GROUP_PATH.test(new URL(actor).pathname)) return true;
   } catch {
     return false;
   }
+  return chatServerIdOf(activity) !== null;
+}
+
+/** The server a member's own Create or Update of a channel message names (its UUID). */
+function chatServerIdOf(activity: Json): string | null {
+  const type = typeOf(activity);
+  const note = isObject(activity.object) ? activity.object : null;
+  if ((type !== "Create" && type !== "Update") || !note || typeOf(note) !== "Note") return null;
+  const id = str(h(note, "serverId"));
+  return id && /^[0-9A-Za-z-]{8,64}$/.test(id) ? id : null;
 }
 
 // --- keys and sending -----------------------------------------------------------
@@ -726,11 +741,16 @@ export async function receiveChat(ctx: RequestContext, request: Request, body: s
   if (await isBlocked(db, signerHost)) return accepted();
   const actor = idOf(activity.actor);
   if (!server && actor) server = await chatServerByApId(db, actor);
+  // A message the host's own member sent us directly: the server is named in the Note.
+  const named = !server ? chatServerIdOf(activity) : null;
+  if (named) server = await chatServerByApId(db, `https://${signerHost}/servers/${named}`);
   if (!server) return accepted();
   try {
     if (server.local) await asHost(ctx, server, activity, signer);
-    // A copy hears only from its Group, signed with the Group's own key.
+    // A copy hears from its Group, signed with the Group's own key.
     else if (signer === server.apId) await asMember(ctx, server, activity);
+    // Or from one of the host's own members, signing their own message.
+    else if (named && actor === signer && hostOf(server.apId) === signerHost) await relayed(ctx, server, activity);
   } catch (error) {
     logProblem("chat_receive_failed", { type: typeOf(activity), server: server.apId, error: String(error) });
   }
