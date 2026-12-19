@@ -1,5 +1,12 @@
 # Changelog
 
+## db@0.21.3 (2026-12-19)
+
+### Fixes
+
+- vote totals kept on posts; streaming closes with valid codes
+
+
 ## db@0.21.2 (2026-12-19)
 
 ### Fixes

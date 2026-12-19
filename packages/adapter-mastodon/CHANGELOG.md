@@ -1,5 +1,16 @@
 # Changelog
 
+## adapter-mastodon@0.20.1 (2026-12-19)
+
+### Fixes
+
+- vote totals kept on posts; streaming closes with valid codes
+
+### Dependencies
+
+- db: 0.21.2 -> 0.21.3
+
+
 ## adapter-mastodon@0.20.0 (2026-12-18)
 
 ### Features
