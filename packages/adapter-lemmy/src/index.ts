@@ -441,7 +441,12 @@ app.get("/api/v3/federated_instances", async (c) => {
 app.get("/api/v3/search", async (c) => {
   const type = c.req.query("type_") ?? "All";
   const query = c.req.query("q")?.trim() ?? "";
-  const found = query ? await searchThreads(c, query, type) : { communities: [], posts: [] };
+  const searched = query ? await searchThreads(c, query, type) : { communities: [], posts: [] };
+  // listing_type Local: this server's own, as a directory searches it.
+  const found =
+    c.req.query("listing_type") === "Local"
+      ? { communities: searched.communities.filter((x) => x.community.local), posts: searched.posts.filter((x) => x.post.local) }
+      : searched;
   // A handle or URL is looked up remotely too, as Lemmy does.
   const remote = /^[@!]?[^@\s/]+@[^@\s/]+\.[^@\s/]+$|^https?:\/\//.test(query) ? await resolveObject(c, query) : null;
   return c.json({

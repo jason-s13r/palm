@@ -25,6 +25,9 @@
   let done = $state(false);
   let error = $state("");
   let sort = $state<"Active" | "TopMonth" | "New">("Active");
+  /** Words to look for in the server's communities, with its own search. */
+  let q = $state("");
+  let query = $state("");
 
   const plain = (s: string | null | undefined) => (s ?? "").replace(/[#*_>`[\]]|\(https?:[^)]*\)/g, "").replace(/\s+/g, " ").trim().slice(0, 140);
 
@@ -36,7 +39,9 @@
     try {
       let got: Entry[];
       if (kind === "communities") {
-        const r = await remoteGet<{ communities: LCommunityView[] }>(domain, "/api/v3/community/list", { type_: "Local", sort, limit: 30, page: at });
+        const r = query
+          ? await remoteGet<{ communities: LCommunityView[] }>(domain, "/api/v3/search", { q: query, type_: "Communities", listing_type: "Local", sort: "TopAll", limit: 30, page: at })
+          : await remoteGet<{ communities: LCommunityView[] }>(domain, "/api/v3/community/list", { type_: "Local", sort, limit: 30, page: at });
         got = r.communities.map((c) => ({
           name: c.community.name,
           title: c.community.title || c.community.name,
@@ -67,6 +72,7 @@
     void domain;
     void kind;
     void sort;
+    void query;
     entries = [];
     done = false;
     void load(true);
@@ -75,7 +81,11 @@
 
 <section class="card">
   {#if kind === "communities"}
-    <div class="chips sorts">
+    <form class="find" onsubmit={(e) => (e.preventDefault(), (query = q.trim()))}>
+      <input type="search" bind:value={q} placeholder="Find a community on {domain}" aria-label="Find a community on {domain}" />
+      {#if query}<button type="button" class="btn quiet" onclick={() => ((q = ""), (query = ""))}>Clear</button>{/if}
+    </form>
+    <div class="chips sorts" hidden={!!query}>
       {#each [["Active", "Active"], ["TopMonth", "Top month"], ["New", "New"]] as const as [value, label] (value)}
         <button class="chip" aria-pressed={sort === value} onclick={() => (sort = value)}>{label}</button>
       {/each}
@@ -97,12 +107,14 @@
     {/each}
   </ul>
   {#if loading}<p class="empty">Loading…</p>{/if}
-  {#if !loading && !entries.length && !error}<p class="empty">{domain} lists no {kind}.</p>{/if}
+  {#if !loading && !entries.length && !error}<p class="empty">{query ? `Nothing on ${domain} matches “${query}”.` : `${domain} lists no ${kind}.`}</p>{/if}
   {#if error}<p class="empty">{domain} didn't share its {kind}.</p>{/if}
   {#if entries.length && !done && !loading}<button class="btn quiet more" onclick={() => load()}>Load more</button>{/if}
 </section>
 
 <style>
+  .find { display: flex; gap: 8px; padding: 12px calc(var(--pad) + 4px) 0; }
+  .find input { flex: 1; min-width: 0; min-height: 38px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0 10px; background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; }
   .sorts { padding: 10px calc(var(--pad) + 4px) 4px; }
   ul { list-style: none; margin: 0; padding: 0; }
   li { border-top: 1px solid var(--line-soft); }

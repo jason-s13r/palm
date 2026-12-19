@@ -112,6 +112,8 @@ describe("federation", () => {
       { "user-agent": "Mozilla/5.0 (X11; Linux x86_64) Firefox/160.0", origin: "https://blorp.lemmy.world" },
       { "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 VoyagerApp/1.0" },
       { "user-agent": "Mozilla/5.0 (Macintosh) Safari/605.1.15", origin: "https://vger.app" },
+      // Lemmy Explorer (lemmyverse.net) lists the communities of servers that say lemmy.
+      { "user-agent": "lemmy-explorer-crawler/1.0.0" },
     ]) {
       const lemmy = await nodeinfo(headers);
       expect(lemmy.software.name).toBe("lemmy");

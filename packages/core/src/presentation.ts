@@ -67,6 +67,13 @@ export const PRESENTATIONS: readonly PresentationRule[] = [
     as: "lemmy",
     why: "As the apps; the browser sends its own User-Agent.",
   },
+  // Directories of the fediverse that list Lemmy servers' communities.
+  {
+    client: "Lemmy Explorer (lemmyverse.net)",
+    userAgent: /\blemmy-explorer-crawler\//i,
+    as: "lemmy",
+    why: "Reads a server's communities only when its nodeinfo says lemmy, so palm's show in its directory.",
+  },
   // Pixelfed servers
   {
     client: "Pixelfed servers",

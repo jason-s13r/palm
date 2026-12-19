@@ -182,7 +182,7 @@
     <button class="btn primary" disabled={searching}>{searching ? "Looking…" : "Find"}</button>
   </form>
   <p class="meta hint">Paste a handle or link from anywhere on the fediverse; {site.domain} fetches it so you can follow, join or subscribe. A server's address (like lemmy.nz) browses its own public posts.</p>
-  {#if serverish}<a class="browse" href="/servers/{serverish}">Browse {serverish}'s own posts →</a>{/if}
+  {#if serverish}<a class="browse" href="/servers/{serverish}">Browse {serverish}'s own posts →</a> <a class="browse" href="/servers/{serverish}?tab=communities">{serverish}'s communities →</a>{/if}
   {#if signedIn}
     <div class="chips">
       <button class="chip" aria-pressed={where === "seen"} onclick={() => (where = "seen")}>Wider fediverse</button>
@@ -265,6 +265,7 @@
       {:else}
         <p class="muted empty-row">No communities yet.</p>
       {/each}
+      <a class="row link more-row" href="/servers/{site.domain}?tab=communities"><span class="names"><strong>{site.domain}'s communities</strong><span class="meta">Every community here, to browse or search</span></span></a>
       <a class="row link more-row" href="/communities"><span class="names"><strong>Your communities</strong></span></a>
     {:else if browse === "lemmy"}
       <p class="meta empty-row">The busiest communities across Lemmy this month, from lemmy.world's view of the network, including ones {site.domain} hasn't met yet.</p>

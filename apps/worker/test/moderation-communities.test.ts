@@ -120,4 +120,17 @@ describe("Community moderation", () => {
     expect(history[0]!.content).toContain("first body");
     expect(history[1]!.content).toContain("second body");
   });
+
+  it("searches only this server's communities when asked for Local, as a directory does", async () => {
+    const mod = await lemmyUser("dirmod");
+    await spareKeys();
+    await mod.call("POST", "/community", { name: "gardening_here", title: "Gardening here" });
+    await db
+      .prepare("INSERT INTO communities (domain, name, title, ap_id, inbox, created_at) VALUES ('far.test', 'gardening_far', 'Gardening far', 'https://far.test/c/gardening_far', 'https://far.test/c/gardening_far/inbox', 1)")
+      .run();
+    const names = async (q: string) =>
+      (await (await mod.call("GET", `/search?q=gardening&type_=Communities${q}`)).json<{ communities: { community: { name: string } }[] }>()).communities.map((c) => c.community.name);
+    expect(await names("")).toEqual(expect.arrayContaining(["gardening_here", "gardening_far"]));
+    expect(await names("&listing_type=Local")).toEqual(["gardening_here"]);
+  });
 });
