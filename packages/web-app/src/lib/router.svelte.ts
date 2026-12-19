@@ -85,7 +85,7 @@ export function match(path: string, search = ""): Route {
   const join = /^\/join\/([a-z0-9]{6,40})\/?$/i.exec(p);
   if (join) return { name: "join", code: join[1]!.toLowerCase() };
   if (p === "/login/callback") return { name: "callback" };
-  if (SETTINGS_ALIASES[p]) return { name: "settings", section: SETTINGS_ALIASES[p]! };
+  if (p in SETTINGS_ALIASES) return { name: "settings", section: SETTINGS_ALIASES[p]! };
   let m = /^\/settings\/([a-z-]+)$/.exec(p);
   if (m) return { name: "settings", section: m[1]! };
   m = /^\/@([^/]+)\/(\d+)$/.exec(p);
