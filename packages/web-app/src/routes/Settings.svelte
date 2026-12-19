@@ -1,4 +1,6 @@
 <script lang="ts">
+  import NavList from "../components/NavList.svelte";
+
   import { push } from "../lib/push.svelte.ts";
   import { mastodon } from "../lib/api.ts";
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
@@ -9,13 +11,6 @@
 
   let { section }: { section: string } = $props();
 
-  const SECTIONS: [string, string][] = [
-    ["profile", "Profile"],
-    ["appearance", "Appearance"],
-    ["notifications", "Notifications"],
-    ["vouches", "Vouches"],
-    ["account", "Account"],
-  ];
 
   let displayName = $state("");
   let note = $state("");
@@ -82,9 +77,29 @@
   <div class="card pad"><p>Sign in to change your settings.</p><button class="btn primary" onclick={() => beginSignIn()}>Sign in</button></div>
 {:else}
   <div class="settings">
-    <nav class="tabs card" aria-label="Settings">
-      {#each SECTIONS as [id, label] (id)}<a href="/settings/{id}" data-replace aria-current={section === id ? "page" : undefined}>{label}</a>{/each}
-    </nav>
+    {#if section === ""}
+      <h1 class="title">Settings</h1>
+      <NavList
+        groups={[
+          { title: "You", items: [
+            { href: "/settings/profile", label: "Profile", icon: "user" },
+            { href: "/settings/account", label: "Account", icon: "lock", detail: auth.current?.acct },
+            { href: "/settings/vouches", label: "Human vouches", icon: "human" },
+          ] },
+          { title: "This app", items: [
+            { href: "/settings/appearance", label: "Appearance", icon: "eye" },
+            { href: "/settings/notifications", label: "Notifications", icon: "bell" },
+          ] },
+          { title: "What you see", items: [
+            { href: "/blocks", label: "Blocked and muted", icon: "eyeoff" },
+            { href: "/lists", label: "Lists", icon: "menu" },
+            { href: "/votes", label: "Your votes", icon: "up" },
+            { href: "/creator", label: "Your videos", icon: "video" },
+          ] },
+          { items: auth.current?.admin ? [{ href: "/admin", label: "Admin", icon: "shield" }] : [] },
+        ]}
+      />
+    {/if}
 
     {#if section === "profile"}
       <form class="card pad stack" onsubmit={saveProfile}>
@@ -203,10 +218,6 @@
   .fields .meta { margin: 0; }
   .frow { display: grid; grid-template-columns: 2fr 3fr; gap: 6px; }
   .frow input { min-width: 0; min-height: 40px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 6px 10px; background: var(--surface); color: var(--ink); font-size: 15px; }
-  .tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); overflow: hidden; }
-  .tabs a { min-height: 44px; display: flex; align-items: center; justify-content: center; padding: 0 4px; color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .tabs a:hover { color: var(--ink); text-decoration: none; }
-  .tabs a[aria-current="page"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
   .settings { display: flex; flex-direction: column; gap: var(--gap); }
   .pad { padding: var(--pad) calc(var(--pad) + 4px); }
   .stack { display: flex; flex-direction: column; gap: 14px; }
@@ -223,4 +234,5 @@
   .vouches li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 0; border-top: 1px solid var(--line-soft); }
   .vouches a { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
   @media (max-width: 600px) { .setting { flex-direction: column; align-items: stretch; } .setting .seg { min-width: 0; } }
+  .title { margin: 4px var(--pad) 0; font-size: 24px; }
 </style>

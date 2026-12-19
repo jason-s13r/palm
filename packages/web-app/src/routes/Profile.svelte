@@ -213,7 +213,7 @@
       {/if}
       <ProfileStats {account} acct={account.acct} />
     </div>
-    <nav class="tabs" aria-label="Profile sections">
+    <nav class="tabbar tabs" aria-label="Profile sections">
       <button aria-pressed={tab === "posts"} onclick={() => (tab = "posts")}>Posts</button>
       <button aria-pressed={tab === "media"} onclick={() => (tab = "media")}>Media</button>
       <button aria-pressed={tab === "comments"} onclick={() => (tab = "comments")}>Replies</button>
@@ -267,9 +267,7 @@
   dt { width: 96px; flex-shrink: 0; color: var(--muted); }
   dd { margin: 0; min-width: 0; }
   .ok { color: var(--accent); }
-  .tabs { display: grid; grid-template-columns: 1fr 1fr 1fr; border-top: 1px solid var(--line); }
-  .tabs button { min-height: 44px; font-size: 14px; color: var(--muted); }
-  .tabs button[aria-pressed="true"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
+  .tabs { border-top: 1px solid var(--line); }
   .more { align-self: center; }
   .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; }
   .tile { position: relative; aspect-ratio: 1; background: var(--sunk); overflow: hidden; display: flex; align-items: center; justify-content: center; }

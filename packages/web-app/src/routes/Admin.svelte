@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NavList from "../components/NavList.svelte";
   import AdminAccounts from "../components/AdminAccounts.svelte";
   import ServerFigures from "../components/ServerFigures.svelte";
   import { acctOf, ago, lemmy, palm, type LPerson, type LReport } from "../lib/api.ts";
@@ -10,16 +11,6 @@
 
   let { page }: { page: AdminPage } = $props();
 
-  const PAGES: { page: AdminPage; label: string }[] = [
-    { page: "overview", label: "Overview" },
-    { page: "people", label: "People" },
-    { page: "communities", label: "Communities" },
-    { page: "invites", label: "Invites & keys" },
-    { page: "reports", label: "Reports" },
-    { page: "moderation", label: "Bans & blocks" },
-    { page: "servers", label: "Servers" },
-    { page: "video", label: "Video" },
-  ];
 
   /**
    * The admin side: open reports (remove what was reported, ban its author,
@@ -142,22 +133,31 @@
 {#if !isAdmin}
   <div class="card pad"><p>Only {site.domain}'s admins see this page.</p></div>
 {:else}
-  <section class="card pad head">
-    <h1>Admin</h1>
-    <nav class="tabs" aria-label="Admin pages">
-      {#each PAGES as p (p.page)}
-        <a href={p.page === "overview" ? "/admin" : `/admin/${p.page}`} aria-current={page === p.page ? "page" : undefined}>{p.label}{#if p.page === "reports" && reports.length} <span class="count">{reports.length}</span>{/if}</a>
-      {/each}
-    </nav>
-  </section>
+  {#if page === "overview"}<h1 class="title">Admin</h1>{/if}
   {#if notice}<div class="card pad notice">{notice}</div>{/if}
   {#if error}<div class="error">{error}</div>{/if}
 
   {#if page === "overview"}
   <section class="card pad">
     <ServerFigures />
-    <p class="meta">{reports.length ? `${reports.length} open report${reports.length === 1 ? "" : "s"}. ` : "No open reports. "}<a href="/admin/reports">Reports</a> · <a href="/admin/people">People</a> · <a href="/admin/invites">Invites</a> · <a href="/admin/video">Video</a></p>
   </section>
+  <NavList
+    groups={[
+      { title: "Accounts", items: [
+        { href: "/admin/people", label: "People", icon: "user" },
+        { href: "/admin/communities", label: "Communities", icon: "users" },
+        { href: "/admin/invites", label: "Invites and keys", icon: "lock" },
+      ] },
+      { title: "Moderation", items: [
+        { href: "/admin/reports", label: "Reports", icon: "warn", badge: reports.length || undefined },
+        { href: "/admin/moderation", label: "Bans and blocks", icon: "shield" },
+      ] },
+      { title: "Server", items: [
+        { href: "/admin/servers", label: "Other servers", icon: "globe" },
+        { href: "/admin/video", label: "Video and storage", icon: "video" },
+      ] },
+    ]}
+  />
   {:else if page === "people" || page === "communities" || page === "invites"}
   <AdminAccounts section={page} onnotice={(t) => ((notice = t), (error = ""))} onerror={(t) => ((error = t), (notice = ""))} />
   {:else if page === "video"}
@@ -238,16 +238,10 @@
 {/if}
 
 <style>
-  .head { padding-bottom: 6px; }
-  .tabs { display: flex; gap: 4px; overflow-x: auto; margin: 8px -4px 0; padding-bottom: 4px; scrollbar-width: none; }
-  .tabs a { flex-shrink: 0; padding: 6px 12px; border-radius: 999px; color: var(--ink-2); font-size: 14px; white-space: nowrap; }
-  .tabs a[aria-current="page"] { background: var(--ink); color: var(--bg); font-weight: 600; }
-  .tabs .count { display: inline-block; min-width: 16px; padding: 0 5px; border-radius: 999px; background: var(--danger, #b3261e); color: #fff; font-size: 11px; text-align: center; }
   .list > .meta { padding: 0 var(--pad); margin: 0 0 6px; font-size: 13px; }
   .cache-counts { display: block; margin: 2px 0 0; font-size: 12px; }
   .missing { color: var(--danger, #b3261e); }
   .pad { padding: var(--pad) calc(var(--pad) + 4px); }
-  h1 { margin: 0 0 4px; font-size: 21px; }
   .meta { margin: 8px 0 0; }
   .notice { font-size: 14px; }
   .list { display: flex; flex-direction: column; }
@@ -264,4 +258,5 @@
   .row { display: flex; align-items: center; gap: 8px; padding: 8px var(--pad); border-top: 1px solid var(--line-soft); font-size: 14px; }
   .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .empty { padding: 8px var(--pad) 12px; }
+  .title { margin: 4px var(--pad) 0; font-size: 24px; }
 </style>

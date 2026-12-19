@@ -55,7 +55,7 @@ const SETTINGS_ALIASES: Record<string, string> = {
   "/settings/preferences/other": "appearance",
   "/auth/edit": "account",
   "/filters": "account",
-  "/settings": "appearance",
+  "/settings": "",
 };
 
 export function match(path: string, search = ""): Route {
@@ -195,13 +195,19 @@ export function parentOf(route: Route): string | null {
     case "peertubeServers":
     case "communities":
       return "/explore";
+    // Settings and Admin are lists of screens: a screen's Back is its list.
     case "settings":
+      if (route.section) return "/settings";
+      return auth.current ? `/@${auth.current.acct}` : "/me";
+    case "admin":
+      if (route.page !== "overview") return "/admin";
+      return auth.current ? `/@${auth.current.acct}` : "/me";
     case "lists":
     case "blocks":
     case "votes":
-    case "saved":
     case "creator":
-    case "admin":
+      return "/settings";
+    case "saved":
       return auth.current ? `/@${auth.current.acct}` : "/me";
     default:
       return "/";
