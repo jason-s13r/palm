@@ -1,5 +1,17 @@
 # Changelog
 
+## federation@0.18.0 (2026-12-19)
+
+### Features
+
+- threads answer from what palm holds; the web app keeps copies
+
+### Dependencies
+
+- core: 1.14.0 -> 1.15.0
+- db: 0.20.0 -> 0.21.0
+
+
 ## federation@0.17.0 (2026-12-18)
 
 ### Features

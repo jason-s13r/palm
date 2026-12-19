@@ -1,5 +1,19 @@
 # Changelog
 
+## adapter-lemmy@0.14.0 (2026-12-19)
+
+### Features
+
+- community directories to search, open and publish
+
+- threads answer from what palm holds; the web app keeps copies
+
+### Dependencies
+
+- core: 1.14.0 -> 1.15.0
+- db: 0.20.0 -> 0.21.0
+
+
 ## adapter-lemmy@0.13.0 (2026-12-18)
 
 ### Features

@@ -1,5 +1,19 @@
 # Changelog
 
+## web@0.15.0 (2026-12-19)
+
+### Features
+
+- People lists Mastodon-style feeds, by reach: Local, Nearby, Wider, All
+
+- Explore finds and lists communities across Lemmy, ones palm hasn't met included
+
+### Dependencies
+
+- core: 1.14.0 -> 1.15.0
+- db: 0.20.0 -> 0.21.0
+
+
 ## web@0.14.0 (2026-12-18)
 
 ### Features

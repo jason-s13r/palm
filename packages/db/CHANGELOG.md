@@ -1,5 +1,12 @@
 # Changelog
 
+## db@0.21.0 (2026-12-19)
+
+### Features
+
+- People lists Mastodon-style feeds, by reach: Local, Nearby, Wider, All
+
+
 ## db@0.20.0 (2026-12-18)
 
 ### Features

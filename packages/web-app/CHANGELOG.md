@@ -1,5 +1,24 @@
 # Changelog
 
+## web-app@0.16.0 (2026-12-19)
+
+### Features
+
+- links in posts to other fediverse servers open in palm
+
+- People lists Mastodon-style feeds, by reach: Local, Nearby, Wider, All
+
+- Explore's communities filter by reach and topic, with PeerTube channels apart
+
+- community directories to search, open and publish
+
+- Explore finds and lists communities across Lemmy, ones palm hasn't met included
+
+- settings and admin open as lists of screens, each with Back to its list
+
+- threads answer from what palm holds; the web app keeps copies
+
+
 ## web-app@0.15.0 (2026-12-18)
 
 ### Features

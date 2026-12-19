@@ -1,5 +1,14 @@
 # Changelog
 
+## core@1.15.0 (2026-12-19)
+
+### Features
+
+- community directories to search, open and publish
+
+- threads answer from what palm holds; the web app keeps copies
+
+
 ## core@1.14.0 (2026-12-18)
 
 ### Features
