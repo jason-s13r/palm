@@ -17,7 +17,7 @@
   import { auth, beginSignIn } from "../lib/auth.svelte.ts";
   import { router } from "../lib/router.svelte.ts";
   import { site } from "../lib/site.svelte.ts";
-  import { searchCommunities, topCommunities, type FoundCommunity } from "../lib/lemmy-index.ts";
+  import { guessRegion, isPeerTubeChannel, REGIONS, TOPICS, regionCommunities, searchCommunities, topCommunities, topicCommunities, topicsOf, type FoundCommunity } from "../lib/lemmy-index.ts";
 
   /** seen: everything palm has heard of; local: this server only. */
   type Where = "local" | "seen";
@@ -32,7 +32,7 @@
   let found = $state<{ people: MAccount[]; communities: LCommunityView[]; channels: PTChannel[]; statuses: MStatus[] } | null>(null);
   let searchError = $state("");
   /** Browsing below the search: one list at a time. */
-  let browse = $state<"communities" | "lemmy" | "channels" | "people">("communities");
+  let browse = $state<"communities" | "channels" | "people">("communities");
   /** Across Lemmy: communities found on the big Lemmy servers, palm knowing them or not. */
   let across = $state<FoundCommunity[] | null>(null);
   let acrossFound = $state<FoundCommunity[]>([]);
@@ -48,9 +48,62 @@
     across = [...(across ?? []), ...page.filter((c) => !known.has(c.actorId))];
     acrossPage++;
   }
+  /**
+   * The communities list's filters. Where: "" is the communities known here,
+   * "all" the busiest across Lemmy, otherwise a region (its own servers).
+   * Topic: a rough guess from a community's words.
+   */
+  /** Local: this instance. Nearby: a region's servers. Wider: what palm knows. All: across Lemmy. */
+  let reach = $state<"local" | "nearby" | "" | "all">("");
+  /** Nearby's region: picked, or guessed from the browser's time zone. */
+  let near = $state(guessRegion());
+  const region = $derived(reach === "nearby" ? near : reach);
+  /** Local: this server's own communities, asked for when picked. */
+  let ownCommunities = $state<LCommunityView[] | null>(null);
   $effect(() => {
-    if (browse === "lemmy" && across === null) void moreAcross();
+    if (region === "local" && ownCommunities === null)
+      lemmy.communities("Local", "TopMonth").then((x) => (ownCommunities = x.communities), () => (ownCommunities = []));
   });
+  let topic = $state("");
+  let narrowed = $state<FoundCommunity[] | null>(null);
+  const topicLabel = $derived(TOPICS.find((x) => x.id === topic)?.label);
+  /**
+   * PeerTube channels are communities to Lemmy's API, but they're channels:
+   * other servers' (by their actor's URL) and this server's (from its PeerTube
+   * API) go under Channels instead.
+   */
+  const localChannels = $derived(new Set(channels.map((ch) => channelHandle(ch))));
+  const isChannel = (c: LCommunityView) => isPeerTubeChannel(c.community.actor_id) || localChannels.has(acctOf(c.community)) || localChannels.has(`${c.community.name}@${site.domain}`);
+  const lemmyCommunities = $derived(communities.filter((c) => !isChannel(c)));
+  const ownLemmy = $derived((ownCommunities ?? []).filter((c) => !isChannel(c)));
+  const remoteChannels = $derived(communities.filter((c) => isPeerTubeChannel(c.community.actor_id)));
+  /** Communities known here, narrowed to the topic. */
+  const knownHere = $derived(
+    topicLabel
+      ? (region === "local" ? ownLemmy : lemmyCommunities).filter((c) =>
+          topicsOf({ actorId: "", handle: "", name: c.community.name, title: c.community.title, icon: null, description: (c.community as { description?: string | null }).description ?? "", subscribers: 0, nsfw: false }).includes(topicLabel),
+        )
+      : region === "local" ? ownLemmy : lemmyCommunities,
+  );
+  $effect(() => {
+    if (browse !== "communities") return;
+    const [r, t] = [region, topic];
+    if (!r || r === "local") return void (narrowed = null);
+    if (r === "all" && !t) {
+      narrowed = null;
+      if (across === null) void moreAcross();
+      return;
+    }
+    narrowed = [];
+    narrowing = true;
+    const label = TOPICS.find((x) => x.id === t)?.label;
+    (r !== "all" ? regionCommunities(r) : topicCommunities(t)).then((list) => {
+      if (r !== region || t !== topic) return;
+      narrowed = r !== "all" && label ? list.filter((c) => topicsOf(c).includes(label)) : list;
+      narrowing = false;
+    });
+  });
+  let narrowing = $state(false);
 
   /** Brings a community palm may not know into palm, and joins it. */
   async function joinFound(c: FoundCommunity) {
@@ -97,7 +150,7 @@
 
   $effect(() => {
     const local = scope === "local";
-    lemmy.communities(local ? "Local" : "All", "Hot").then((x) => (trending = x.communities.slice(0, 6)), () => (trending = []));
+    lemmy.communities(local ? "Local" : "All", "Hot").then((x) => (trending = x.communities), () => (trending = []));
     lemmy.communities(local ? "Local" : "All", "TopMonth").then((x) => (communities = x.communities), () => (communities = []));
     mastodon.directory(local).then((x) => (people = x), () => (people = []));
   });
@@ -230,10 +283,10 @@
   </section>
   {#if found}{#each found.statuses as s (s.id)}<StatusCard status={s} />{/each}{/if}
 {:else}
-  {#if trending.length}
+  {#if trending.some((c) => !isChannel(c))}
     <section class="card list">
       <h2>Trending communities</h2>
-      {#each trending as c (c.community.id)}
+      {#each trending.filter((c) => !isChannel(c)).slice(0, 6) as c (c.community.id)}
         <a class="row link" href="/c/{acctOf(c.community)}">
           <Avatar src={c.community.icon} name={c.community.title || c.community.name} size={36} />
           <span class="names"><strong>{c.community.title || c.community.name}</strong><span class="meta">!{acctOf(c.community)}</span></span>
@@ -249,29 +302,59 @@
   <section class="card list">
     <nav class="tabbar tabs" aria-label="Browse">
       <button aria-pressed={browse === "communities"} onclick={() => (browse = "communities")}>Communities</button>
-      <button aria-pressed={browse === "lemmy"} onclick={() => (browse = "lemmy")}>Across Lemmy</button>
       <button aria-pressed={browse === "channels"} onclick={() => (browse = "channels")}>Channels</button>
       <button aria-pressed={browse === "people"} onclick={() => (browse = "people")}>People</button>
     </nav>
     {#if browse === "communities"}
-      {#each communities.slice(0, 20) as c (c.community.id)}
-        <div class="row">
-          <a class="grow link" href="/c/{acctOf(c.community)}">
-            <Avatar src={c.community.icon} name={c.community.name} size={36} />
-            <span class="names"><strong>{c.community.title || c.community.name}</strong><span class="meta">!{acctOf(c.community)} · {count(c.counts.subscribers)} subscribers</span></span>
-          </a>
-          <button class="btn {c.subscribed === 'NotSubscribed' ? 'primary' : 'quiet'}" onclick={() => join(c, "communities")}>{c.subscribed === "Subscribed" ? "Joined" : c.subscribed === "Pending" ? "Pending" : "Join"}</button>
+      <div class="narrow">
+        <label class="meta">Where
+          <select bind:value={reach}>
+            <option value="local">Local</option>
+            <option value="nearby">Nearby</option>
+            <option value="">Wider</option>
+            <option value="all">All</option>
+          </select>
+          {#if reach === "nearby"}
+            <select bind:value={near} aria-label="Region">
+              {#each REGIONS as x (x.id)}<option value={x.id}>{x.label}</option>{/each}
+            </select>
+          {/if}
+        </label>
+        <div class="chips" role="group" aria-label="Topic">
+          <button class="chip" aria-pressed={topic === ""} onclick={() => (topic = "")}>Anything</button>
+          {#each TOPICS as x (x.id)}<button class="chip" aria-pressed={topic === x.id} onclick={() => (topic = topic === x.id ? "" : x.id)}>{x.label}</button>{/each}
         </div>
+      </div>
+      {#if !region || region === "local"}
+        {#each knownHere.slice(0, 20) as c (c.community.id)}
+          <div class="row">
+            <a class="grow link" href="/c/{acctOf(c.community)}">
+              <Avatar src={c.community.icon} name={c.community.name} size={36} />
+              <span class="names"><strong>{c.community.title || c.community.name}</strong><span class="meta">!{acctOf(c.community)} · {count(c.counts.subscribers)} subscribers</span></span>
+            </a>
+            <button class="btn {c.subscribed === 'NotSubscribed' ? 'primary' : 'quiet'}" onclick={() => join(c, "communities")}>{c.subscribed === "Subscribed" ? "Joined" : c.subscribed === "Pending" ? "Pending" : "Join"}</button>
+          </div>
+        {:else}
+          <p class="muted empty-row">{topic ? "None here match that topic. Try All." : "No communities yet."}</p>
+        {/each}
+        <a class="row link more-row" href="/servers/{site.domain}?tab=communities"><span class="names"><strong>{site.domain}'s communities</strong><span class="meta">Every community here, to browse or search</span></span></a>
+        <a class="row link more-row" href="/communities"><span class="names"><strong>Your communities</strong></span></a>
+      {:else if narrowed === null}
+        <p class="meta empty-row">The busiest communities across Lemmy this month, from lemmy.world's view of the network, including ones {site.domain} hasn't met yet.</p>
+        {#if across === null}<p class="muted empty-row">Loading…</p>{/if}
+        {#each across ?? [] as c (c.actorId)}{@render foundRow(c)}{/each}
+        {#if across && acrossMore}<button class="row link more-row" onclick={moreAcross}><span class="names"><strong>More</strong></span></button>{/if}
       {:else}
-        <p class="muted empty-row">No communities yet.</p>
-      {/each}
-      <a class="row link more-row" href="/servers/{site.domain}?tab=communities"><span class="names"><strong>{site.domain}'s communities</strong><span class="meta">Every community here, to browse or search</span></span></a>
-      <a class="row link more-row" href="/communities"><span class="names"><strong>Your communities</strong></span></a>
-    {:else if browse === "lemmy"}
-      <p class="meta empty-row">The busiest communities across Lemmy this month, from lemmy.world's view of the network, including ones {site.domain} hasn't met yet.</p>
-      {#if across === null}<p class="muted empty-row">Loading…</p>{/if}
-      {#each across ?? [] as c (c.actorId)}{@render foundRow(c)}{/each}
-      {#if across && acrossMore}<button class="row link more-row" onclick={moreAcross}><span class="names"><strong>More</strong></span></button>{/if}
+        {@const where = REGIONS.find((x) => x.id === region)}
+        <p class="meta empty-row">
+          {#if where}Communities on {where.servers.join(", ")}, then others elsewhere that name {where.label}.{:else}Communities whose names and descriptions match the topic, from lemmy.world's and lemmy.ml's search.{/if}
+          Topics are a guess from those words; Lemmy doesn't record them.
+        </p>
+        {#if narrowing}<p class="muted empty-row">Loading…</p>{/if}
+        {#each narrowed as c (c.actorId)}{@render foundRow(c)}{/each}
+        {#if !narrowing && !narrowed.length}<p class="muted empty-row">Nothing found.</p>{/if}
+        {#if where}<a class="row link more-row" href="/servers/{where.servers[0]}?tab=communities"><span class="names"><strong>All of {where.servers[0]}'s communities</strong></span></a>{/if}
+      {/if}
     {:else if browse === "channels"}
       {#each channels as ch (ch.id)}
         <div class="row">
@@ -281,9 +364,19 @@
           </a>
           <button class="btn {subscribed.has(channelHandle(ch)) ? 'quiet' : 'primary'}" onclick={() => subscribe(ch)}>{subscribed.has(channelHandle(ch)) ? "Subscribed" : "Subscribe"}</button>
         </div>
-      {:else}
-        <p class="muted empty-row">No channels here yet. Paste a channel's link above, or find some on a PeerTube server.</p>
       {/each}
+      {#each remoteChannels as c (c.community.id)}
+        <div class="row">
+          <a class="grow link" href="/c/{acctOf(c.community)}">
+            <Avatar src={c.community.icon} name={c.community.name} size={36} />
+            <span class="names"><strong>{c.community.title || c.community.name}</strong><span class="meta">{acctOf(c.community)} · {count(c.counts.subscribers)} subscribers</span></span>
+          </a>
+          <button class="btn {c.subscribed === 'NotSubscribed' ? 'primary' : 'quiet'}" onclick={() => join(c, "communities")}>{c.subscribed === "Subscribed" ? "Subscribed" : c.subscribed === "Pending" ? "Pending" : "Subscribe"}</button>
+        </div>
+      {/each}
+      {#if !channels.length && !remoteChannels.length}
+        <p class="muted empty-row">No channels here yet. Paste a channel's link above, or find some on a PeerTube server.</p>
+      {/if}
       <a class="row link more-row" href="/peertube-servers"><span class="names"><strong>PeerTube servers</strong><span class="meta">Find servers, browse their videos and channels</span></span></a>
     {:else}
       {#each people.slice(0, 20) as a (a.id)}
@@ -312,7 +405,7 @@
   <div class="row">
     <a class="grow link" href="/c/{c.handle}">
       <Avatar src={c.icon} name={c.title} size={36} />
-      <span class="names"><strong>{c.title}</strong><span class="meta">!{c.handle} · {count(c.subscribers)} subscribers</span></span>
+      <span class="names"><strong>{c.title}</strong><span class="meta">{#if c.channel}PeerTube channel · {c.handle}{:else}!{c.handle}{/if} · {count(c.subscribers)} subscribers{#each topicsOf(c) as t (t)} · {t}{/each}</span></span>
     </a>
     <button class="btn {joined.has(c.actorId) ? 'quiet' : 'primary'}" disabled={joining.has(c.actorId) || joined.has(c.actorId)} onclick={() => joinFound(c)}>
       {joined.has(c.actorId) ? "Joined" : joining.has(c.actorId) ? "Joining…" : "Join"}
@@ -330,6 +423,11 @@
   .names strong, .names .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tabs { border-bottom: 1px solid var(--line); }
   .more-row { color: var(--accent) !important; }
+  .narrow { display: flex; flex-direction: column; gap: 8px; padding: 10px var(--pad); border-bottom: 1px solid var(--line-soft); }
+  .narrow label { display: flex; align-items: center; gap: 8px; }
+  .narrow select { min-height: 34px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; padding: 0 8px; }
+  .narrow .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .narrow .chip { white-space: nowrap; }
   .pad { padding: var(--pad) calc(var(--pad) + 4px); display: flex; flex-direction: column; gap: 10px; }
   h1 { margin: 0; font-size: 21px; }
   .search { display: flex; gap: 8px; }
