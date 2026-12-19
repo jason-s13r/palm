@@ -187,8 +187,9 @@ export async function clearServerCache(db: D1Database, host: string | null): Pro
   for (const prefix of kinds) {
     const res = h
       ? await db
-          .prepare("DELETE FROM fedify_kv WHERE key LIKE ? AND (key LIKE ? OR key LIKE ?)")
-          .bind(`${prefix}%`, `${prefix}%://${h}/%`, `${prefix}%://${h}`)
+          // instr and substr: D1 refuses LIKE patterns over 50 bytes, which a long host makes.
+          .prepare("DELETE FROM fedify_kv WHERE key LIKE ? AND (instr(key, ?) > 0 OR substr(key, -length(?)) = ?)")
+          .bind(`${prefix}%`, `://${h}/`, `://${h}`, `://${h}`)
           .run()
       : await db.prepare("DELETE FROM fedify_kv WHERE key LIKE ?").bind(`${prefix}%`).run();
     cleared += res.meta.changes ?? 0;
@@ -196,9 +197,9 @@ export async function clearServerCache(db: D1Database, host: string | null): Pro
   if (h) {
     await db.batch([
       db.prepare("DELETE FROM server_software WHERE domain = ?").bind(h),
-      db.prepare("DELETE FROM human_docs WHERE url LIKE ? OR url LIKE ?").bind(`https://${h}/%`, `http://${h}/%`),
-      db.prepare("UPDATE accounts SET fetched_at = 0 WHERE ap_id LIKE ? OR ap_id LIKE ?").bind(`https://${h}/%`, `http://${h}/%`),
-      db.prepare("UPDATE communities SET fetched_at = 0 WHERE ap_id LIKE ? OR ap_id LIKE ?").bind(`https://${h}/%`, `http://${h}/%`),
+      db.prepare("DELETE FROM human_docs WHERE substr(url, 1, length(?1)) = ?1 OR substr(url, 1, length(?2)) = ?2").bind(`https://${h}/`, `http://${h}/`),
+      db.prepare("UPDATE accounts SET fetched_at = 0 WHERE substr(ap_id, 1, length(?1)) = ?1 OR substr(ap_id, 1, length(?2)) = ?2").bind(`https://${h}/`, `http://${h}/`),
+      db.prepare("UPDATE communities SET fetched_at = 0 WHERE substr(ap_id, 1, length(?1)) = ?1 OR substr(ap_id, 1, length(?2)) = ?2").bind(`https://${h}/`, `http://${h}/`),
     ]);
   } else {
     await db.batch([

@@ -161,4 +161,21 @@ describe("Community moderation", () => {
       expect((await res.json<{ comments: unknown[] }>()).comments.length).toBeGreaterThanOrEqual(50);
     }
   });
+
+  it("answers a deep thread, whose paths are longer than D1 takes in a LIKE pattern", async () => {
+    const mod = await lemmyUser("deepthread");
+    await spareKeys();
+    const community = await (await mod.call("POST", "/community", { name: "deepthread_c", title: "Deep" })).json<{ community_view: { community: { id: number } } }>();
+    const post = await (await mod.call("POST", "/post", { name: "Deep", community_id: community.community_view.community.id })).json<{ post_view: { post: { id: number } } }>();
+    let parent = post.post_view.post.id;
+    // Twenty replies deep: the path ("0.12.13.…") runs well past 50 bytes.
+    for (let i = 0; i < 20; i++) {
+      const r = await mod.call("POST", "/comment", { content: `level ${i}`, post_id: post.post_view.post.id, parent_id: i ? parent : undefined });
+      parent = (await r.json<{ comment_view: { comment: { id: number } } }>()).comment_view.comment.id;
+    }
+    const tree = await mod.call("GET", `/comment/list?post_id=${post.post_view.post.id}&max_depth=8&sort=Top&limit=200`);
+    expect(tree.status).toBe(200);
+    const under = await mod.call("GET", `/comment/list?post_id=${post.post_view.post.id}&parent_id=${parent}&max_depth=8`);
+    expect(under.status).toBe(200);
+  });
 });

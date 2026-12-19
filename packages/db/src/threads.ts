@@ -186,7 +186,8 @@ export async function listThreadComments(db: D1Database, listing: CommentListing
     if (!parent?.path) return [];
     // As Lemmy does, the parent comes back too, with everything under it:
     // apps opening one comment's thread show it above its replies.
-    bind("(p.path = ? OR p.path LIKE ?)", parent.path, `${parent.path}.%`);
+    // A prefix as a range ("0.12." up to "0.12/"): D1 refuses LIKE patterns over 50 bytes, which deep paths are.
+    bind("(p.path = ? OR (p.path > ? AND p.path < ?))", parent.path, `${parent.path}.`, `${parent.path}/`);
     if (listing.maxDepth !== undefined) {
       bind(`${depth} <= ?`, parent.path.split(".").length - 1 + listing.maxDepth);
     }
@@ -209,7 +210,7 @@ export async function listThreadComments(db: D1Database, listing: CommentListing
   const { results } = await db
     .prepare(
       `SELECT p.*, ${TALLY},
-         (SELECT COUNT(*) FROM posts x WHERE x.root_id = p.root_id AND x.path LIKE p.path || '.%' AND x.deleted_at IS NULL) AS child_count
+         (SELECT COUNT(*) FROM posts x WHERE x.root_id = p.root_id AND x.path > p.path || '.' AND x.path < p.path || '/' AND x.deleted_at IS NULL) AS child_count
        FROM posts p JOIN communities c ON c.id = p.community_id
        WHERE ${where.join(" AND ")}
        ORDER BY ${order} LIMIT ?${limitAt} OFFSET ?${limitAt + 1}`,
@@ -404,10 +405,10 @@ export async function listStatusComments(
       `WITH RECURSIVE t(id, path, depth) AS (
          SELECT x.id, '0.' || x.id, 1 FROM posts x WHERE x.parent_id = ?2 AND ${REPLY_VISIBLE}
          UNION ALL
-         SELECT x.id, t.path || '.' || x.id, t.depth + 1 FROM posts x JOIN t ON x.parent_id = t.id WHERE t.depth < 50 AND ${REPLY_VISIBLE}
+         SELECT x.id, t.path || '.' || x.id, t.depth + 1 FROM t CROSS JOIN posts x ON x.parent_id = t.id WHERE t.depth < 50 AND ${REPLY_VISIBLE}
        )
        SELECT p.*, ${TALLY}, t.path AS tree_path, t.depth AS tree_depth
-       FROM t JOIN posts p ON p.id = t.id`,
+       FROM t CROSS JOIN posts p ON p.id = t.id`,
     )
     .bind(options.viewerId ?? -1, rootId)
     .all<PostRow & TallyRow & { tree_path: string; tree_depth: number; deleted_at: number | null }>();
