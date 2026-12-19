@@ -776,7 +776,29 @@ async function readNote(
   const content = str(note.content) ?? "";
   // A poll's text spells it out for software without polls; palm shows the question.
   const question = poll ? str(isObject(h(note, "poll")) ? (h(note, "poll") as Json).name : null) : null;
-  const html = encrypted ? "" : question !== null ? textToHtml(question) : raw !== null && Array.isArray(rawValue) ? textToHtml(raw) : content ? sanitizeHtml(content) : textToHtml(raw ?? "");
+  const plainHtml = encrypted ? "" : question !== null ? textToHtml(question) : raw !== null && Array.isArray(rawValue) ? textToHtml(raw) : content ? sanitizeHtml(content) : textToHtml(raw ?? "");
+  // Custom emoji (`:shortcode:`, or `:shortcode@host:` from another server) as
+  // the images the message's Emoji tags and emoji parts name.
+  const emojiImages = new Map<string, string>();
+  for (const t of listOf(note.tag)) {
+    if (!isObject(t) || typeOf(t) !== "Emoji") continue;
+    const url = isObject(t.icon) ? str(t.icon.url) : null;
+    const name = str(t.name)?.replace(/^:|:$/g, "");
+    if (name && url && /^https:\/\//.test(url)) emojiImages.set(name, url);
+  }
+  for (const p of Array.isArray(rawValue) ? rawValue : []) {
+    const e = isObject(p) && p.type === "emoji" && isObject(p.emoji) ? p.emoji : null;
+    const name = str(e?.name)?.replace(/^:|:$/g, "");
+    const url = str(e?.url) ?? str(e?.icon);
+    if (name && url && /^https:\/\//.test(url) && !emojiImages.has(name)) emojiImages.set(name, url);
+  }
+  const attr = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  const html = emojiImages.size
+    ? plainHtml.replace(/:([A-Za-z0-9_+-]{1,64}(?:@[A-Za-z0-9.-]+)?):/g, (m, name: string) => {
+        const url = emojiImages.get(name);
+        return url ? `<img class="emoji" src="${attr(url)}" alt=":${attr(name)}:">` : m;
+      })
+    : plainHtml;
   const source = encrypted ? "" : (question ?? raw ?? htmlToText(content)).slice(0, 8000);
   const attachments: ChatAttachment[] = [];
   for (const a of listOf(note.attachment).slice(0, 10)) {

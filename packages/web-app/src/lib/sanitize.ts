@@ -30,6 +30,8 @@ function clean(node: Node, out: Node) {
       copy.setAttribute("src", src);
       copy.setAttribute("alt", el.getAttribute("alt") ?? "");
       copy.setAttribute("loading", "lazy");
+      // Custom emoji, sized to the text around them.
+      if (el.classList.contains("emoji")) copy.setAttribute("class", "emoji");
       out.appendChild(copy);
       continue;
     }
