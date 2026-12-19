@@ -1,5 +1,22 @@
 # Changelog
 
+## worker@0.33.0 (2026-12-19)
+
+### Features
+
+- threads load four levels deep, with more replies loaded from their comment
+
+### Fixes
+
+- index crosspost links; bound directory, community and video queries' reads
+
+- match comment paths and hosts by range, not LIKE past D1's 50-byte patterns
+
+### Dependencies
+
+- db: 0.21.1 -> 0.21.2
+
+
 ## worker@0.32.1 (2026-12-19)
 
 ### Fixes

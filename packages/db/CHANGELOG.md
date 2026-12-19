@@ -1,5 +1,14 @@
 # Changelog
 
+## db@0.21.2 (2026-12-19)
+
+### Fixes
+
+- index crosspost links; bound directory, community and video queries' reads
+
+- match comment paths and hosts by range, not LIKE past D1's 50-byte patterns
+
+
 ## db@0.21.1 (2026-12-19)
 
 ### Fixes

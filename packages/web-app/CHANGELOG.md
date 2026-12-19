@@ -1,5 +1,12 @@
 # Changelog
 
+## web-app@0.17.0 (2026-12-19)
+
+### Features
+
+- threads load four levels deep, with more replies loaded from their comment
+
+
 ## web-app@0.16.0 (2026-12-19)
 
 ### Features
