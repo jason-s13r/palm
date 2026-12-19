@@ -99,7 +99,8 @@ export function match(path: string, search = ""): Route {
   m = /^\/tags\/([^/]+)$/.exec(p);
   if (m) return { name: "tag", tag: m[1]! };
   if (p === "/chat") return { name: "chat" };
-  m = /^\/chat\/invite\/([A-Za-z0-9_-]+)$/.exec(p);
+  // /invite/CODE is the form Harmony reads as an invite link; /chat/invite/CODE the older one.
+  m = /^(?:\/chat)?\/invite\/([A-Za-z0-9_-]+)$/.exec(p);
   if (m) return { name: "chatInvite", code: m[1]! };
   // A direct conversation with several people, or a new one.
   m = /^\/chat\/dm\/(?:c\/(\d+)|(new))$/.exec(p);

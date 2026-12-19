@@ -142,7 +142,7 @@ describe("chat servers here", () => {
     expect((await stranger.call("POST", "/join", { query: "whanau@palm.test" })).status).toBe(403);
 
     const invite = (await owner.call<{ code: string; url: string }>("POST", `/servers/${server.id}/invites`, { max_uses: 1 })).body;
-    expect(invite.url).toBe(`https://palm.test/chat/invite/${invite.code}`);
+    expect(invite.url).toBe(`https://palm.test/invite/${invite.code}`);
     const preview = await worker.fetch(`${SITE}/api/federation/invites/${invite.code}`);
     expect(await preview.json()).toMatchObject({ serverId: server.url, server: { name: "Whānau" } });
     expect((await stranger.call<Server>("POST", "/join", { query: invite.url })).body.state).toBe("active");

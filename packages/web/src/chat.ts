@@ -556,7 +556,7 @@ async function fullServer(c: C, id: number) {
     invites: manages(server, member)
       ? (await chatInvitesOf(db, server.id)).filter(inviteUsable).map((i) => ({
           code: i.code,
-          url: `https://${server.domain}/chat/invite/${i.code}`,
+          url: `https://${server.domain}/invite/${i.code}`,
           uses: i.uses,
           max_uses: i.maxUses,
           expires_at: iso(i.expiresAt),
@@ -631,7 +631,14 @@ chatApi.post("/join", async (c) => {
   const query = typeof input.query === "string" ? input.query.trim() : "";
   if (!query) return error(c, 422, "Paste an invite link, a group's address or its handle (name@host)");
   if ((await chatServersOf(db, me.id)).length >= MAX_SERVERS) return error(c, 422, `You can be in up to ${MAX_SERVERS} groups`);
-  const found = await c.env.activities.resolveChatServer(query, me.id).catch(() => null);
+  let refused = "";
+  const found = await c.env.activities.resolveChatServer(query, me.id).catch((e: unknown) => {
+    // The group's own server said no, with its reason.
+    const m = /^chat_join_refused: (.+)$/.exec(e instanceof Error ? e.message : "");
+    if (m) refused = m[1]!;
+    return null;
+  });
+  if (refused) return error(c, 403, refused);
   if (!found) return error(c, 404, "palm couldn't find a chat group there");
   const server = (await chatServerById(db, found.serverId))!;
   const existing = await chatMember(db, server.id, me.id);
@@ -669,7 +676,7 @@ chatApi.post("/servers/:id/invites", async (c) => {
   const maxUses = typeof input.max_uses === "number" && input.max_uses > 0 ? Math.min(Math.floor(input.max_uses), 1000) : null;
   const expiresIn = typeof input.expires_in === "number" && input.expires_in > 0 ? Math.min(Math.floor(input.expires_in), 30 * 86400) : 7 * 86400;
   const invite = await createChatInvite(c.env.bindings.DB, found.server.id, c.get("account").id, { maxUses, expiresAt: Math.floor(Date.now() / 1000) + expiresIn });
-  return c.json({ code: invite.code, url: `https://${found.server.domain}/chat/invite/${invite.code}`, uses: 0, max_uses: invite.maxUses, expires_at: iso(invite.expiresAt) });
+  return c.json({ code: invite.code, url: `https://${found.server.domain}/invite/${invite.code}`, uses: 0, max_uses: invite.maxUses, expires_at: iso(invite.expiresAt) });
 });
 
 chatApi.delete("/invites/:code", async (c) => {

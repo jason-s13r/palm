@@ -1545,6 +1545,12 @@ export async function resolveChatServer(ctx: RequestContext, query: string, asAc
     headers: { accept: "application/json" },
     signal: AbortSignal.timeout(6000),
   }).catch(() => null);
+  // Harmony says why it refuses: a group closed to other servers, or a spent invite.
+  if (res && !res.ok && (res.status === 403 || res.status === 410)) {
+    const why = (await res.json().catch(() => null)) as Json | null;
+    const said = str(why?.error);
+    throw new Error(`chat_join_refused: ${said ?? (res.status === 410 ? "That invite has expired or been used up" : `${host} refused the invite`)}`);
+  }
   const preview = res?.ok ? await res.text().catch(() => "") : "";
   const found = new RegExp(`https://${host.replace(/[.]/g, "\\.")}/servers/[0-9A-Za-z-]{8,64}`).exec(preview)?.[0];
   let apId = found ?? null;
