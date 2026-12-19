@@ -1,5 +1,12 @@
 # Changelog
 
+## db@0.21.4 (2026-12-19)
+
+### Fixes
+
+- directory reads at most the last 5,000 posts; index banned accounts
+
+
 ## db@0.21.3 (2026-12-19)
 
 ### Fixes

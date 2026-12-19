@@ -1,5 +1,22 @@
 # Changelog
 
+## federation@0.19.0 (2026-12-19)
+
+### Features
+
+- custom emoji in chat messages from other servers show as images
+
+### Fixes
+
+- chat messages a Harmony host's own members send are kept as chat
+
+- chat invites as /invite/CODE, as Harmony reads them; say why one's refused
+
+### Dependencies
+
+- db: 0.21.3 -> 0.21.4
+
+
 ## federation@0.18.0 (2026-12-19)
 
 ### Features

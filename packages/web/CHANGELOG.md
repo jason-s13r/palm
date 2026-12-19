@@ -1,5 +1,16 @@
 # Changelog
 
+## web@0.15.1 (2026-12-19)
+
+### Fixes
+
+- chat invites as /invite/CODE, as Harmony reads them; say why one's refused
+
+### Dependencies
+
+- db: 0.21.3 -> 0.21.4
+
+
 ## web@0.15.0 (2026-12-19)
 
 ### Features

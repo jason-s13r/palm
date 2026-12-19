@@ -1,5 +1,18 @@
 # Changelog
 
+## web-app@0.18.0 (2026-12-19)
+
+### Features
+
+- custom emoji in chat messages from other servers show as images
+
+### Fixes
+
+- chat invites as /invite/CODE, as Harmony reads them; say why one's refused
+
+- /settings opens the settings list again
+
+
 ## web-app@0.17.0 (2026-12-19)
 
 ### Features
